@@ -39,7 +39,7 @@ test('activity markup escapes authored content and does not expose the admin ros
 test('gift history is in the admin activity list, separate from the creation form',async()=>{
  const {View}=setup(),api={request:async()=>({items:[],more:false})};const view=new View(api,api);
  const html=await view.page('/admin/events',{id:'2'},new URLSearchParams());
- assert.match(html, /data-gifts>.*?<form[\s\S]*?<\/form>\s*<\/details><\/section>[\s\S]*?class="stack mt16"><section[^>]*data-gift-history>/);
+ assert.match(html, /data-gifts>.*?<form[\s\S]*?<\/form>\s*<\/details><div[^>]*class="lg-round-control"[\s\S]*?<\/section>[\s\S]*?class="stack mt16"><section[^>]*data-gift-history>/);
  assert.doesNotMatch(html,/暂无近期报名活动/);
  const member=await view.page('/events',{id:'2'},new URLSearchParams());assert.doesNotMatch(member,/data-gift-history/);assert.match(member,/暂时没有已发布的活动/);
 });

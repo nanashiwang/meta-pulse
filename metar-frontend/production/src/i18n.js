@@ -3,6 +3,9 @@
 (() => {
   const EN = Object.freeze({
     "本次未获得抽奖券": "No draw tickets this time",
+    "本轮奖励已领取": "This round’s reward has been claimed",
+    "当前暂无可领取的赠礼": "No gift is available to claim",
+    "本轮已结束或当前没有可领取的名额。": "This round has ended or no claim slots are available.",
     "命中规则": "Matched rule",
     "未记录档位": "Tier not recorded",
     "我回过的帖": "Threads I replied to",

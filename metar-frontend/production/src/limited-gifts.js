@@ -58,14 +58,14 @@
       <section class="lg-group lg-rewards"><h3>奖品配置 <small>可组合发放 · 抽奖券随机下限可填 0</small></h3><div class="lg-prizes">${rewards}</div></section></section>`;
   }
   function adminHTML() {
-    return `<section class="card card-pad lg-admin" data-gifts><details data-gift-editor><summary>限时赠礼 · 创建活动</summary><p data-round-state>正在核对当前轮次…</p><form class="member-event-form lg-form">
+    return `<section class="card card-pad lg-admin" data-gifts><details data-gift-editor><summary>限时赠礼 · 创建活动</summary><form class="member-event-form lg-form">
       <div class="lg-template"><label>历史模板<select data-gift-template disabled><option value="">正在读取历史配置…</option></select></label><button type="button" class="btn" data-apply-template disabled>使用历史配置</button></div><p class="lg-template-status" data-template-status aria-live="polite"></p>
       <section class="lg-group lg-basic"><h3>基本设置</h3><div class="lg-basics"><label>赠礼名称<input name="name" required maxlength="80" placeholder="例如：周末回馈"></label><label>持续时间（分钟）<input type="number" name="minutes" min="1" max="43200" value="60" required></label></div></section>
       <div class="lg-rule-list"><p>按顺序从上到下匹配，满员规则直接跳过；每人只领取第一组满足条件且有名额的奖励。</p><div data-rule-list>${ruleHTML(
         "r1-",
       )}</div><button type="button" class="btn" data-add-rule>＋ 添加条件与奖励</button></div>
       <div class="lg-submit"><span>仅限已绑定 API 的账号，每人每轮一次。</span><button class="btn primary" disabled>开启本轮赠礼</button></div><p role="status"></p></form>
-      </details></section>`;
+      </details><div class="lg-round-control"><p data-round-state>正在核对当前轮次…</p><div class="lg-round-actions" data-round-actions hidden><label>延长（分钟）<input type="number" min="1" max="43200" step="1" value="30" data-extend-minutes></label><button type="button" class="btn" data-gift-extend>延长时间</button><button type="button" class="btn danger" data-gift-stop>立即停止</button></div><p class="lg-timing-status" data-timing-status aria-live="polite"></p></div></section>`;
   }
   function historyHTML() {
     return '<section class="card card-pad lg-admin" data-gift-history><div class="lg-heading"><h3>赠礼发布记录</h3><button type="button" class="btn" data-list="1" data-refresh-history>刷新记录</button></div><div data-report aria-live="polite">正在读取发布记录…</div></section>';
@@ -175,7 +175,7 @@
           : [
               esc(v.Name),
               esc(v.Actor),
-              v.End > (v.ServerNow ?? Date.now() / 1000) ? "进行中" : "已结束",
+              v.Stopped ? "已停止" : v.End > (v.ServerNow ?? Date.now() / 1000) ? "进行中" : "已结束",
               esc(v.People),
             ];
         const rewards = points.map(([key, , precision]) => {
@@ -358,7 +358,7 @@
     return stage;
   }
 
-  function adminMount(el, admin, command, history) {
+  function adminMount(el, admin, command, history, commandError) {
     if (!el || !history) return;
     const form = el.querySelector("form"),
       msg = form.querySelector("[role=status]");
@@ -410,7 +410,12 @@
       report = history.querySelector("[data-report]"),
       picker = form.querySelector("[data-gift-template]"),
       apply = form.querySelector("[data-apply-template]"),
-      templateStatus = form.querySelector("[data-template-status]");
+      templateStatus = form.querySelector("[data-template-status]"),
+      timing = el.querySelector("[data-round-actions]"),
+      minutes = timing?.querySelector?.("[data-extend-minutes]"),
+      extend = timing?.querySelector?.("[data-gift-extend]"),
+      stop = timing?.querySelector?.("[data-gift-stop]"),
+      timingStatus = el.querySelector("[data-timing-status]");
     let state = "checking",
       current = null,
       until = 0,
@@ -435,6 +440,8 @@
     function paint() {
       button.disabled = busy || importing || state !== "idle";
       if (apply && picker) apply.disabled = busy || importing || !picker.value;
+      if (timing) timing.hidden = state !== "live";
+      if (minutes && extend && stop) minutes.disabled = extend.disabled = stop.disabled = busy || importing || state !== "live";
       button.textContent = busy
         ? "正在核对…"
         : state === "live"
@@ -548,6 +555,48 @@
           report.textContent = "发布记录读取失败，请点击「刷新记录」重试。";
         return false;
       }
+    }
+    async function updateTiming(op) {
+      if (disposed || busy || importing || state !== "live" || !current || !timingStatus) return;
+      const info = { id: String(current.ID), expected_end: current.End };
+      if (op === "gift_extend") {
+        const n = Number(minutes.value);
+        if (!Number.isInteger(n) || n < 1 || n > 43200 || (current.End - current.Start) / 60 + n > 43200) {
+          timingStatus.textContent = "请输入正整数分钟；活动从开始起最多持续 30 天。";
+          return;
+        }
+        info.minutes = n;
+      }
+      const extendRound = op === "gift_extend";
+      if (!root.confirm(extendRound ? "将「" + current.Name + "」从原结束时间延长 " + info.minutes + " 分钟？" :
+        "立即停止「" + current.Name + "」？停止后不能恢复本轮，已领取的奖励仍会到账。")) return;
+      busy = true;
+      timingStatus.textContent = "正在提交…";
+      paint();
+      const refreshTiming = () => load(1, "", activePage === 1 && !activeId);
+      try {
+        await command({ op, timing: info });
+        if (disposed) return;
+        await refreshTiming();
+        if (!disposed) timingStatus.textContent = (extendRound ? "活动已延长。" : "活动已停止。") + (state === "error" ? "列表刷新失败，请点「刷新记录」。" : "");
+      } catch (err) {
+        if (disposed) return;
+        if (err?.status === 409) {
+          timingStatus.textContent = "本轮时间或状态已变化，已重新核对，请确认后再操作。";
+          await refreshTiming();
+        } else if (err?.status === 400) timingStatus.textContent = "延长时间超出允许范围。";
+        else {
+          timingStatus.textContent = "未确认操作结果，请核对后重试原操作。";
+          commandError?.(err);
+        }
+      } finally {
+        busy = false;
+        if (!disposed) paint();
+      }
+    }
+    if (extend && stop && minutes) {
+      extend.onclick = () => void updateTiming("gift_extend");
+      stop.onclick = () => void updateTiming("gift_stop");
     }
     history.onclick = (e) => {
       const b = e.target.closest("[data-use-template], [data-list]");

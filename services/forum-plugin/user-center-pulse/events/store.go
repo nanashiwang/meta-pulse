@@ -46,10 +46,21 @@ type Event struct {
 	Joined   bool   `json:"joined"`
 }
 type Command struct {
-	Gift  *GiftRules `json:"gift,omitempty"`
-	Op    string     `json:"op"`
-	Event Event      `json:"event"`
+	Gift   *GiftRules  `json:"gift,omitempty"`
+	Timing *GiftTiming `json:"timing,omitempty"`
+	Op     string      `json:"op"`
+	Event  Event       `json:"event"`
 }
+
+func (c Command) AdminOnly() bool {
+	switch c.Op {
+	case "gift_start", "gift_extend", "gift_stop", "create", "edit", "cancel":
+		return true
+	default:
+		return false
+	}
+}
+
 type Result struct {
 	ID      string `json:"id"`
 	Version int    `json:"version"`
@@ -86,6 +97,7 @@ func (s *Store) Ensure(ctx context.Context) error {
 		`CREATE TABLE IF NOT EXISTS metar_gift_gate(id INT PRIMARY KEY) ENGINE=InnoDB`,
 		`INSERT IGNORE INTO metar_gift_gate VALUES(1)`,
 		`CREATE TABLE IF NOT EXISTS metar_gift_round(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,actor BIGINT UNSIGNED NOT NULL,starts BIGINT NOT NULL,ends BIGINT NOT NULL,rules JSON NOT NULL,INDEX(ends)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+		`CREATE TABLE IF NOT EXISTS metar_gift_timing_audit(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,round_id BIGINT UNSIGNED NOT NULL,actor BIGINT UNSIGNED NOT NULL,operation VARCHAR(16) NOT NULL,previous_end BIGINT NOT NULL,new_end BIGINT NOT NULL,changed_at BIGINT NOT NULL,INDEX by_round(round_id,operation)) ENGINE=InnoDB`,
 		`CREATE TABLE IF NOT EXISTS metar_gift_claim(round_id BIGINT UNSIGNED NOT NULL,user_id BIGINT UNSIGNED NOT NULL,external_id BIGINT UNSIGNED NOT NULL,flash BIGINT NOT NULL,exp BIGINT NOT NULL,tickets BIGINT NOT NULL,flash_paid BOOL NOT NULL DEFAULT 0,exp_paid BOOL NOT NULL DEFAULT 0,tickets_paid BOOL NOT NULL DEFAULT 0,no_ticket_award BOOL NOT NULL DEFAULT 0,rule_number TINYINT UNSIGNED NOT NULL DEFAULT 0,created_at BIGINT NOT NULL,PRIMARY KEY(round_id,user_id),UNIQUE KEY(round_id,external_id), INDEX gift_rule_claims(round_id,rule_number)) ENGINE=InnoDB`,
 		`CREATE TABLE IF NOT EXISTS metar_home_ad(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, target VARCHAR(2048) NOT NULL, picture MEDIUMBLOB NOT NULL) ENGINE=InnoDB`,
 		`CREATE TABLE IF NOT EXISTS metar_event(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,title VARCHAR(100) NOT NULL,body TEXT NOT NULL,location VARCHAR(300) NOT NULL,starts_at BIGINT NOT NULL,ends_at BIGINT NOT NULL,deadline BIGINT NOT NULL,capacity INT NOT NULL,registered_count INT NOT NULL DEFAULT 0,status VARCHAR(16) NOT NULL,version INT NOT NULL DEFAULT 1,created_by BIGINT UNSIGNED NOT NULL,updated_by BIGINT UNSIGNED NOT NULL,INDEX upcoming(starts_at,id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
@@ -199,8 +211,8 @@ func (s *Store) execute(ctx context.Context, user, key string, c Command) (Resul
 	if !keyPattern.MatchString(key) {
 		return Result{}, ErrInvalid
 	}
-	admin := c.Op == "gift_start" || c.Op == "create" || c.Op == "edit" || c.Op == "cancel"
-	if !admin && c.Op != "join" && c.Op != "leave" {
+	admin := c.AdminOnly()
+	if (c.Timing != nil) != (c.Op == "gift_extend" || c.Op == "gift_stop") || !admin && c.Op != "join" && c.Op != "leave" {
 		return Result{}, ErrInvalid
 	}
 	if e := active(ctx, s.DB, user, admin); e != nil {
@@ -264,8 +276,7 @@ func (s *Store) execute(ctx context.Context, user, key string, c Command) (Resul
 		if c.Gift == nil || !c.Gift.valid() {
 			return r, ErrInvalid
 		}
-		var gate int
-		if e = tx.QueryRowContext(ctx, "SELECT id FROM metar_gift_gate WHERE id=1 FOR UPDATE").Scan(&gate); e != nil {
+		if e = lockGiftGate(ctx, tx); e != nil {
 			return r, e
 		}
 		now = s.Now().Unix()
@@ -295,6 +306,14 @@ func (s *Store) execute(ctx context.Context, user, key string, c Command) (Resul
 			return r, ErrInvalid
 		}
 		r.ID = strconv.FormatInt(id, 10)
+	} else if c.Op == "gift_extend" || c.Op == "gift_stop" {
+		if c.Gift != nil || c.Event != (Event{}) {
+			return r, ErrInvalid
+		}
+		if e = s.changeGiftTiming(ctx, tx, user, c.Op, *c.Timing); e != nil {
+			return r, e
+		}
+		r.ID = c.Timing.ID
 	} else if c.Op == "create" {
 		if v.ID != "" || !valid(v, now) {
 			return r, ErrInvalid

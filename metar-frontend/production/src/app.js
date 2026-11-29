@@ -296,9 +296,8 @@
         try {
           const v = await answer.request('/metar/events/gift');
           if (epoch !== giftEpoch || currentUser?.id !== viewer) return;
-          const receiptPage = isGiftPage() ? document.querySelector('[data-gift-hero][data-received="1"]') : null;
-          end = Number(v?.offer?.end || receiptPage?.dataset.end || 0);
-          const name = v?.offer?.name || receiptPage?.dataset.name || '';
+          end = Number(v?.offer?.end || 0);
+          const name = v?.offer?.name || '';
           giftView?.refresh?.(v);
           nav.querySelector('span').textContent = name;
           nav.title = name;
@@ -320,7 +319,7 @@
           Math.ceil(Number(hero.dataset.end) - Date.now() / 1000),
         );
         hero.querySelector('.pc-subtitle').textContent =
-          '距赠礼结束　' + giftClock(secs);
+          hero.dataset.noOffer === '1' ? t(hero.dataset.received === '1' ? '本轮奖励已领取' : '当前暂无可领取的赠礼') : '距赠礼结束　' + giftClock(secs);
         if (!secs) giftView?.expire?.();
       }
     };
@@ -359,13 +358,26 @@
     function paint() {
       const received = el.dataset.received === '1';
       core.classList.toggle('limited-gift-locked', locked && !received);
-      btn.disabled = busy || received || expired || locked;
-      btn.textContent = t(received ? '已领取' : expired ? '已结束' : locked ? '无法领取' : '领取');
+      btn.disabled = busy || received || expired || locked || el.dataset.noOffer === '1';
+      btn.textContent = t(received ? '已领取' : expired ? '已结束' : locked || el.dataset.noOffer === '1' ? '无法领取' : '领取');
       if (locked && !received) v.status.textContent = t(unavailable ? '暂时无法确认领取资格，请稍后刷新。' : '当前账号不满足本轮领取条件。');
     }
     v.refresh = snapshot => {
       const offer = snapshot?.offer;
-      if (offer?.id !== el.dataset.id) return;
+      if (offer?.id !== el.dataset.id) {
+        el.dataset.noOffer = '1';
+        if (!busy) {
+          paint();
+          if (el.dataset.received !== '1') v.status.textContent = t('本轮已结束或当前没有可领取的名额。');
+        }
+        return;
+      }
+      const regained = el.dataset.noOffer === '1';
+      delete el.dataset.noOffer;
+      if (String(offer.end) !== el.dataset.end) {
+        el.dataset.end = String(offer.end);
+        expired = Number(offer.end) <= Date.now() / 1000;
+      }
       const counter = el.querySelector('[data-gift-count]');
       if (counter && Number.isSafeInteger(offer.claimed_count)) {
         counter.textContent = number(offer.claimed_count);
@@ -384,7 +396,7 @@
             v.showResult(prizes);
           }
         }
-      } else if (wasLocked && !locked) v.status.textContent = '';
+      } else if ((wasLocked || regained) && !locked) v.status.textContent = '';
       paint();
     };
     v.expire = () => {

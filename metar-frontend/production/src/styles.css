@@ -901,3 +901,10 @@ html.community-wide:not(.preview-tools) .page{padding-bottom:calc(var(--communit
 .lg-template select{width:100%}
 .lg-template-status{margin:0;color:var(--muted)}
 .lg-template-status:empty{display:none}
+
+.lg-round-control{margin-top:10px}
+.lg-round-control p{margin:4px 0}
+.lg-round-actions{display:flex;flex-wrap:wrap;align-items:end;gap:8px 12px}
+.lg-round-actions[hidden],.lg-timing-status:empty{display:none}
+.lg-round-actions input{width:9rem}
+.lg-timing-status{color:var(--muted)}

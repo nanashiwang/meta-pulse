@@ -290,3 +290,43 @@ test("template download failure keeps the draft and never starts a round", async
   assert.deepEqual(draft, { name: { value: "未发布草稿" }, minutes: { value: "45" } });
   stop();
 });
+
+
+test("live controls extend from the current deadline and stop only after confirmation", async () => {
+  const extend = {}, stopButton = {}, minutes = { value: "15" }, timingStatus = {};
+  const timing = { querySelector: (key) => ({ "[data-extend-minutes]": minutes, "[data-gift-extend]": extend, "[data-gift-stop]": stopButton })[key] };
+  const form = { querySelector: (s) => s === ".lg-submit button" ? {} : null };
+  const el = { querySelector: (key) => ({ form, "[data-round-actions]": timing, "[data-round-state]": {}, "[data-timing-status]": timingStatus })[key] };
+  const report = {};
+  const sent = [];
+  const round = { ID: "9", Name: "赠礼", Start:100, End:500, ServerNow:200, Stopped:false, Flash:0, Exp:0, Tickets:0 };
+  const dispose = w.MetarLimitedGift.adminMount(el, { request: async () => [{ ...round }] }, async (cmd) => {
+    sent.push(cmd);
+    if (cmd.op === "gift_extend") round.End += cmd.timing.minutes * 60;
+    else { round.End = round.ServerNow; round.Stopped = true; }
+  }, { querySelector: () => report });
+  const flush = () => new Promise(setImmediate);
+  await flush();
+  assert.equal(timing.hidden,false);
+  w.confirm = () => false;
+  stopButton.onclick();
+  assert.equal(sent.length,0);
+  w.confirm = () => true;
+  minutes.value = "1.25";
+  extend.onclick();
+  assert.match(timingStatus.textContent,/正整数/);
+  minutes.value = "15";
+  extend.onclick();
+  await flush();
+  assert.equal(sent[0].op,"gift_extend");
+  assert.equal(sent[0].timing.expected_end,500);
+  assert.equal(sent[0].timing.minutes,15);
+  assert.match(timingStatus.textContent,/已延长/);
+  stopButton.onclick();
+  await flush();
+  assert.equal(sent[1].op,"gift_stop");
+  assert.equal(sent[1].timing.expected_end,1400);
+  assert.equal(timing.hidden,true);
+  assert.match(report.innerHTML,/已停止/);
+  dispose();
+});

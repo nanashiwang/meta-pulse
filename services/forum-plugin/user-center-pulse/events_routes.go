@@ -130,7 +130,7 @@ func (uc *UserCenter) eventHandler(op string, session func(*gin.Context) (string
 				communityError(c, 400, "invalid_request")
 				return
 			}
-			if admin != (cmd.Op == "gift_start" || cmd.Op == "create" || cmd.Op == "edit" || cmd.Op == "cancel") {
+			if admin != cmd.AdminOnly() {
 				communityError(c, 403, "forbidden")
 				return
 			}

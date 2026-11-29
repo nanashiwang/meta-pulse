@@ -20,6 +20,8 @@ func TestEventBoundaryRejectsSpoofingAndWrongRole(t *testing.T) {
 		{`{"op":"join","event":{"id":"1"}}`, "test", "https://evil.invalid", "", false, 403},
 		{`{"op":"join","event":{"id":"1"}}`, "test", "https://metarhub.com", "?user_id=3", false, 400},
 		{`{"op":"create","event":{}}`, "test", "https://metarhub.com", "", false, 403},
+		{`{"op":"gift_stop","timing":{"id":"1","expected_end":1800000300}}`, "test", "https://metarhub.com", "", false, 403},
+		{`{"op":"gift_extend","timing":{"id":"1","expected_end":1800000300,"minutes":10,"amount":500}}`, "test", "https://metarhub.com", "", true, 400},
 		{`{"op":"join","event":{"id":"1"}}`, "test", "https://metarhub.com", "", true, 403},
 		{`{"op":"join","user_id":"3","event":{"id":"1"}}`, "test", "https://metarhub.com", "", false, 400},
 		{`{"op":"join","op":"leave","event":{"id":"1"}}`, "test", "https://metarhub.com", "", false, 400},

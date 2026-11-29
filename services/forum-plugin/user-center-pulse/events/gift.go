@@ -52,7 +52,7 @@ func (g GiftRules) orderedRules() []GiftRule {
 	return []GiftRule{g.legacyRule()}
 }
 func (g GiftRules) valid() bool {
-	if strings.TrimSpace(g.Name) == "" || len([]rune(g.Name)) > 80 || g.Minutes < 1 || g.Minutes > 43200 {
+	if strings.TrimSpace(g.Name) == "" || len([]rune(g.Name)) > 80 || g.Minutes < 1 || g.Minutes > maxGiftMinutes {
 		return false
 	}
 	if len(g.Groups) > maxGiftRules || (g.Groups != nil && (len(g.Groups) == 0 || g.legacyRule() != (GiftRule{}))) {
@@ -426,6 +426,7 @@ func (s *Store) claimGift(ctx context.Context, offer *GiftOffer, user, external 
 type GiftReport struct {
 	ID, Name, Actor       string
 	Start, End, ServerNow int64
+	Stopped               bool
 	People                int64
 	Flash, Exp, Tickets   int64
 }
@@ -448,7 +449,7 @@ func (s *Store) GiftReport(ctx context.Context, actor, id string, page int) (any
 		}
 		return s.giftPeople(ctx, id, page, nil)
 	}
-	rs, e := s.DB.QueryContext(ctx, "SELECT r.id,JSON_UNQUOTE(JSON_EXTRACT(r.rules,'$.name')),COALESCE(NULLIF(u.display_name,''),u.username,CAST(r.actor AS CHAR)),r.starts,r.ends,COUNT(c.user_id),COALESCE(SUM(IF(c.flash_paid,c.flash,0)),0),COALESCE(SUM(IF(c.exp_paid,c.exp,0)),0),COALESCE(SUM(IF(c.tickets_paid,c.tickets,0)),0) FROM (SELECT * FROM metar_gift_round ORDER BY id DESC LIMIT 20 OFFSET ?) r LEFT JOIN `user` u ON u.id=r.actor LEFT JOIN metar_gift_claim c ON c.round_id=r.id GROUP BY r.id,r.rules,r.actor,u.display_name,u.username,r.starts,r.ends ORDER BY r.id DESC", (page-1)*20)
+	rs, e := s.DB.QueryContext(ctx, "SELECT r.id,JSON_UNQUOTE(JSON_EXTRACT(r.rules,'$.name')),COALESCE(NULLIF(u.display_name,''),u.username,CAST(r.actor AS CHAR)),r.starts,r.ends,EXISTS(SELECT 1 FROM metar_gift_timing_audit a WHERE a.round_id=r.id AND a.operation='gift_stop'),COUNT(c.user_id),COALESCE(SUM(IF(c.flash_paid,c.flash,0)),0),COALESCE(SUM(IF(c.exp_paid,c.exp,0)),0),COALESCE(SUM(IF(c.tickets_paid,c.tickets,0)),0) FROM (SELECT * FROM metar_gift_round ORDER BY id DESC LIMIT 20 OFFSET ?) r LEFT JOIN `user` u ON u.id=r.actor LEFT JOIN metar_gift_claim c ON c.round_id=r.id GROUP BY r.id,r.rules,r.actor,u.display_name,u.username,r.starts,r.ends ORDER BY r.id DESC", (page-1)*20)
 	if e != nil {
 		return nil, e
 	}
@@ -457,7 +458,7 @@ func (s *Store) GiftReport(ctx context.Context, actor, id string, page int) (any
 	for rs.Next() {
 		var v GiftReport
 		v.ServerNow = s.Now().Unix()
-		if e = rs.Scan(&v.ID, &v.Name, &v.Actor, &v.Start, &v.End, &v.People, &v.Flash, &v.Exp, &v.Tickets); e != nil {
+		if e = rs.Scan(&v.ID, &v.Name, &v.Actor, &v.Start, &v.End, &v.Stopped, &v.People, &v.Flash, &v.Exp, &v.Tickets); e != nil {
 			return nil, e
 		}
 		out = append(out, v)

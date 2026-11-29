@@ -44,7 +44,7 @@
           if (
             p &&
             typeof p.key === "string" &&
-            ["gift_start", "create", "edit", "cancel", "join", "leave"].includes(
+            ["gift_start", "gift_extend", "gift_stop", "create", "edit", "cancel", "join", "leave"].includes(
               p.command?.op,
             )
           )
@@ -178,7 +178,7 @@
     }
     mountFormOnly(node) {
       this.disposeGifts?.();
-      if(this.path==="/admin/events")this.disposeGifts=root.MetarLimitedGift?.adminMount(node.querySelector("[data-gifts]"),this.admin,cmd=>this.command(cmd,true),node.querySelector("[data-gift-history]"));
+      if(this.path==="/admin/events")this.disposeGifts=root.MetarLimitedGift?.adminMount(node.querySelector("[data-gifts]"),this.admin,cmd=>this.command(cmd,true,cmd.op === "gift_extend" || cmd.op === "gift_stop"),node.querySelector("[data-gift-history]"),err=>this.error(err));
       node
         .querySelector("[data-event-form]")
         ?.addEventListener("submit", (e) => {
@@ -196,7 +196,7 @@
           );
         });
     }
-    async command(command, admin) {
+    async command(command, admin, keepDraft = false) {
       if (this.busy) return;
       if (this.needsRefresh) throw Error("refresh_required");
       if (this.pending && command !== this.pending.command)
@@ -224,10 +224,10 @@
           },
         );
         committed = true;
-        this.needsRefresh = true;
+        this.needsRefresh = !keepDraft;
         root.sessionStorage.removeItem(this.pendingKey);
         this.pending = null;
-        if (gen === this.generation) await this.refresh();
+        if (gen === this.generation && !keepDraft) await this.refresh();
       } catch (e) {
         if (committed) throw Error("refresh_required");
         if (e?.status >= 400 && e?.status < 500) {

@@ -343,3 +343,106 @@ func TestMySQLGiftTierHistoryUsesFrozenRulesAndFiltersBeforePagination(t *testin
 		t.Fatal(err)
 	}
 }
+
+func TestMySQLGiftTimingIsIdempotentAndPreservesClaims(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	for _, q := range []string{"DELETE FROM metar_gift_claim", "DELETE FROM metar_gift_timing_audit", "DELETE FROM metar_gift_round", "DROP TABLE IF EXISTS user_external_login", "CREATE TABLE user_external_login(user_id BIGINT PRIMARY KEY,external_id BIGINT,provider VARCHAR(50),meta_pulse_user_id_guard BIGINT GENERATED ALWAYS AS (IF(provider='pulse_user_center',user_id,NULL)) STORED UNIQUE)", "INSERT INTO user_external_login(user_id,external_id,provider) VALUES(2,42,'pulse_user_center'),(3,43,'pulse_user_center')"} {
+		if _, err := s.DB.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := s.Now()
+	r, err := s.Execute(ctx, "1", "timing-start-test", Command{Op: "gift_start", Gift: &GiftRules{Name: "延长后停止", Minutes: 5, Groups: []GiftRule{{UsageRaw: "100", Exp: &GiftRange{5, 5}, MaxClaims: giftNumber(2)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spend := func(context.Context, string, string) (*int64, error) { return giftNumber(101), nil }
+	_, first, err := s.Gift(ctx, "2", r.ID, spend)
+	if err != nil || first == nil || first.Exp != 5 {
+		t.Fatal(first, err)
+	}
+	original := start.Unix() + 300
+	c := Command{Op: "gift_extend", Timing: &GiftTiming{ID: r.ID, End: original, Minutes: 15}}
+	if _, err = s.Execute(ctx, "2", "timing-member-test", c); !errors.Is(err, ErrForbidden) {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err = s.Execute(ctx, "1", "timing-extend-test", c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = s.Execute(ctx, "1", "timing-stale-test", c); !errors.Is(err, ErrConflict) {
+		t.Fatal(err)
+	}
+	extended := original + 900
+	c.Timing.End, c.Timing.Minutes = extended, maxGiftMinutes
+	if _, err = s.Execute(ctx, "1", "timing-too-long-test", c); !errors.Is(err, ErrInvalid) {
+		t.Fatal(err)
+	}
+	s.Now = func() time.Time { return start.Add(6 * time.Minute) }
+	if offer, _, err := s.Gift(ctx, "3", "", spend); err != nil || offer == nil || offer.End != extended {
+		t.Fatal(offer, err)
+	}
+	// The second claimant passes qualification after the round has been stopped.
+	waiting, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		offer, receipt, err := s.Gift(ctx, "3", r.ID, func(ctx context.Context, _, _ string) (*int64, error) {
+			close(waiting)
+			select {
+			case <-release:
+				return giftNumber(101), nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		})
+		if err == nil && (offer != nil || receipt != nil) {
+			err = fmt.Errorf("stopped round accepted a fresh claim")
+		}
+		done <- err
+	}()
+	select {
+	case <-waiting:
+	case err := <-done:
+		t.Fatalf("claim unexpectedly returned: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("claim did not reach eligibility check")
+	}
+	c = Command{Op: "gift_stop", Timing: &GiftTiming{ID: r.ID, End: extended}}
+	_, err = s.Execute(ctx, "1", "timing-stop-test", c)
+	close(release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Execute(ctx, "1", "timing-stop-test", c); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Execute(ctx, "1", "timing-stop-again", c); !errors.Is(err, ErrClosed) {
+		t.Fatal(err)
+	}
+	if offer, _, err := s.Gift(ctx, "3", "", spend); err != nil || offer != nil {
+		t.Fatal(offer, err)
+	}
+	if _, receipt, err := s.Gift(ctx, "2", r.ID, nil); err != nil || receipt == nil || *receipt != *first {
+		t.Fatal(receipt, err)
+	}
+	report, err := s.GiftReport(ctx, "1", "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := report.([]GiftReport)[0]
+	if !row.Stopped || row.End != s.Now().Unix() || row.People != 1 {
+		t.Fatal(row)
+	}
+	var changed int
+	if err = s.DB.QueryRow("SELECT COUNT(*) FROM metar_gift_timing_audit WHERE round_id=?", r.ID).Scan(&changed); err != nil || changed != 2 {
+		t.Fatal(changed, err)
+	}
+	if _, err = s.Execute(ctx, "1", "timing-start-next", Command{Op: "gift_start", Gift: &GiftRules{Name: "新一轮", Minutes: 5, Exp: &GiftRange{1, 1}}}); err != nil {
+		t.Fatal(err)
+	}
+}
