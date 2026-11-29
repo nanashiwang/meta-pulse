@@ -23,6 +23,7 @@ type GiftTier struct {
 
 type GiftTierOverview struct {
 	Name            string         `json:"name"`
+	Minutes         int64          `json:"minutes"`
 	SocialInclusive bool           `json:"social_inclusive"`
 	Tiers           []GiftTier     `json:"tiers"`
 	Unassigned      GiftTierTotals `json:"unassigned"`
@@ -58,7 +59,7 @@ func (s *Store) GiftTierReport(ctx context.Context, actor, id string) (GiftTierO
 	if err != nil {
 		return out, err
 	}
-	out.Name, out.SocialInclusive = config.Name, config.SocialInclusive
+	out.Name, out.Minutes, out.SocialInclusive = config.Name, config.Minutes, config.SocialInclusive
 	for i, rule := range config.orderedRules() {
 		out.Tiers = append(out.Tiers, GiftTier{Number: i + 1, Rule: rule})
 	}

@@ -59,6 +59,7 @@
   }
   function adminHTML() {
     return `<section class="card card-pad lg-admin" data-gifts><details data-gift-editor><summary>限时赠礼 · 创建活动</summary><p data-round-state>正在核对当前轮次…</p><form class="member-event-form lg-form">
+      <div class="lg-template"><label>历史模板<select data-gift-template disabled><option value="">正在读取历史配置…</option></select></label><button type="button" class="btn" data-apply-template disabled>使用历史配置</button></div><p class="lg-template-status" data-template-status aria-live="polite"></p>
       <section class="lg-group lg-basic"><h3>基本设置</h3><div class="lg-basics"><label>赠礼名称<input name="name" required maxlength="80" placeholder="例如：周末回馈"></label><label>持续时间（分钟）<input type="number" name="minutes" min="1" max="43200" value="60" required></label></div></section>
       <div class="lg-rule-list"><p>按顺序从上到下匹配，满员规则直接跳过；每人只领取第一组满足条件且有名额的奖励。</p><div data-rule-list>${ruleHTML(
         "r1-",
@@ -138,6 +139,9 @@
     if (!count) throw Error("至少选择一种奖品。");
     return g;
   }
+  function templateButton(id) {
+    return '<button type="button" class="btn" data-use-template="' + esc(id) + '">用作模板</button>';
+  }
   function historyGrid(rows, detail, nav, translate = (text) => text) {
     if (!rows.length)
       return (
@@ -190,7 +194,7 @@
         return (
           "<tr>" +
           initial
-            .concat(rewards, detail ? [] : ['<div class="lg-report-actions">' + nav(1, "档位配置", v.ID, "tiers") + nav(1, "每人明细", v.ID) + "</div>"])
+            .concat(rewards, detail ? [] : ['<div class="lg-report-actions">' + nav(1, "档位配置", v.ID, "tiers") + nav(1, "每人明细", v.ID) + templateButton(v.ID) + "</div>"])
             .map((cell, i) =>
               i === 0
                 ? '<th scope="row">' + cell + "</th>"
@@ -209,12 +213,17 @@
       labels.map(label => '<th scope="col">' + esc(label) + '</th>').join('') +
       '</tr></thead><tbody>' + body + '</tbody></table></div>';
   }
-  function usageAmount(raw) {
+  function usageFields(raw) {
+    if (!raw) return ["", 4];
     const digits = BigInt(raw).toString();
     const places = digits.length > 8 ? 8 : 4;
     const padded = digits.padStart(places + 1, "0");
     const fraction = padded.slice(-places).replace(/0+$/, "");
-    return padded.slice(0, -places) + (fraction ? "." + fraction : "") + (places === 8 ? " 亿" : " 万");
+    return [padded.slice(0, -places) + (fraction ? "." + fraction : ""), places];
+  }
+  function usageAmount(raw) {
+    const [value, places] = usageFields(raw);
+    return value + (places === 8 ? " 亿" : " 万");
   }
   function tierGrid(round, id, nav) {
     const compare = round.social_inclusive ? "≥" : ">";
@@ -308,27 +317,69 @@
     return load;
   }
 
+  // Stage every rule off the page so an invalid or incomplete snapshot cannot
+  // replace any part of the administrator's current draft.
+  function stageTemplate(snapshot, list) {
+    if (typeof snapshot?.name !== "string" || !snapshot.name.trim() ||
+        !Number.isInteger(snapshot.minutes) || snapshot.minutes < 1 || snapshot.minutes > 43200 ||
+        typeof snapshot.social_inclusive !== "boolean" || !Array.isArray(snapshot.tiers) ||
+        !snapshot.tiers.length || snapshot.tiers.length > 8) throw Error("历史配置不完整，未修改当前草稿。");
+    const stage = list.ownerDocument.createElement("div");
+    stage.innerHTML = snapshot.tiers.map((_, i) => ruleHTML("r" + (i + 1) + "-")).join("");
+    snapshot.tiers.forEach((tier, i) => {
+      const row = stage.children[i], rule = tier.rule;
+      if (tier.number !== i + 1 || !rule) throw Error("历史档位不完整。");
+      const prefix = row.dataset.rule;
+      const put = (key, value) => { row.querySelector('[name="' + prefix + key + '"]').value = value ?? ""; };
+      const [usage, unit] = usageFields(rule.usage_raw);
+      put("usage", usage);
+      put("unit", unit);
+      for (const gate of ["likes", "comments"]) {
+        if (rule[gate] == null) continue;
+        const min = rule[gate] + (snapshot.social_inclusive ? 0 : 1);
+        if (min > 1000000) throw Error("旧版互动门槛超过新版可填写范围，不能原样套用。");
+        put(gate, min);
+      }
+      put("max_claims", rule.max_claims);
+      for (const [key, , precision] of points) {
+        const prize = rule[key];
+        if (!prize) continue;
+        const mode = prize.min === prize.max ? "fixed" : "random";
+        row.querySelector('[name="' + prefix + key + 'mode"][value="' + mode + '"]').checked = true;
+        rewardFields(row.querySelector('[data-prize="' + key + '"]'));
+        put(key + "lo", amount(prize.min, precision));
+        if (mode === "random") put(key + "hi", amount(prize.max, precision));
+      }
+      readRule((key) => {
+        const field = key.endsWith("mode") ? ':checked' : '';
+        return row.querySelector('[name="' + prefix + key + '"]' + field)?.value ?? "";
+      });
+    });
+    return stage;
+  }
+
   function adminMount(el, admin, command, history) {
     if (!el || !history) return;
     const form = el.querySelector("form"),
       msg = form.querySelector("[role=status]");
     const list = form.querySelector("[data-rule-list]"),
       add = form.querySelector("[data-add-rule]");
+    let nextRule = 2, draftChanged = false;
+    form.addEventListener?.("input", () => { draftChanged = true; });
+    const updateOrder = () => {
+      const rows = Array.from(list.children);
+      rows.forEach((row, i) => {
+        row.querySelector("[data-rule-title]").textContent =
+          "规则 " + (i + 1) + (i === 0 ? "（最高优先级）" : "");
+        row.querySelector('[data-rule-action="up"]').disabled = i === 0;
+        row.querySelector('[data-rule-action="down"]').disabled =
+          i === rows.length - 1;
+        row.querySelector('[data-rule-action="remove"]').disabled =
+          rows.length === 1;
+      });
+      add.disabled = rows.length >= 8;
+    };
     if (list && add) {
-      let nextRule = 2;
-      const updateOrder = () => {
-        const rows = Array.from(list.children);
-        rows.forEach((row, i) => {
-          row.querySelector("[data-rule-title]").textContent =
-            "规则 " + (i + 1) + (i === 0 ? "（最高优先级）" : "");
-          row.querySelector('[data-rule-action="up"]').disabled = i === 0;
-          row.querySelector('[data-rule-action="down"]').disabled =
-            i === rows.length - 1;
-          row.querySelector('[data-rule-action="remove"]').disabled =
-            rows.length === 1;
-        });
-        add.disabled = rows.length >= 8;
-      };
       list.onchange = (e) => {
         if (e.target.matches("input[type=radio]"))
           rewardFields(e.target.closest("[data-prize]"));
@@ -336,6 +387,7 @@
       list.onclick = (e) => {
         const action = e.target.closest("[data-rule-action]");
         if (!action || action.disabled) return;
+        draftChanged = true;
         const row = action.closest("[data-rule]");
         if (action.dataset.ruleAction === "up")
           row.previousElementSibling.before(row);
@@ -346,6 +398,7 @@
       };
       add.onclick = () => {
         if (list.children.length >= 8) return;
+        draftChanged = true;
         list.insertAdjacentHTML("beforeend", ruleHTML("r" + nextRule++ + "-"));
         updateOrder();
         list.lastElementChild.querySelector("input").focus();
@@ -354,11 +407,15 @@
     }
     const button = form.querySelector(".lg-submit button"),
       status = el.querySelector("[data-round-state]"),
-      report = history.querySelector("[data-report]");
+      report = history.querySelector("[data-report]"),
+      picker = form.querySelector("[data-gift-template]"),
+      apply = form.querySelector("[data-apply-template]"),
+      templateStatus = form.querySelector("[data-template-status]");
     let state = "checking",
       current = null,
       until = 0,
       busy = false,
+      importing = false,
       disposed = false,
       ticket = 0,
       headVersion = 0,
@@ -376,7 +433,8 @@
       label +
       "</button>";
     function paint() {
-      button.disabled = busy || state !== "idle";
+      button.disabled = busy || importing || state !== "idle";
+      if (apply && picker) apply.disabled = busy || importing || !picker.value;
       button.textContent = busy
         ? "正在核对…"
         : state === "live"
@@ -390,6 +448,51 @@
             : state === "error"
               ? "暂时无法确认当前轮次，请刷新记录后再开启。"
               : "正在核对当前轮次…";
+    }
+    function showTemplates(rows) {
+      if (!picker) return;
+      const selected = picker.value;
+      const stamp = (time) => new Date(time * 1000).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" });
+      picker.innerHTML = '<option value="">' + (rows.length ? '选择近期活动' : '暂无历史配置') + '</option>' +
+        rows.map(row => '<option value="' + esc(row.ID) + '">' + esc(row.Name) + ' · ' + esc(stamp(row.Start)) + '</option>').join("");
+      if (rows.some(row => String(row.ID) === selected)) picker.value = selected;
+      picker.disabled = !rows.length;
+    }
+    async function applyTemplate(id) {
+      if (!list || !add || !templateStatus || !id || disposed || busy || importing) return;
+      const editor = el.querySelector("[data-gift-editor]");
+      if (editor) editor.open = true;
+      importing = true;
+      templateStatus.textContent = "正在读取历史配置…";
+      paint();
+      try {
+        const snapshot = await admin.request("/metar/events/gift-history?id=" + encodeURIComponent(id) + "&tiers=1");
+        if (disposed) return;
+        const stage = stageTemplate(snapshot, list);
+        if (draftChanged && !root.confirm("使用历史配置会覆盖当前草稿，确定继续？")) {
+          templateStatus.textContent = "已保留当前草稿。";
+          return;
+        }
+        form.elements.name.value = snapshot.name;
+        form.elements.minutes.value = snapshot.minutes;
+        nextRule = stage.children.length + 1;
+        list.replaceChildren(...stage.children);
+        updateOrder();
+        draftChanged = true;
+        const converted = !snapshot.social_inclusive && snapshot.tiers.some(({ rule }) => rule.likes != null || rule.comments != null);
+        templateStatus.textContent = "已带入「" + snapshot.name + "」的配置。可继续修改，尚未开启活动。" +
+          (converted ? "旧版互动门槛已换算成等价的「大于等于」。" : "");
+        form.elements.name.focus();
+      } catch (err) {
+        if (!disposed) templateStatus.textContent = err?.status ? "历史配置读取失败，当前草稿未修改。" : (err?.message || "历史配置读取失败，当前草稿未修改。");
+      } finally {
+        importing = false;
+        if (!disposed) paint();
+      }
+    }
+    if (picker && apply) {
+      picker.onchange = paint;
+      apply.onclick = () => void applyTemplate(picker.value);
     }
     async function load(page = 1, id = "", show = true, view = "") {
       const head = page === 1 && !id;
@@ -412,6 +515,7 @@
         if (disposed) return false;
         if (view === "tiers" ? !Array.isArray(rows?.tiers) : !Array.isArray(rows)) throw Error();
         if (head && hv === headVersion) {
+          showTemplates(rows);
           current = rows.find(
             (v) => v.End > (v.ServerNow ?? Date.now() / 1000),
           );
@@ -425,7 +529,7 @@
         }
         if (show && seq === ticket) {
           const toolbar = id ? '<div class="lg-report-actions">' + nav(roundListPage, "返回赠礼记录", "") +
-            (view === "tiers" ? nav(1, "全部领取明细", id) : nav(1, "档位配置", id, "tiers")) + '</div>' : '';
+            (view === "tiers" ? nav(1, "全部领取明细", id) + templateButton(id) : nav(1, "档位配置", id, "tiers")) + '</div>' : '';
           const title = view && view !== "tiers" ? '<h4 class="lg-report-title">' +
             (view === "0" ? "未记录档位" : "档位 " + esc(view)) + ' · 每人领取明细</h4>' : '';
           report.innerHTML = toolbar + (view === "tiers" ? tierGrid(rows, id, nav) : title +
@@ -446,14 +550,18 @@
       }
     }
     history.onclick = (e) => {
-      const b = e.target.closest("[data-list]");
+      const b = e.target.closest("[data-use-template], [data-list]");
+      if (b?.dataset.useTemplate) {
+        void applyTemplate(b.dataset.useTemplate);
+        return;
+      }
       if (!b) return;
       if (b.dataset.refreshHistory !== undefined) void load(activePage, activeId, true, activeView);
       else void load(Number(b.dataset.list), b.dataset.round || "", true, b.dataset.giftView || "");
     };
     form.onsubmit = async (e) => {
       e.preventDefault();
-      if (disposed || busy || state !== "idle") return;
+      if (disposed || busy || importing || state !== "idle") return;
       busy = true;
       paint();
       try {

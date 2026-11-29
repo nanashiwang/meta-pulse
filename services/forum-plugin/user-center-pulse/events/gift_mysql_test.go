@@ -314,7 +314,7 @@ func TestMySQLGiftTierHistoryUsesFrozenRulesAndFiltersBeforePagination(t *testin
 	}
 	s.Now = func() time.Time { return time.Unix(1900000000, 0) }
 	report, err := s.GiftTierReport(ctx, "1", r.ID)
-	if err != nil || len(report.Tiers) != 3 || report.Name != "tier history" || !report.SocialInclusive {
+	if err != nil || len(report.Tiers) != 3 || report.Name != "tier history" || report.Minutes != 5 || !report.SocialInclusive {
 		t.Fatal(report, err)
 	}
 	a, b, c := report.Tiers[0], report.Tiers[1], report.Tiers[2]

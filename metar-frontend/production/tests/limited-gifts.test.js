@@ -36,6 +36,8 @@ test("admin can choose each reward mode and numeric limits", () => {
     "r1-max_claims",
   ])
     assert.ok(html.includes('name="' + n + '"'));
+  assert.match(html, /data-gift-template disabled/);
+  assert.match(html, /type="button" class="btn" data-apply-template disabled>使用历史配置/);
   assert.match(html, /type="radio" name="r1-flashmode" value="none" checked/);
   assert.match(html, /type="radio" name="r1-flashmode" value="random"/);
   assert.match(html, /class="lg-quantities" hidden/);
@@ -250,5 +252,41 @@ test("admin history shows frozen tier settings and keeps filter on page and refr
   await click({ list:'1', round:'7', giftView:'0' });
   assert.match(paths.at(-1), /rule=0$/);
   assert.match(report.innerHTML, /未记录档位 · 每人领取明细.*旧领取者/);
+  stop();
+});
+
+
+test("template download failure keeps the draft and never starts a round", async () => {
+  const picker = { value: "" }, apply = {}, status = {}, editor = {};
+  const draft = { name: { value: "未发布草稿" }, minutes: { value: "45" } };
+  const selectors = {
+    "[data-gift-template]": picker,
+    "[data-apply-template]": apply,
+    "[data-template-status]": status,
+    "[data-rule-list]": { children: [] },
+    "[data-add-rule]": {},
+    ".lg-submit button": {},
+    "[role=status]": {},
+  };
+  const form = { elements: draft, querySelector: (key) => selectors[key] };
+  const el = { querySelector: (key) => key === "form" ? form : key === "[data-gift-editor]" ? editor : {} };
+  const paths = [];
+  const stop = w.MetarLimitedGift.adminMount(el, { request: async (path) => {
+    paths.push(path);
+    if (path.includes("tiers")) throw { status: 503 };
+    return [{ ID: "9", Name: "<旧活动>", Start: 1, End: 2, ServerNow: 3 }];
+  } }, () => assert.fail("loading a template must not start an activity"), { querySelector: () => ({}) });
+  await new Promise(setImmediate);
+  assert.match(picker.innerHTML, /&lt;旧活动&gt;/);
+  picker.value = "9";
+  picker.onchange();
+  assert.equal(apply.disabled, false);
+  apply.onclick();
+  assert.equal(apply.disabled, true);
+  await new Promise(setImmediate);
+  assert.equal(paths.at(-1), "/metar/events/gift-history?id=9&tiers=1");
+  assert.equal(editor.open, true);
+  assert.match(status.textContent, /草稿未修改/);
+  assert.deepEqual(draft, { name: { value: "未发布草稿" }, minutes: { value: "45" } });
   stop();
 });
