@@ -1310,7 +1310,7 @@ Answer 验证受保护的一对一绑定后，先提交 EXP 账本，再 ACK。A
 
 ## 社区外链图片导入边界
 
-公共上传 `/answer/api/v1/file` 的网关请求体上限为 9 MiB（仅此精确路径），覆盖 Answer 默认 4 MiB 图片/8 MiB 附件和 multipart 开销；认证头、Cookie allowlist 与身份头剥离规则与原生 API 一致。文件大小、格式与 Storage 事实仍由 Answer 校验。其他写接口不放宽。
+公共上传 `/answer/api/v1/file` 的网关请求体上限为 11 MiB（仅此精确路径），容纳单个 10 MiB 文件和 multipart 开销。认证头、Cookie allowlist 与身份头剥离规则与原生 API 一致。文件大小、格式与 Storage 事实仍由 Answer 校验。其他写接口不放宽。
 
 Answer 官方 editor 插件在帖子/回答的编辑上下文中识别图片，经过认证的同源 POST `/answer/api/v1/metar/images/fetch` 下载光栅字节，再调用原生 `/answer/api/v1/file` 保存；只有上传成功才修改当前编辑器正文。插件不保存帖子、不直接写附件或文件记录；Answer 仍拥有发布、内容、文件、权限、Storage 和孤儿清理事实。原生本地账号即可使用，不需要 new-api 绑定。
 

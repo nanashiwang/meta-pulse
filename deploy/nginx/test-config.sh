@@ -111,4 +111,4 @@ echo 'gateway config tests passed'
 [ "$(grep -c 'proxy_set_header Cookie $analytics_cookie;' "$config")" -eq 1 ] || die 'analytics cookie must stay on its own endpoint'
 grep -A20 'location \^~ /answer/api/v1/metar/analytics/' "$config" | grep -q 'limit_req zone=community_analytics' || die 'analytics must be rate limited'
 
-grep -A3 'location = /answer/api/v1/file {' "$config" | grep -q 'client_max_body_size 9m;' || die 'native upload limit is missing'
+grep -A3 'location = /answer/api/v1/file {' "$config" | grep -q 'client_max_body_size 11m;' || die 'native upload limit is missing'

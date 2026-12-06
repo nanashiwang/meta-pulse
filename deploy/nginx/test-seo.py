@@ -84,12 +84,17 @@ def main():
             upload_headers = {'Cookie': 'visit=fixture; unrelated=secret',
                               'Authorization': 'fixture-token', 'New-Api-User': '999',
                               'X-Pulse-Signature': 'forged'}
-            for size in [1024, 2 * 1024 * 1024, 8 * 1024 * 1024 + 1024]:
+            boundary = 'metar-upload-test'
+            upload_headers['Content-Type'] = f'multipart/form-data; boundary={boundary}'
+            prefix = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="fixture.bin"\r\n'
+                      'Content-Type: application/octet-stream\r\n\r\n').encode()
+            suffix = f'\r\n--{boundary}--\r\n'.encode()
+            for size in [1024, 2 * 1024 * 1024, 10 * 1024 * 1024]:
                 status, _, body = get('/answer/api/v1/file', method='POST',
-                    request_headers=upload_headers, request_body=b'x' * size)
+                    request_headers=upload_headers, request_body=prefix + b'x' * size + suffix)
                 assert status == 200 and body == 'visit=fixture|||fixture-token', (size, status, body[:100])
             assert get('/answer/api/v1/file', method='POST',
-                       request_headers={'Content-Length': str(10 * 1024 * 1024)})[0] == 413
+                       request_headers={'Content-Length': str(11 * 1024 * 1024 + 1)})[0] == 413
             assert get('/answer/api/v1/question', method='POST',
                        request_headers={'Content-Length': str(2 * 1024 * 1024)})[0] == 413
 
