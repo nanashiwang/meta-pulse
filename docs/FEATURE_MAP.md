@@ -99,8 +99,9 @@ new-api 接收端与实际到账、生产普通账号流程、邮件与跨实例
 `https://metarhub.com` 复用 Answer 本地账号、受保护绑定和原有同源 BFF。SEO、博客和站点地图使用新域名；[主网关](../deploy/nginx/meta-pulse.conf)、[前置网关](../deploy/nginx/metar-relay.conf) 与[旧域名兼容](../deploy/nginx/metar-legacy-redirect.conf) 保持两段 TLS 校验、Cookie 隔离、ACME 和写请求边界。[双网关回归](../deploy/nginx/test-relay.py) 覆盖旧域名 GET/HEAD 跳转、写请求 409、SSO 参数丢弃及旧证书续期。Answer SiteURL 与 new-api 固定回调是独立运行配置，发布本身不替代[部署核验](../deploy/nginx/README.md#从-metaruk-迁移至-metarhubcom)。
 
 
-| 自动导入外链图片 | 已核对的入口与边界 | 验证 |
+| 论坛正文编辑器 | 已核对的入口与边界 | 验证 |
 |---|---|---|
+| 正文标题、加粗与斜体 | [原生工具栏补丁](../services/forum/answer-editor-formatting.patch)与[Markdown 选区处理](../services/forum/editor-formatting.mjs)供发帖、编辑和回答共用。标题与粗斜体可按任意顺序叠加，支持引用、列表和多行选区。保留原生预览、发布和独立的帖子标题框 | [CodeMirror 组合排版回归](../services/forum-plugin/user-center-pulse/tests/editor-formatting.test.mjs)覆盖局部选择、格式切换、占位文字与代码边界 |
 | 原生发帖、回答、编辑与草稿 | [editor 插件](../services/forum-plugin/user-center-pulse/image-import-editor.tsx)、[队列与 Markdown 图片定位](../services/forum-plugin/user-center-pulse/image-import.js)、[认证下载](../services/forum-plugin/user-center-pulse/image_import.go)：Answer 会话和实时活跃账号，同源 POST，公开 HTTPS 光栅图片；复用原生上传/Storage/文件记录，成功才替换，不改普通链接或代码 | [下载边界](../services/forum-plugin/user-center-pulse/imageimport/fetch_test.go)、[身份与限流](../services/forum-plugin/user-center-pulse/image_import_test.go)、[真实 HTTP/Brotli/反向代理完整传输](../services/forum-plugin/user-center-pulse/image_import_transport_test.go)、[编辑恢复与上传](../services/forum-plugin/user-center-pulse/tests/image-import.test.mjs)；`make test-editor-images`、论坛 Go 测试与真实 Answer 构建 |
 
 ## 脉冲券清零与重新起算（2026-11-01）

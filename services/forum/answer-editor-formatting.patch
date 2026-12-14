@@ -1,0 +1,104 @@
+diff --git a/ui/src/components/Editor/ToolBars/heading.tsx b/ui/src/components/Editor/ToolBars/heading.tsx
+index 8b0cb60..6b53442 100644
+--- a/ui/src/components/Editor/ToolBars/heading.tsx
++++ b/ui/src/components/Editor/ToolBars/heading.tsx
+@@ -23,6 +23,7 @@ import { useTranslation } from 'react-i18next';
+
+ import ToolItem from '../toolItem';
+ import { IEditorContext } from '../types';
++import { applyMarkdown } from '../utils/extension';
+
+ let context: IEditorContext;
+ const Heading = () => {
+@@ -63,13 +64,8 @@ const Heading = () => {
+   const [isLocked, setLockState] = useState(false);
+
+   const handleClick = (level = 2, label = '大标题') => {
+-    const { replaceLines } = context;
+-
+-    replaceLines((line) => {
+-      line = line.trim().replace(/^#*/, '').trim();
+-      line = `${'#'.repeat(level)} ${line || label}`;
+-      return line;
+-    }, level + 1);
++    applyMarkdown(context.editor, { level, placeholder: label });
++    context.editor.focus();
+     setShowState(false);
+   };
+   const onAddHeader = (ctx) => {
+diff --git a/ui/src/components/Editor/utils/extension.ts b/ui/src/components/Editor/utils/extension.ts
+index 4118fed..b4d9dc7 100644
+--- a/ui/src/components/Editor/utils/extension.ts
++++ b/ui/src/components/Editor/utils/extension.ts
+@@ -17,11 +17,24 @@
+  * under the License.
+  */
+
++import { markdownLanguage } from '@codemirror/lang-markdown';
+ import { EditorSelection, StateEffect } from '@codemirror/state';
+ import { EditorView, keymap, KeyBinding } from '@codemirror/view';
+
+ import { Editor, Position } from '../types';
+
++import { formatMarkdown } from './formatting';
++
++export function applyMarkdown(
++  editor: Editor,
++  format:
++    | { level: number; placeholder: string }
++    | { marker: string; placeholder?: string },
++) {
++  const edit = formatMarkdown(editor.state, markdownLanguage.parser, format);
++  if (edit) editor.dispatch(edit);
++}
++
+ const createEditorUtils = (editor: Editor) => {
+   editor.focus = () => {
+     editor.contentDOM.focus();
+@@ -157,6 +170,10 @@ const createEditorUtils = (editor: Editor) => {
+   };
+
+   editor.wrapText = (before: string, after = before, defaultText) => {
++    if (before === after && (before === '*' || before === '**')) {
++      applyMarkdown(editor, { marker: before, placeholder: defaultText });
++      return;
++    }
+     const range = editor.state.selection.ranges[0];
+     const selection = editor.state.sliceDoc(range.from, range.to);
+     const text = `${before}${selection || defaultText}${after}`;
+@@ -181,11 +198,19 @@ const createEditorUtils = (editor: Editor) => {
+     symbolLen = 0,
+   ) => {
+     const range = editor.state.selection.ranges[0];
+-    const line = editor.state.doc.lineAt(range.from).number;
+-    const { from, to } = editor.state.doc.line(line);
++    const { doc } = editor.state;
++    const { from } = doc.lineAt(range.from);
++    const { to } = doc.lineAt(Math.max(range.from, range.to - 1));
+     const lines = editor.state.sliceDoc(from, to).split('\n');
+-
+-    const insert = lines.map(replace).join('\n');
++    let index = 0;
++    const insert = lines
++      .map((line) => {
++        if (lines.length > 1 && !line.trim()) return line;
++        const next = replace(line, index, lines);
++        index += 1;
++        return next;
++      })
++      .join('\n');
+     const selectionStart = from;
+     const selectionEnd = from + insert.length;
+
+@@ -198,7 +223,10 @@ const createEditorUtils = (editor: Editor) => {
+         },
+       ],
+       selection: EditorSelection.create([
+-        EditorSelection.range(selectionStart + symbolLen, selectionEnd),
++        EditorSelection.range(
++          Math.min(selectionStart + symbolLen, selectionEnd),
++          selectionEnd,
++        ),
+       ]),
+     });
+   };
