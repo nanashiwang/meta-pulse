@@ -39,6 +39,8 @@ type DrawChoice struct {
 	QuotaExpiresAt time.Time `json:"quota_expires_at"`
 }
 type RewardRules struct {
+	ProtectedPool          bool               `json:"protected_pool,omitempty"`
+	SplitBatch             bool               `json:"split_batch,omitempty"`
 	SelectionVersion       int                `json:"selection_version"`
 	QueriedAt              time.Time          `json:"queried_at"`
 	TicketCount            int64              `json:"ticket_count"`
@@ -173,9 +175,23 @@ func (s *RewardRulesService) get(ctx context.Context, userID uint64) (RewardRule
 			return false
 		})
 		draws := []DrawChoice{}
+		pool := current
+		split := false
 		for _, c := range candidates {
 			exp := !now.Before(c.expires)
-			token := signSelection(s.SelectionSecret, userID, current, c.lot, exp, c.source.ID)
+			next, e := ticketPool(ctx, repos.Period, current, c.source, c.lot, now)
+			if e != nil {
+				return e
+			}
+			if len(draws) == 0 {
+				pool = next
+			} else if pool.ID != next.ID {
+				// A batch has one visible probability table. Never silently
+				// include a different pool in the same confirmation.
+				split = true
+				break
+			}
+			token := signSelection(s.SelectionSecret, userID, pool, c.lot, exp, c.source.ID)
 			for n := int64(0); n < c.remaining && len(draws) < 5; n++ {
 				draws = append(draws, DrawChoice{Selection: token, ExperienceOnly: exp, QuotaExpiresAt: c.expires})
 			}
@@ -187,7 +203,7 @@ func (s *RewardRulesService) get(ctx context.Context, userID uint64) (RewardRule
 			// The first choice controls single-draw odds; the EXP table also describes
 			// any expired choices later in the batch.
 			viewLot := &ports.TicketLot{QuotaExpiresAt: draws[0].QuotaExpiresAt}
-			result, result.Budgets, err = s.ruleView(ctx, repos, current, viewLot, now)
+			result, result.Budgets, err = s.ruleView(ctx, repos, pool, viewLot, now)
 			if err != nil {
 				return err
 			}
@@ -195,12 +211,14 @@ func (s *RewardRulesService) get(ctx context.Context, userID uint64) (RewardRule
 			result.Selection = draws[0].Selection
 		}
 		expired := &ports.TicketLot{QuotaExpiresAt: now}
-		expView, _, err := s.ruleView(ctx, repos, current, expired, now)
+		expView, _, err := s.ruleView(ctx, repos, pool, expired, now)
 		if err != nil {
 			return err
 		}
 		result.ExperienceRewards = expView.Rewards
 		result.ExperienceTotalWeight = expView.TotalWeight
+		result.ProtectedPool = pool.ID != current.ID
+		result.SplitBatch = split
 		result.TicketCount = total
 		result.Draws = draws
 		if result.Enabled && len(s.SelectionSecret) > 0 {

@@ -127,6 +127,42 @@ func TestNominationQuotaReplayAndConcurrencyMySQL(t *testing.T) {
 		t.Fatal(status, err)
 	}
 }
+func TestMySQLAwardRecusalKeepsOthersEligible(t *testing.T) {
+	s, now := fixture(t)
+	ctx := context.Background()
+	*now = date(t, "2026-11-16 23:59:59")
+	execute(t, s, "2", "independent-nominate", Command{Op: "nominate", QuestionID: "100"}, false)
+	if _, err := s.DB.Exec("UPDATE user_role_rel SET role_id=2 WHERE user_id IN (1,2)"); err != nil {
+		t.Fatal(err)
+	}
+	*now = date(t, "2026-11-17 00:00:00")
+	deny := func(actor, key string, c Command) {
+		t.Helper()
+		if _, err := s.Execute(ctx, actor, key, c, true); !errors.Is(err, ErrForbidden) {
+			t.Fatalf("%s: %v", key, err)
+		}
+	}
+	selectPost := reviewCommand("select", "post", "100", 0)
+	deny("1", "independent-self-review", selectPost)
+	deny("2", "independent-nom-review", selectPost)
+	execute(t, s, "3", "independent-review", selectPost, true)
+	publish := reviewCommand("publish", "post", "", 1)
+	deny("2", "independent-nom-publish", publish)
+	execute(t, s, "3", "independent-publish", publish, true)
+	own := Command{Op: "grant", Period: selectPost.Period, SubjectID: "100", Version: 2}
+	deny("1", "independent-self-reward", own)
+	own.Op = "paid"
+	own.Reason = "test"
+	deny("1", "independent-self-record", own)
+	rec := Command{Op: "rec_grant", Period: selectPost.Period, SubjectID: "100", Version: 2, RecommenderID: "2"}
+	deny("2", "independent-nom-reward", rec)
+	rec.Op = "rec_paid"
+	rec.Reason = "test"
+	deny("2", "independent-nom-record", rec)
+	execute(t, s, "3", "independent-rec-paid", rec, true)
+	execute(t, s, "3", "independent-rec-paid", rec, true)
+}
+
 func TestWeeklyPublicationNeverPaysAndFreezesMySQL(t *testing.T) {
 	s, now := fixture(t)
 	ctx := context.Background()

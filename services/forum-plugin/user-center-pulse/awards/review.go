@@ -205,6 +205,27 @@ func (s *Store) syncCandidates(ctx context.Context, tx *sql.Tx, p Period, now ti
 	}
 	return nil
 }
+
+// Only a weekly post can give its nominators a share of the award. Check the
+// persisted nomination, not a client-supplied list or the reviewer's role at nomination.
+func independentReviewer(ctx context.Context, tx *sql.Tx, actor string, p Period, c Candidate) error {
+	if c.UserID == actor {
+		return ErrForbidden
+	}
+	if p.Type != "week" || p.Kind != "post" {
+		return nil
+	}
+	var one int
+	err := tx.QueryRowContext(ctx, "SELECT 1 FROM metar_award_nomination WHERE question_id=? AND user_id=? LIMIT 1 FOR SHARE", c.QuestionID, actor).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return ErrForbidden
+}
+
 func (s *Store) review(ctx context.Context, tx *sql.Tx, actor string, c Command, now time.Time) error {
 	at, _ := c.Period.ReviewAt()
 	if now.Before(at) {
@@ -227,8 +248,8 @@ func (s *Store) review(ctx context.Context, tx *sql.Tx, actor string, c Command,
 	if chosen == nil {
 		return ErrNotFound
 	}
-	if chosen.UserID == actor {
-		return ErrForbidden
+	if err = independentReviewer(ctx, tx, actor, c.Period, *chosen); err != nil {
+		return err
 	}
 	state := "rejected"
 	if c.Op == "select" {
@@ -248,7 +269,7 @@ func (s *Store) review(ctx context.Context, tx *sql.Tx, actor string, c Command,
 	_, err = tx.ExecContext(ctx, "UPDATE metar_award_candidate SET status=?,reason=?,criterion_one=?,criterion_two=?,review_hash=? WHERE period_type=? AND period_key=? AND kind=? AND subject_id=?", state, c.Reason, c.CriterionOne, c.CriterionTwo, chosen.ContentHash, c.Period.Type, c.Period.Key, c.Period.Kind, c.SubjectID)
 	return err
 }
-func (s *Store) publish(ctx context.Context, tx *sql.Tx, p Period, now time.Time) error {
+func (s *Store) publish(ctx context.Context, tx *sql.Tx, actor string, p Period, now time.Time) error {
 	at, _ := p.ReviewAt()
 	if now.Before(at) {
 		return ErrNotReady
@@ -271,6 +292,9 @@ func (s *Store) publish(ctx context.Context, tx *sql.Tx, p Period, now time.Time
 			return ErrQuota
 		}
 		seen[c.UserID] = true
+		if err = independentReviewer(ctx, tx, actor, p, c); err != nil {
+			return err
+		}
 		if !c.CriterionOne || !c.CriterionTwo || c.Reason == "" {
 			return ErrInvalid
 		}

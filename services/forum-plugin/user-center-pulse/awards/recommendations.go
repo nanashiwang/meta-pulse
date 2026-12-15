@@ -121,7 +121,7 @@ func (s *Store) markRecommendationPaid(ctx context.Context, tx *sql.Tx, actor st
 	if err != nil {
 		return err
 	}
-	if status != "awarded" {
+	if status != "awarded" || actor == c.RecommenderID {
 		return ErrForbidden
 	}
 	if err := ensureNotQueued(ctx, tx, recommendationSource(questionID, c.RecommenderID)); err != nil {

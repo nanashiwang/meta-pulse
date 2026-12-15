@@ -73,6 +73,35 @@ func lockRewardRule(ctx context.Context, repo ports.IdempotencyRepository) error
 	_, err := repo.GetOrCreateForUpdate(ctx, "period_create_lock", "global", "447cc9dbdc73a33ea5be9cef405e81ef56c4e23b9202238aee120a0078c2fb2a")
 	return err
 }
+
+// Only tickets issued before this specific rollout keep their original pool.
+// A later manual publication must not revoke the protection. Expired tickets
+// still use the current EXP table. Preview and the locked spend share this test.
+func ticketPool(ctx context.Context, repo ports.PeriodRepository, current, source period.Period, lot *ports.TicketLot, now time.Time) (period.Period, error) {
+	if lot == nil || current.ID == source.ID || !current.Continuous || !source.Continuous ||
+		!now.Before(lot.QuotaExpiresAt) || now.Before(longTermStart()) || !lot.EarnedAt.Before(current.StartsAt) {
+		return current, nil
+	}
+	rollout := current
+	if current.Key != LongTermPolicyKey {
+		var err error
+		rollout, err = repo.FindByKey(ctx, LongTermPolicyKey)
+		if errors.Is(err, ports.ErrNotFound) {
+			return current, nil
+		}
+		if err != nil {
+			return period.Period{}, err
+		}
+	}
+	if !publishedPolicy(rollout, LongTermPolicyKey) || !rollout.Contains(now) || !lot.EarnedAt.Before(rollout.StartsAt) {
+		return current, nil
+	}
+	if !source.Contains(now) {
+		return period.Period{}, ErrSelectionChanged
+	}
+	return source, nil
+}
+
 func selectedTicket(ctx context.Context, repos ports.Repositories, choice ticketSelection, userID uint64, now time.Time) (period.Period, period.Period, *ports.TicketLot, error) {
 	var current, source period.Period
 	fail := func(err error) (period.Period, period.Period, *ports.TicketLot, error) {
@@ -91,9 +120,6 @@ func selectedTicket(ctx context.Context, repos ports.Repositories, choice ticket
 	if err != nil {
 		return fail(err)
 	}
-	if current.ID != choice.PeriodID || current.ConfigVersion != choice.ConfigVersion {
-		return fail(ErrSelectionChanged)
-	}
 	if err = repos.Tickets.LockUser(ctx, userID); err != nil {
 		return fail(err)
 	}
@@ -102,7 +128,7 @@ func selectedTicket(ctx context.Context, repos ports.Repositories, choice ticket
 		return fail(err)
 	}
 	if !source.Continuous {
-		if choice.LotID != 0 || choice.ExperienceOnly || source.Status != period.StatusActive || !source.Contains(now) {
+		if current.ID != choice.PeriodID || current.ConfigVersion != choice.ConfigVersion || choice.LotID != 0 || choice.ExperienceOnly || source.Status != period.StatusActive || !source.Contains(now) {
 			return fail(ErrSelectionChanged)
 		}
 		return current, source, nil, nil
@@ -114,7 +140,14 @@ func selectedTicket(ctx context.Context, repos ports.Repositories, choice ticket
 	if lot == nil || lot.UserID != userID || lot.PeriodID != source.ID || lot.Remaining <= 0 || (!now.Before(lot.QuotaExpiresAt)) != choice.ExperienceOnly {
 		return fail(ErrSelectionChanged)
 	}
-	return current, source, lot, nil
+	pool, err := ticketPool(ctx, repos.Period, current, source, lot, now)
+	if err != nil {
+		return fail(err)
+	}
+	if pool.ID != choice.PeriodID || pool.ConfigVersion != choice.ConfigVersion {
+		return fail(ErrSelectionChanged)
+	}
+	return pool, source, lot, nil
 }
 
 // Store only final business refusals before ANY financial write. Returning nil

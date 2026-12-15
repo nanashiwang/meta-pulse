@@ -28,12 +28,43 @@ type FlashReceipt struct {
 	Status     string
 }
 
-func RandomFlashCents() (int64, error) {
-	n, err := rand.Int(rand.Reader, big.NewInt(150))
+// The earned day is the Shanghai check-in date, including for delayed repairs.
+// These are inclusive cent ranges. Select the band first, then a uniform cent.
+const LongTermFlashDay = "2027-01-01"
+
+func flashBand(bucket int64) (int64, int64) {
+	switch {
+	case bucket < 75:
+		return 15, 35
+	case bucket < 95:
+		return 36, 71
+	default:
+		return 72, 150
+	}
+}
+
+func randomCentIndex(limit int64) (int64, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(limit))
 	if err != nil {
 		return 0, err
 	}
-	return n.Int64() + 1, nil
+	return n.Int64(), nil
+}
+
+func flashCentsForDay(day string, pick func(int64) (int64, error)) (int64, error) {
+	lo, hi := int64(1), int64(150)
+	if day >= LongTermFlashDay {
+		bucket, err := pick(100)
+		if err != nil {
+			return 0, err
+		}
+		lo, hi = flashBand(bucket)
+	}
+	offset, err := pick(hi - lo + 1)
+	if err != nil {
+		return 0, err
+	}
+	return lo + offset, nil
 }
 
 // Generate only from immutable, server-owned EXP check-in facts and protected
@@ -74,7 +105,7 @@ func (s *Store) PrepareFlash(ctx context.Context, user string) error {
 		return err
 	}
 	for _, v := range items {
-		cents, err := RandomFlashCents()
+		cents, err := flashCentsForDay(v.Day, randomCentIndex)
 		if err != nil {
 			return err
 		}

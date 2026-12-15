@@ -64,6 +64,8 @@ type communityPrize struct {
 	Weight     uint64 `json:"weight"`
 }
 type communityRules struct {
+	ProtectedPool    bool      `json:"protected_pool,omitempty"`
+	SplitBatch       bool      `json:"split_batch,omitempty"`
 	SelectionVersion int       `json:"selection_version"`
 	QueriedAt        time.Time `json:"queried_at"`
 	TicketCount      int64     `json:"ticket_count"`

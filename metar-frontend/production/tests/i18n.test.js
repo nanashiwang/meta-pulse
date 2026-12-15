@@ -386,6 +386,24 @@ test('batch fallback draws all remaining tickets below five and caps larger roun
   }
 });
 
+test('protected tickets show their actual pool and confirm only the matching batch',async()=>{
+  const pulseRules={protected_pool:true,split_batch:true,batch_draw_count:2,
+    draws:[{selection:'ticket-one'},{selection:'ticket-two'}],total_weight:1000,
+    rewards:[{reward_type:'newapi_quota',amount:500000,weight:570},{reward_type:'newapi_quota',amount:1000000,weight:430}]};
+  const view=await shell({user:pulseUser,binding:'bound',tickets:5,pulseRules});
+  await view.navigate('/pulse');
+  assert.match(view.html(),/Protected tickets go first/);
+  assert.match(view.html(),/Draw 2 this round/);
+  assert.match(view.html(),/57%/);assert.match(view.html(),/43%/);
+  assert.doesNotMatch(view.html(),/93%|>Draw all<|>Draw five/);
+  assertEnglish(view,'protected pool');
+  await view.click('pulse-draw-batch');
+  assert.equal(view.requests.filter(r=>r.method==='POST'||r.options?.method==='POST').filter(r=>r.options?.body && String(r.options.body).includes('ticket-')).length,2);
+  const invalid=await shell({user:pulseUser,binding:'bound',tickets:5,pulseRules:{...pulseRules,split_batch:false}});
+  await invalid.navigate('/pulse');
+  assert.match(invalid.html(),/data-action="pulse-draw-batch" disabled/);
+});
+
 test('a definite rejection stops an all-remaining draw and preserves confirmed rewards', async () => {
   const partial=await shell({user:pulseUser,binding:'bound',tickets:4,rejectAt:3});
   await partial.navigate('/pulse');await partial.click('pulse-draw-batch');
@@ -488,10 +506,12 @@ test('收藏分页使用当前会话用户名和真实页数，后续页仍可�
 test('社区经验奖项与到账记录保留 EXP 单位，不按 quota 汇率转换', async()=>{
  const view=await shell({user:pulseUser,binding:'bound',pulseRules:{rewards:[{name:'EXP prize',reward_type:'community_exp',amount:500,weight:100}]},pulseRewards:[{grant_id:'exp1',reward_type:'community_exp',amount:500,status:'settled'}]});
  await view.navigate('/pulse');
- assert.equal((view.html().match(/500 EXP/g)||[]).length,1);
+ assert.match(view.html(),/data-next-ticket-odds[\s\S]*500 EXP[\s\S]*100%/);
+ assert.equal((view.html().replace(/<details[^>]*data-next-ticket-odds[\s\S]*?<\/details>/,'').match(/500 EXP/g)||[]).length,1);
  assert.doesNotMatch(view.html(),/0\.001 API/);
  await view.changeLanguage('zh_CN');
- assert.equal((view.html().match(/500 EXP/g)||[]).length,1);
+ assert.match(view.html(),/data-next-ticket-odds[\s\S]*500 EXP[\s\S]*100%/);
+ assert.equal((view.html().replace(/<details[^>]*data-next-ticket-odds[\s\S]*?<\/details>/,'').match(/500 EXP/g)||[]).length,1);
 });
 
 

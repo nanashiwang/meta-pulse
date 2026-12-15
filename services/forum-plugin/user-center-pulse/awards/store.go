@@ -177,7 +177,7 @@ func (s *Store) Execute(ctx context.Context, actor, key string, c Command, admin
 			case "select", "reject":
 				err = s.review(ctx, tx, actor, c, now)
 			case "publish":
-				err = s.publish(ctx, tx, p, now)
+				err = s.publish(ctx, tx, actor, p, now)
 			case "revoke":
 				err = s.revoke(ctx, tx, c, now)
 			case "grant", "rec_grant":

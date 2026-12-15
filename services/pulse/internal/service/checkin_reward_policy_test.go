@@ -14,6 +14,9 @@ import (
 
 type checkinPolicyPeriods struct{ admin *periodAdminMemory }
 
+func (p checkinPolicyPeriods) FindByKey(ctx context.Context, key string) (period.Period, error) {
+	return p.admin.FindByKeyForUpdate(ctx, key)
+}
 func (p checkinPolicyPeriods) FindActiveAt(_ context.Context, at time.Time) (period.Period, error) {
 	return period.ResolveActive(p.admin.periods, at)
 }

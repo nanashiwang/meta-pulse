@@ -45,6 +45,7 @@ type CursorRepository interface {
 }
 
 type PeriodRepository interface {
+	FindByKey(ctx context.Context, key string) (period.Period, error)
 	FindActiveAt(ctx context.Context, at time.Time) (period.Period, error)
 	FindActiveAtCurrent(ctx context.Context, at time.Time) (period.Period, error)
 }

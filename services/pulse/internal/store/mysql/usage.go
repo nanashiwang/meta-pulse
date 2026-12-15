@@ -237,6 +237,18 @@ func (r *cursorRepository) Save(ctx context.Context, cursor ports.Cursor) error 
 	return nil
 }
 
+func (r *periodRepository) FindByKey(ctx context.Context, key string) (period.Period, error) {
+	var row periodModel
+	err := r.db.WithContext(ctx).Where("period_key = ?", key).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return period.Period{}, ports.ErrNotFound
+	}
+	if err != nil {
+		return period.Period{}, fmt.Errorf("read period by key: %w", err)
+	}
+	return row.toDomain(), nil
+}
+
 func (r *periodRepository) FindActiveAt(ctx context.Context, at time.Time) (period.Period, error) {
 	return r.findActiveAt(ctx, at, false)
 }

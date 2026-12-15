@@ -109,6 +109,15 @@ func NewPeriodCreateService(unit ports.UnitOfWork, now func() time.Time) (*Perio
 // optionally activating it. Activation happens last so a failure anywhere
 // leaves a draft rather than a live period with partial rules.
 func (s *PeriodCreateService) Create(ctx context.Context, command PeriodCreateCommand) (PeriodCreateResult, error) {
+	if strings.EqualFold(strings.TrimSpace(command.Key), LongTermPolicyKey) {
+		return PeriodCreateResult{}, ErrInvalidPeriod
+	}
+	return s.create(ctx, command, time.Time{})
+}
+
+// Only the named deployment policy has a not-before date. The public creation
+// paths cannot submit a scheduled continuous rule or impersonate this key.
+func (s *PeriodCreateService) create(ctx context.Context, command PeriodCreateCommand, notBefore time.Time) (PeriodCreateResult, error) {
 	command, err := normalizePeriodCreateCommand(command)
 	if err != nil {
 		return PeriodCreateResult{}, fmt.Errorf("%w: %v", ErrInvalidPeriod, err)
@@ -162,6 +171,9 @@ func (s *PeriodCreateService) Create(ctx context.Context, command PeriodCreateCo
 			}
 			if current.ID != command.ExpectedPeriodID {
 				return ports.ErrConflict
+			}
+			if notBefore.After(command.StartsAt) {
+				command.StartsAt = notBefore.UTC()
 			}
 		}
 		if _, err := repos.PeriodAdmin.FindByKeyForUpdate(ctx, command.Key); err == nil {

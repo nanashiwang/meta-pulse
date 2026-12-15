@@ -38,8 +38,8 @@
     award_recipient_unbound: ["获奖账号尚未绑定 API，绑定后可重新发放。", "The recipient must link their API account before the reward can be sent."],
     award_refresh_failed: ["暂时无法刷新到账状态，请稍后重试。", "The delivery status could not be refreshed."],
     forbidden: [
-      "需要管理员权限，且不能审核自己的候选。",
-      "Administrator access required; self-review is not allowed.",
+      "需要管理员权限。涉及本人获奖或推荐奖励时，请由其他管理员审核和办理。",
+      "Admin access required. Ask another admin to review and process awards you may receive as an author or recommender.",
     ],
     conflict: [
       "记录已变化，请刷新后重新审核。",

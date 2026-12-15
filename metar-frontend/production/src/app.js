@@ -1,7 +1,7 @@
 /* METAR production community shell. All community data comes from Apache Answer. */
 'use strict';
 (() => {
-  const { AdapterError, AnswerAdapter, PulseAdminAdapter, isCommunityAdministrator, PulseAdapter, PulseOperation, PulseDrawSession, pulseActions, validPulseResult, pulseRewardTier, formatPulseQuota, KnowledgeAdapter, loadIdentitySnapshot, relativePath, routeMatchesNavigation } = window.MetarAdapters;
+  const { AdapterError, AnswerAdapter, PulseAdminAdapter, isCommunityAdministrator, PulseAdapter, PulseOperation, PulseDrawSession, pulseActions, validPulseResult, pulseRewardTier, formatPulseQuota, formatPulseProbability, KnowledgeAdapter, loadIdentitySnapshot, relativePath, routeMatchesNavigation } = window.MetarAdapters;
   const { markup: avatar, install: installAvatars } = window.MetarAvatars;
   const { t, locale, getLanguage, setLanguage, syncDocument, errorMessage, countLabel } = window.MetarI18n;
   const rawConfig = window.__METAR_RUNTIME_CONFIG__ || {};
@@ -1268,6 +1268,18 @@
     }).join('');
   }
 
+  // Render the server's next-ticket table, not the admin preset. A protected
+  // old ticket can have different amounts and probabilities from a new one.
+  function nextTicketOdds(rules) {
+    const rows = rules.rewards;
+    const total = rules.total_weight;
+    if (!Array.isArray(rows) || !rows.length || !Number.isSafeInteger(total) || total <= 0 ||
+        !rows.every(r => ['community_exp', 'newapi_quota'].includes(r?.reward_type) && Number.isSafeInteger(r.amount) && r.amount > 0 && Number.isSafeInteger(r.weight) && r.weight > 0) ||
+        rows.reduce((sum,r) => sum + BigInt(r.weight), 0n) !== BigInt(total)) return '';
+    const amount = r => r.reward_type === 'community_exp' ? number(r.amount) + ' EXP' : formatPulseQuota(r.amount, rules.quota_per_unit, locale());
+    return `<details class="mt16" data-next-ticket-odds><summary>${t('下一张券的奖项与概率')}</summary><dl class="prod-pulse-benefits">${rows.map(r => `<div><dt>${esc(amount(r))}</dt><dd>${esc(formatPulseProbability(r.weight, total))}</dd></div>`).join('')}</dl></details>`;
+  }
+
   async function pulsePage({ deferHistory = false } = {}) {
     const sequence = navigationSequence;
     if (currentUserState === 'unavailable') return identityUnavailable(t("Pulse 权益"));
@@ -1294,30 +1306,36 @@
     }
     const unavailable = { selection_required: '请刷新并确认最新抽奖规则', insufficient_tickets:'积累脉冲券后，即可开启下一次回馈', rule_inactive:'当前规则已暂停或结束', budget_exhausted: '当前可用奖励预算已用完', activity_paused: '活动暂未开放', no_active_period: '当前规则尚未准备好', funding_verification_required: '当前权益正在核验', reward_pool_unavailable: '奖池准备中' };
     const available = Number.isSafeInteger(rules.ticket_count) ? Math.max(0, rules.ticket_count) : 0;
-    const batchCount = Math.min(5, available);
+    const maximum = Math.min(5, available);
+    const splitBatch = rules.split_batch === true && Number.isSafeInteger(rules.batch_draw_count) &&
+      rules.batch_draw_count > 0 && rules.batch_draw_count < maximum && rules.draws?.length === rules.batch_draw_count;
+    const batchCount = splitBatch ? rules.batch_draw_count : maximum;
     const rewards = Array.isArray(history.rewards) ? history.rewards : [];
     const canDraw = rules.enabled === true && available > 0 && !pending && !pulseBusy;
-    // Do not silently spend fewer tickets when an eligible batch cannot be confirmed.
+    // Only an explicit pool boundary may shorten a batch. Confirm the exact count.
     const approvedCount = rules.batch_draw_count ?? (rules.can_draw_five === true ? 5 : batchCount === 1 ? 1 : 0);
-    const canDrawBatch = canDraw && approvedCount === batchCount && rules.selection_version === 3 && Array.isArray(rules.draws) && rules.draws.length === batchCount;
+    const canDrawBatch = canDraw && (rules.split_batch !== true || splitBatch) && approvedCount === batchCount && rules.selection_version === 3 && Array.isArray(rules.draws) && rules.draws.length === batchCount;
     const last = pulseLastResult?.userId === currentUser.id ? pulseLastResult : null;
     if (last) last.rewards = last.rewards.map(reward => rewards.find(r => r.grant_id === reward.grant_id && validPulseResult(r, reward.action_id)) || reward);
     if (sequence === navigationSequence) {
       pulseHasPendingRewards = (deferHistory && pulseHasPendingRewards) || rewards.some(pulseRewardPending) || Boolean(last?.rewards.some(pulseRewardPending));
       pulseCoreState = {
-        tickets: number(available), canDraw, batchCount, canDrawBatch, selection: rules, pending: Boolean(pending), busy: pulseBusy, quotaPerUnit: rules.quota_per_unit,
+        tickets: number(available), canDraw, batchCount, canDrawBatch, splitBatch, selection: rules, pending: Boolean(pending), busy: pulseBusy, quotaPerUnit: rules.quota_per_unit,
         result: pulseSessionDisplay(last),
         message: pulseMessage ? t(pulseMessage) : '',
         reason: pending ? t('正在确认本轮抽奖结果') : !rules.enabled ? t(unavailable[rules.unavailable_reason] || '活动暂不可用') : available === 0 ? t('积累脉冲券后，即可开启下一次回馈') : '',
       };
     }
-    const benefits = `<dl class="prod-pulse-benefits" data-pulse-benefits-content><div><dt>${t('额度奖励资格')}</dt><dd>${esc(rules.period?.continuous ? (rules.experience_only ? t('仅经验') : rules.quota_expires_at ? new Date(rules.quota_expires_at).toLocaleString(locale()) : t('从获得券时计算')) : rules.period?.ends_at ? new Date(rules.period.ends_at).toLocaleString(locale()) : '—')}</dd></div></dl>
-      ${rules.period?.continuous ? `<div class="prod-page-note" data-pulse-benefits-note><p>${t('已有券保留原额度有效期；新设置的有效天数只适用于以后获得的券。')}</p><p>${esc(rules.experience_only ? t('下一张券已超过额度有效期，仅抽取经验。') : t('系统优先使用额度资格有效的券。'))}</p>${rules.bonus_experience_percent === 10 ? `<p>${t('有效券必得闪，另有 10% 概率加送经验。')}</p>` : ''}</div>` : ''}`;
+    const poolNote = rules.protected_pool ? `<p class="prod-page-note" data-protected-pool>${t('当前优先使用旧券，按原奖池抽取，原有效期不变。')}</p>` : '';
+    const benefits = `${poolNote}<dl class="prod-pulse-benefits" data-pulse-benefits-content><div><dt>${t('额度奖励资格')}</dt><dd>${esc(rules.period?.continuous ? (rules.experience_only ? t('仅经验') : rules.quota_expires_at ? new Date(rules.quota_expires_at).toLocaleString(locale()) : t('从获得券时计算')) : rules.period?.ends_at ? new Date(rules.period.ends_at).toLocaleString(locale()) : '—')}</dd></div></dl>
+      ${rules.period?.continuous ? `<div class="prod-page-note" data-pulse-benefits-note><p>${t('已有券保留原额度有效期；新设置的有效天数只适用于以后获得的券。')}</p><p>${esc(rules.experience_only ? t('下一张券已超过额度有效期，仅抽取经验。') : t('系统优先使用额度资格有效的券。'))}</p>${rules.bonus_experience_percent === 10 ? `<p>${t('有效券必得闪，另有 10% 概率加送经验。')}</p>` : ''}</div>` : ''}${nextTicketOdds(rules)}`;
     const dialogHeader = (id, title) => `<div class="prod-pulse-dialog-header"><h2 id="${id}-title">${t(title)}</h2><form method="dialog"><button type="submit" class="prod-pulse-dialog-close" aria-label="${t('关闭窗口')}" autofocus>×</button></form></div>`;
-    return `${coreReady ? window.MetarPulseCore.markup({ t }) : `<section class="card card-pad"><div class="prod-pulse-tools"><button type="button" class="prod-pulse-link" data-action="pulse-benefits" aria-haspopup="dialog" aria-controls="pulse-benefits">${t('我的权益')}</button><button type="button" class="prod-pulse-link" data-action="pulse-history" aria-haspopup="dialog" aria-controls="pulse-history">${t('奖励记录')}</button></div><h1>${esc(t('可用脉冲券：{count}', { count: number(available) }))}</h1><details class="prod-pulse-fallback-help"><summary aria-label="${t('抽取规则')}">?</summary><div><p>${t('每次消耗 1 张券。额度用于 API 调用，经验用于社区升级，均不可转赠。')}</p><p>${t('连抽可以合并不同时间获得的券，每轮最多抽 5 张；不足 5 张可全部抽。每抽使用最新规则，中断时保留已获得的奖励。')}</p><p>${t('光效仅作展示，不影响中奖概率。')}</p></div></details>
+    return `${coreReady ? window.MetarPulseCore.markup({ t }) : `<section class="card card-pad"><div class="prod-pulse-tools"><button type="button" class="prod-pulse-link" data-action="pulse-benefits" aria-haspopup="dialog" aria-controls="pulse-benefits">${t('我的权益')}</button><button type="button" class="prod-pulse-link" data-action="pulse-history" aria-haspopup="dialog" aria-controls="pulse-history">${t('奖励记录')}</button></div><h1>${esc(t('可用脉冲券：{count}', { count: number(available) }))}</h1><details class="prod-pulse-fallback-help"><summary aria-label="${t('抽取规则')}">?</summary><div><p>${t('每次消耗 1 张券。额度用于 API 调用，经验用于社区升级，均不可转赠。')}</p><p>${t('同一奖池每轮最多抽 5 张。受保护的旧券保留原奖池和有效期，和新券分开抽取。中断时保留已获得的奖励。')}</p><p>${t('光效仅作展示，不影响中奖概率。')}</p></div></details>
       ${!rules.enabled ? `<p role="status">${esc(t(unavailable[rules.unavailable_reason] || '活动暂不可用'))}</p>` : ''}
-      <div class="actions"><button type="button" class="btn primary" data-action="pulse-draw" ${canDraw ? '' : 'disabled'}>${t(pulseBusy ? '正在处理…' : '开启一次脉冲 · 1 券')}</button><button type="button" class="btn primary" data-action="pulse-draw-batch" ${canDrawBatch ? '' : 'disabled'}${batchCount > 0 && batchCount < 5 ? ` aria-label="${esc(t('全部抽（消耗 {count} 张）', {count:batchCount}))}"` : ''}>${t(batchCount < 5 ? '全部抽' : '五连抽 · 5 券')}</button><button type="button" class="btn" data-action="retry">${t('刷新权益')}</button></div></section>`}
+      <div class="actions"><button type="button" class="btn primary" data-action="pulse-draw" ${canDraw ? '' : 'disabled'}>${t(pulseBusy ? '正在处理…' : '开启一次脉冲 · 1 券')}</button><button type="button" class="btn primary" data-action="pulse-draw-batch" ${canDrawBatch ? '' : 'disabled'}${!splitBatch && batchCount > 0 && batchCount < 5 ? ` aria-label="${esc(t('全部抽（消耗 {count} 张）', {count:batchCount}))}"` : ''}>${splitBatch ? esc(t('本轮抽 {count} 张', {count:batchCount})) : t(batchCount < 5 ? '全部抽' : '五连抽 · 5 券')}</button><button type="button" class="btn" data-action="retry">${t('刷新权益')}</button></div></section>`}
       <div data-pulse-details>
+      ${poolNote}
+      ${splitBatch ? `<p class="prod-page-note">${esc(t('新旧奖池分开抽取。本轮最多使用 {count} 张券，余券保留。',{count:batchCount}))}</p>` : ''}
       ${coreReady && !rules.enabled ? `<p class="prod-page-note" role="status">${esc(t(unavailable[rules.unavailable_reason] || '活动暂不可用'))}</p>` : ''}
       ${pulseMessage && (!coreReady || pulseMessage !== '本次抽奖已完成。') ? `<div class="prod-status mt24" role="status"><p data-pulse-message>${esc(t(pulseMessage))}</p></div>` : ''}
       ${pending ? `<section class="card card-pad mt24" role="status"><h3>${t('正在确认本轮抽奖结果')}</h3><p class="muted mt8">${t('本轮尚有结果未确认。继续后会恢复原抽奖；已完成的次数不重复扣券，尚未执行的次数每次消耗 1 张券。')}</p><div class="flex wrap mt16"><button class="btn" data-action="retry">${t('查询原抽奖')}</button><button class="btn primary" data-action="pulse-resume" ${pulseBusy ? 'disabled' : ''}>${t('继续完成本轮抽奖')}</button></div></section>` : ''}
@@ -1350,7 +1368,8 @@
 
   function communityTasksMarkup(bound = true) {
     return `<section class="card card-pad mt24" data-community-tasks><div class="between wrap"><h2>${t('获取抽奖券')}</h2><button class="btn" data-task-checkin>${t('每日签到')}</button></div>
-      <ul class="mini-list"><li>${t('周一、周五签到各送 3 张抽奖券，每周共 6 张。')}</li><li>${t('每天签到领取原有经验；已绑定账号另领 0.01～1.50 闪随机奖励，具体金额由服务器生成。')}</li><li>${t('其他日期不赠送签到券；点赞和评论不再发新券，已获得的券不变。签到闪与抽奖分别发放。')}</li></ul>
+      <ul class="mini-list"><li>${t('周一、周五签到各送 3 张抽奖券，每周共 6 张。')}</li><li>${t('每天签到领取经验。已绑定账号另领随机闪：2027 年 1 月 1 日前为 0.01～1.50 闪，此后为 0.15～1.50 闪。')}</li><li>${t('其他日期不赠送签到券；点赞和评论不再发新券，已获得的券不变。签到闪与抽奖分别发放。')}</li></ul>
+      <details class="mt12"><summary>${t('签到金额分布（2027 年 1 月 1 日起）')}</summary><p class="muted mt8">${t('新签到规则：0.15～0.35 闪占 75%，0.36～0.71 闪占 20%，0.72～1.50 闪占 5%。各档内按 0.01 闪等概率抽取。')}</p></details>
       ${bound ? '' : `<p class="prod-page-note">${t('未绑定账号签到可领经验；绑定元衡 API 后，周一、周五签到各得 3 张抽奖券，绑定前不补发。')}</p>`}
       <p class="muted mt12">${t('按北京时间计算签到日期，每天仅可签到一次；领取抽奖券需先绑定元衡 API 账号。')}</p>
       <p class="muted">${t('签到赠券会自动到账，通常需等待片刻；到账后自动更新可用券数。')}</p>

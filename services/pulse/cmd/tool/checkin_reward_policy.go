@@ -51,6 +51,13 @@ func runCheckinRewardPolicy() error {
 	if bonus.PeriodID != 0 {
 		result = bonus
 	}
+	longTerm, err := creator.ApplyLongTermPolicy(ctx, cfg.QuotaPerUnit)
+	if err != nil {
+		return err
+	}
+	if longTerm.PeriodID != 0 {
+		result = longTerm
+	}
 	data, err := json.Marshal(result)
 	if err != nil {
 		return err

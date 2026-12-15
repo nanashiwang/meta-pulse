@@ -100,6 +100,9 @@ func (s *Store) queueDelivery(ctx context.Context, tx *sql.Tx, actor string, cmd
 		}
 		amount *= 100
 	}
+	if actor == user {
+		return ErrForbidden
+	}
 	if err := ensureNotQueued(ctx, tx, source); err != nil {
 		return err
 	}

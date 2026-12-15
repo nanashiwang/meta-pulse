@@ -375,6 +375,8 @@ func TestCommunityBatchDrawCountProjection(t *testing.T) {
 		{`{"can_draw_five":true}`, ""},
 		{`{"batch_draw_count":0}`, `"batch_draw_count":0`},
 		{`{"batch_draw_count":3}`, `"batch_draw_count":3`},
+		{`{"protected_pool":true}`, `"protected_pool":true`},
+		{`{"split_batch":true}`, `"split_batch":true`},
 	} {
 		got, err := communityProjection("rules", "42", []byte(tc.upstream))
 		if err != nil {

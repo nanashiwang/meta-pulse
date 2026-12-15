@@ -20,17 +20,17 @@
       code: "invalid_period",
     });
   const storageKey = "metar-continuous-rules-pending-v1";
-  // Main prize weights sum to 1000. The 10% EXP roll uses a separate pool.
+  // Main prize weights sum to 10,000. The 10% EXP roll uses a separate pool.
   const recommendedExpRewards = [
     { key: "exp-basic", reward_type: "community_exp", amount: 1, weight: 50 },
     { key: "exp-middle", reward_type: "community_exp", amount: 4, weight: 30 },
     { key: "exp-high", reward_type: "community_exp", amount: 20, weight: 20 },
   ];
-  const recommendedQuotaTiers = [[1, 570], [2, 300], [5, 100], [10, 20], [50, 9], [100, 1]];
+  const recommendedQuotaTiers = [[1, 9300], [2, 550], [5, 100], [10, 35], [50, 15]];
   function recommendedRewards(quotaPerUnit) {
     const unit = Number(quotaPerUnit);
     if (!Number.isSafeInteger(unit) || unit <= 0) return null;
-    if (BigInt(unit) * 100n > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+    if (BigInt(unit) * 50n > BigInt(Number.MAX_SAFE_INTEGER)) return null;
     return [
       ...recommendedQuotaTiers.map(([units, weight]) => ({ key: `api-${units}`, amount: unit * units, weight })),
       ...recommendedExpRewards.map(r => ({...r})),
@@ -149,22 +149,24 @@
       }
       if (epoch !== this.epoch) return "";
       if (list.current_reward_rule_supported !== true || list.continuous_supported !== true || list.unlimited_quota_supported !== true || list.unlimited_experience_supported !== true) return `<section class="card card-pad mt24"><h2>${t("抽奖奖励规则")}</h2><p class="muted mt16">${t("奖励配置暂不可用，请确认服务已升级并完成管理通道配对。")}</p></section>`;
-      const now = Date.now();
+      const now = Date.parse(list.periods[0]?.queried_at) || Date.now();
+      const upcoming = list.periods.some(p => p.status === 'active' && p.key === 'draw-bonus-v1-long-term-20270101' && Date.parse(p.starts_at) > now);
       this.current = list.periods.filter(p => p.status === 'active' && Date.parse(p.starts_at) <= now && Date.parse(p.ends_at) > now).sort((a,b) => Number(Boolean(b.continuous))-Number(Boolean(a.continuous)) || Date.parse(b.starts_at)-Date.parse(a.starts_at) || b.id-a.id)[0];
       const preset = recommendedRewards(this.quotaPerUnit);
       const initialRewards = this.current?.rewards?.length ? this.current.rewards : (preset || recommendedExpRewards);
       return `<section class="card card-pad mt24"><div class="between wrap"><h2>${t("抽奖奖励规则")}</h2><button type="button" class="btn primary" data-action="admin-period-toggle" aria-expanded="${Boolean(this.pending)}" aria-controls="admin-period-editor">${t("设置奖励规则")}</button></div>
-        <p class="muted mt16">${t("保存后，所有未用券统一使用最新奖项和概率；已有券的额度有效期不变。抽奖券通过社区签到和互动获得。")}</p>
+        <p class="muted mt16">${t("保存后，普通券使用最新奖池；受保护的旧券保留原奖池。所有券的原有效期不变。")}</p>
         <div class="mt16 prod-status"><div><strong>${this.current ? t("当前长期规则已启用") : t("尚无长期规则")}</strong><p>${this.current ? `${esc(this.current.quota_validity_days)} ${t("天额度资格")}` : t("请设置奖励有效期与奖项。")}</p></div><span class="badge">${t("持续生效")}</span></div>
+        ${upcoming ? `<p class="prod-page-note" role="status">${t("长期新券奖池将于北京时间 2027 年 1 月 1 日生效。此前保存的即时规则不会取消这次切换。")}</p>` : ''}
         <form id="admin-period-editor" data-form="admin-period" class="prod-admin-form mt24" ${this.pending ? "" : "hidden"}>
         <fieldset ${this.pending ? "disabled" : ""}><div class="prod-admin-grid">
           <label>${t("额度奖励有效天数")}<input name="quota_validity_days" type="number" min="1" max="3650" step="1" value="${this.current?.quota_validity_days || 30}" required><span class="prod-field-help">${t("从每张券获得时起计算，默认 30 天；到期后仅抽取经验。")}</span></label>
         </div>
         <h3 class="mt24">${t("统一抽奖规则")}</h3><p class="prod-field-help">${t("每次独立抽取，中奖不减少奖项权重，纯按概率发放，不设额度与经验奖池预算。至少设置一个经验奖项。保存不会开启抽奖。")}</p>
-        <p class="prod-field-help">${t("实际支出随券量与概率波动，请通过奖项数量和权重控制平均成本。")}</p><div data-period-prizes>${initialRewards.map(rewardRow).join('')}</div><button class="btn mt16" type="button" data-action="admin-period-add">${t("添加奖项")}</button><button class="btn mt16" type="button" data-action="admin-period-preset">${t("载入必得闪推荐方案")}</button><p class="prod-field-help">${t("推荐方案：有效券必得 1/2/5/10/50/100 ⚡️，另有 10% 概率获得经验；到期券仅抽经验。")}</p>
+        <p class="prod-field-help">${t("实际支出随券量与概率波动，请通过奖项数量和权重控制平均成本。")}</p><div data-period-prizes>${initialRewards.map(rewardRow).join('')}</div><button class="btn mt16" type="button" data-action="admin-period-add">${t("添加奖项")}</button><button class="btn mt16" type="button" data-action="admin-period-preset">${t("载入必得闪推荐方案")}</button><p class="prod-field-help">${t("推荐方案：有效券必得 1/2/5/10/50 ⚡️，平均 1.20 闪，另有 10% 概率获得经验；到期券仅抽经验。")}</p>
         <p class="prod-field-help mt16">${t("同类奖项按各自权重抽取；有效券的经验奖项是额外奖励，到期券只抽经验。")}</p>
         <button class="btn mt16" type="button" data-action="admin-period-expectation">${t("预览概率与期望")}</button><div class="prod-field-help mt8" data-period-expectation role="status"></div><label class="prod-admin-field mt24">${t("修改原因")}<textarea name="reason" required minlength="3" maxlength="500" rows="2"></textarea></label>
-        <label class="prod-check mt16"><input name="confirm" type="checkbox" required> ${t("我已确认新奖项和概率适用于所有未用券；已有券原有效期保持不变。")}</label>
+        <label class="prod-check mt16"><input name="confirm" type="checkbox" required> ${t("我已确认更新普通券奖池，不改变受保护的旧券奖池和所有券的有效期。")}</label>
         <button type="submit" class="btn primary mt24">${t("保存统一规则")}</button></fieldset>
         <p class="prod-field-help mt16" data-period-message role="status" aria-live="polite">${this.pending ? esc(t("存在待确认的规则保存请求：{key}。请重试原请求。", { key: this.pending.body.key })) : ""}</p>
         <button class="btn primary mt16" type="button" data-action="admin-period-retry" ${this.pending ? "" : "hidden"}>${t("重试原请求")}</button>
@@ -247,7 +249,7 @@
         this.persist();
         if (epoch !== this.epoch) return;
         message.textContent = t(
-          "规则 {key} 已保存，所有未用券使用新奖项与概率，原有效期不变。请刷新规则列表查看。",
+          "规则 {key} 已保存。受保护的旧券保留原奖池，原有效期不变。请刷新规则列表查看。",
           { key: result.period_key },
         );
         form.reset();

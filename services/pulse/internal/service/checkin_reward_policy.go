@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/nanashiwang/meta-pulse/internal/domain/period"
 	"github.com/nanashiwang/meta-pulse/internal/ports"
@@ -52,10 +53,43 @@ func (s *PeriodCreateService) ApplySigninBudgetPolicy(ctx context.Context, unit 
 	return s.applyCheckinRewardPolicy(ctx, unit, SigninBudgetPolicyKey, "仅签到赠新券；有效券每抽期望2.42闪")
 }
 
+// This named continuous snapshot takes effect no earlier than Shanghai New Year.
+// Existing rows are never edited, including after a later operator change.
+const LongTermPolicyKey = drawBonusVersionPrefix + "long-term-20270101"
+
+func longTermStart() time.Time {
+	return time.Date(2027, 1, 1, 0, 0, 0, 0, communityZone)
+}
+
+func LongTermPrizes(unit int64) ([]PeriodRewardSpec, error) {
+	if unit <= 0 || unit > int64(maxPublicRewardInteger)/50 {
+		return nil, ErrInvalidPeriod
+	}
+	rows := make([]PeriodRewardSpec, 0, 8)
+	for _, tier := range [][2]int64{{1, 9300}, {2, 550}, {5, 100}, {10, 35}, {50, 15}} {
+		rows = append(rows, PeriodRewardSpec{Key: fmt.Sprintf("api-%d", tier[0]), RewardType: "newapi_quota", Amount: unit * tier[0], Weight: uint64(tier[1])})
+	}
+	for _, tier := range [][2]int64{{1, 50}, {4, 30}, {20, 20}} {
+		rows = append(rows, PeriodRewardSpec{Key: fmt.Sprintf("exp-%d", tier[0]), RewardType: ExperienceRewardType, Amount: tier[0], Weight: uint64(tier[1])})
+	}
+	return rows, nil
+}
+
+func (s *PeriodCreateService) ApplyLongTermPolicy(ctx context.Context, unit int64) (PeriodCreateResult, error) {
+	return s.applyCheckinRewardPolicy(ctx, unit, LongTermPolicyKey, "长期签到：新券最低1闪、每券期望1.20闪，保留10%附加经验")
+}
+
 // ApplyDrawBonusPolicy leaves both voucher grant records and the original
 // check-in policy key untouched; the latter is also the ticket rollout cutoff.
 func (s *PeriodCreateService) ApplyDrawBonusPolicy(ctx context.Context, unit int64) (PeriodCreateResult, error) {
 	return s.applyCheckinRewardPolicy(ctx, unit, DrawBonusPolicyKey, "有效券必得闪，10%附加经验，到期券保持仅经验")
+}
+
+func publishedPolicy(p period.Period, key string) bool {
+	if p.Status == period.StatusDraft {
+		return false
+	}
+	return key != LongTermPolicyKey || (p.Key == key && p.ConfigVersion == key && p.Continuous && p.Status == period.StatusActive && !p.StartsAt.Before(longTermStart()))
 }
 
 func (s *PeriodCreateService) applyCheckinRewardPolicy(ctx context.Context, unit int64, key, reason string) (PeriodCreateResult, error) {
@@ -67,10 +101,10 @@ func (s *PeriodCreateService) applyCheckinRewardPolicy(ctx context.Context, unit
 		}
 		p, err := r.PeriodAdmin.FindByKeyForUpdate(ctx, key)
 		if err == nil {
-			if p.Status == period.StatusDraft {
-				return errors.New("check-in policy key belongs to an unpublished draft")
+			if !publishedPolicy(p, key) {
+				return errors.New("check-in policy key does not match a published rule")
 			}
-			existing = PeriodCreateResult{PeriodID: p.ID, Key: p.Key, Status: string(p.Status)}
+			existing = PeriodCreateResult{PeriodID: p.ID, Key: p.Key, Status: string(p.Status), StartsAt: p.StartsAt, EndsAt: p.EndsAt, Continuous: p.Continuous, QuotaValidityDays: p.QuotaValidityDays}
 			return nil
 		}
 		if !errors.Is(err, ports.ErrNotFound) {
@@ -87,7 +121,12 @@ func (s *PeriodCreateService) applyCheckinRewardPolicy(ctx context.Context, unit
 			return errors.New("check-in policy requires current continuous rules")
 		}
 		var prizes []PeriodRewardSpec
-		if key == SigninBudgetPolicyKey {
+		if key == LongTermPolicyKey {
+			prizes, err = LongTermPrizes(unit)
+			if err != nil {
+				return err
+			}
+		} else if key == SigninBudgetPolicyKey {
 			prizes, err = SigninBudgetPrizes(unit)
 			if err != nil {
 				return err
@@ -117,6 +156,9 @@ func (s *PeriodCreateService) applyCheckinRewardPolicy(ctx context.Context, unit
 			return err
 		}
 		cmd = PeriodCreateCommand{Continuous: true, QuotaValidityDays: p.QuotaValidityDays, ExpectedPeriodID: p.ID, RequestID: key, ActorType: "deployment", ActorID: "checkin-reward-policy", Key: key, ConfigVersion: key, RandomVersion: key, Timezone: p.Timezone, Activate: true, TicketThresholdMilli: p.TicketThresholdMilli, Rewards: prizes, Reason: reason}
+		if key == LongTermPolicyKey {
+			cmd.QuotaValidityDays = 30
+		}
 		for _, rule := range rules {
 			cmd.Rules = append(cmd.Rules, PeriodRuleSpec{Key: rule.Key, Priority: rule.Priority, ModelPattern: rule.ModelPattern, ChannelID: rule.ChannelID, Eligible: rule.Eligible, MultiplierBps: int32(rule.MultiplierBps)})
 		}
@@ -138,7 +180,11 @@ func (s *PeriodCreateService) applyCheckinRewardPolicy(ctx context.Context, unit
 	if err != nil || existing.PeriodID != 0 || cmd.Key == "" {
 		return existing, err
 	}
-	result, err := s.Create(ctx, cmd)
+	var notBefore time.Time
+	if key == LongTermPolicyKey {
+		notBefore = longTermStart()
+	}
+	result, err := s.create(ctx, cmd, notBefore)
 	if err != nil {
 		// Another deployment may have won after the read transaction. Only the
 		// same permanent policy key proves completion; unrelated CAS conflicts fail.
@@ -148,7 +194,7 @@ func (s *PeriodCreateService) applyCheckinRewardPolicy(ctx context.Context, unit
 			winner, e = r.PeriodAdmin.FindByKeyForUpdate(ctx, key)
 			return e
 		})
-		if queryErr == nil && winner.Status != period.StatusDraft {
+		if queryErr == nil && publishedPolicy(winner, key) {
 			return PeriodCreateResult{PeriodID: winner.ID, Key: winner.Key, Status: string(winner.Status)}, nil
 		}
 	}

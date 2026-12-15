@@ -222,6 +222,15 @@ func (r memoryCursorRepo) Save(ctx context.Context, c ports.Cursor) error {
 
 type memoryPeriodRepo struct{ store *memoryLedgerStore }
 
+func (r memoryPeriodRepo) FindByKey(_ context.Context, key string) (period.Period, error) {
+	for _, p := range r.store.periods {
+		if p.Key == key {
+			return p, nil
+		}
+	}
+	return period.Period{}, ports.ErrNotFound
+}
+
 func (r memoryPeriodRepo) FindActiveAtCurrent(ctx context.Context, at time.Time) (period.Period, error) {
 	return r.FindActiveAt(ctx, at)
 }

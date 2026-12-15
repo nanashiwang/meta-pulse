@@ -194,7 +194,7 @@ func (s *Store) markPaid(ctx context.Context, tx *sql.Tx, actor string, c Comman
 	if err != nil {
 		return err
 	}
-	if status != "awarded" {
+	if status != "awarded" || actor == user {
 		return ErrForbidden
 	}
 	if err := ensureNotQueued(ctx, tx, winnerSource(p, user)); err != nil {
