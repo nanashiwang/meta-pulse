@@ -55,18 +55,28 @@ func (s *PeriodCreateService) ApplySigninBudgetPolicy(ctx context.Context, unit 
 
 // This named continuous snapshot takes effect no earlier than Shanghai New Year.
 // Existing rows are never edited, including after a later operator change.
-const LongTermPolicyKey = drawBonusVersionPrefix + "long-term-20270101"
+const initialLongTermPolicyKey = drawBonusVersionPrefix + "long-term-20270101"
+
+// A different key also supersedes a previously staged January rule without
+// changing its immutable definitions or its recorded outcomes.
+const LongTermPolicyKey = initialLongTermPolicyKey + "-r2"
+
+func isLongTermPolicy(key string) bool {
+	return key == LongTermPolicyKey || key == initialLongTermPolicyKey
+}
 
 func longTermStart() time.Time {
 	return time.Date(2027, 1, 1, 0, 0, 0, 0, communityZone)
 }
 
 func LongTermPrizes(unit int64) ([]PeriodRewardSpec, error) {
-	if unit <= 0 || unit > int64(maxPublicRewardInteger)/50 {
+	if unit <= 0 || unit%2 != 0 || unit > int64(maxPublicRewardInteger)/50 {
 		return nil, ErrInvalidPeriod
 	}
-	rows := make([]PeriodRewardSpec, 0, 8)
-	for _, tier := range [][2]int64{{1, 9300}, {2, 550}, {5, 100}, {10, 35}, {50, 15}} {
+	// Shift 60% of draws from one unit to half a unit. Higher tiers and
+	// the independent EXP roll are unchanged. Never round a fractional unit.
+	rows := []PeriodRewardSpec{{Key: "api-half", RewardType: "newapi_quota", Amount: unit / 2, Weight: 6000}}
+	for _, tier := range [][2]int64{{1, 3300}, {2, 550}, {5, 100}, {10, 35}, {50, 15}} {
 		rows = append(rows, PeriodRewardSpec{Key: fmt.Sprintf("api-%d", tier[0]), RewardType: "newapi_quota", Amount: unit * tier[0], Weight: uint64(tier[1])})
 	}
 	for _, tier := range [][2]int64{{1, 50}, {4, 30}, {20, 20}} {
@@ -76,7 +86,7 @@ func LongTermPrizes(unit int64) ([]PeriodRewardSpec, error) {
 }
 
 func (s *PeriodCreateService) ApplyLongTermPolicy(ctx context.Context, unit int64) (PeriodCreateResult, error) {
-	return s.applyCheckinRewardPolicy(ctx, unit, LongTermPolicyKey, "长期签到：新券最低1闪、每券期望1.20闪，保留10%附加经验")
+	return s.applyCheckinRewardPolicy(ctx, unit, LongTermPolicyKey, "长期签到：新券最低0.50闪、每券期望0.90闪，保留10%附加经验")
 }
 
 // ApplyDrawBonusPolicy leaves both voucher grant records and the original
@@ -89,7 +99,7 @@ func publishedPolicy(p period.Period, key string) bool {
 	if p.Status == period.StatusDraft {
 		return false
 	}
-	return key != LongTermPolicyKey || (p.Key == key && p.ConfigVersion == key && p.Continuous && p.Status == period.StatusActive && !p.StartsAt.Before(longTermStart()))
+	return !isLongTermPolicy(key) || (p.Key == key && p.ConfigVersion == key && p.Continuous && p.Status == period.StatusActive && !p.StartsAt.Before(longTermStart()))
 }
 
 func (s *PeriodCreateService) applyCheckinRewardPolicy(ctx context.Context, unit int64, key, reason string) (PeriodCreateResult, error) {

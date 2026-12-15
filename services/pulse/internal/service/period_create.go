@@ -109,7 +109,7 @@ func NewPeriodCreateService(unit ports.UnitOfWork, now func() time.Time) (*Perio
 // optionally activating it. Activation happens last so a failure anywhere
 // leaves a draft rather than a live period with partial rules.
 func (s *PeriodCreateService) Create(ctx context.Context, command PeriodCreateCommand) (PeriodCreateResult, error) {
-	if strings.EqualFold(strings.TrimSpace(command.Key), LongTermPolicyKey) {
+	if isLongTermPolicy(strings.ToLower(strings.TrimSpace(command.Key))) {
 		return PeriodCreateResult{}, ErrInvalidPeriod
 	}
 	return s.create(ctx, command, time.Time{})

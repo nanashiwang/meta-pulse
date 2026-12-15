@@ -386,6 +386,19 @@ test('batch fallback draws all remaining tickets below five and caps larger roun
   }
 });
 
+test('the next eligible ticket shows the half-credit tier and all six published odds', async()=>{
+  const rewards=[[250000,6000],[500000,3300],[1000000,550],[2500000,100],[5000000,35],[25000000,15]]
+    .map(([amount,weight])=>({reward_type:'newapi_quota',amount,weight}));
+  const view=await shell({user:pulseUser,binding:'bound',tickets:1,pulseRules:{total_weight:10000,rewards}});
+  await view.navigate('/pulse');
+  for(const language of ['en_US','zh_CN']){
+    if(language==='zh_CN') await view.changeLanguage(language);
+    const odds=view.html().split('data-next-ticket-odds')[1].split('</details>')[0];
+    for (const value of ['0.5 ⚡️','60%','33%','5.5%','1%','0.35%','0.15%']) assert.ok(odds.includes(value),value);
+    assert.doesNotMatch(odds,/93%/);
+  }
+});
+
 test('protected tickets show their actual pool and confirm only the matching batch',async()=>{
   const pulseRules={protected_pool:true,split_batch:true,batch_draw_count:2,
     draws:[{selection:'ticket-one'},{selection:'ticket-two'}],total_weight:1000,
@@ -395,7 +408,7 @@ test('protected tickets show their actual pool and confirm only the matching bat
   assert.match(view.html(),/Protected tickets go first/);
   assert.match(view.html(),/Draw 2 this round/);
   assert.match(view.html(),/57%/);assert.match(view.html(),/43%/);
-  assert.doesNotMatch(view.html(),/93%|>Draw all<|>Draw five/);
+  assert.doesNotMatch(view.html(),/60%|33%|>Draw all<|>Draw five/);
   assertEnglish(view,'protected pool');
   await view.click('pulse-draw-batch');
   assert.equal(view.requests.filter(r=>r.method==='POST'||r.options?.method==='POST').filter(r=>r.options?.body && String(r.options.body).includes('ticket-')).length,2);

@@ -83,17 +83,21 @@ func ticketPool(ctx context.Context, repo ports.PeriodRepository, current, sourc
 		return current, nil
 	}
 	rollout := current
-	if current.Key != LongTermPolicyKey {
+	if !isLongTermPolicy(current.Key) {
 		var err error
 		rollout, err = repo.FindByKey(ctx, LongTermPolicyKey)
 		if errors.Is(err, ports.ErrNotFound) {
-			return current, nil
+			// Old installations may only have the original January snapshot.
+			rollout, err = repo.FindByKey(ctx, initialLongTermPolicyKey)
+			if errors.Is(err, ports.ErrNotFound) {
+				return current, nil
+			}
 		}
 		if err != nil {
 			return period.Period{}, err
 		}
 	}
-	if !publishedPolicy(rollout, LongTermPolicyKey) || !rollout.Contains(now) || !lot.EarnedAt.Before(rollout.StartsAt) {
+	if !isLongTermPolicy(rollout.Key) || !publishedPolicy(rollout, rollout.Key) || !rollout.Contains(now) || !lot.EarnedAt.Before(rollout.StartsAt) {
 		return current, nil
 	}
 	if !source.Contains(now) {

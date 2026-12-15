@@ -26,12 +26,13 @@
     { key: "exp-middle", reward_type: "community_exp", amount: 4, weight: 30 },
     { key: "exp-high", reward_type: "community_exp", amount: 20, weight: 20 },
   ];
-  const recommendedQuotaTiers = [[1, 9300], [2, 550], [5, 100], [10, 35], [50, 15]];
+  const recommendedQuotaTiers = [[1, 3300], [2, 550], [5, 100], [10, 35], [50, 15]];
   function recommendedRewards(quotaPerUnit) {
     const unit = Number(quotaPerUnit);
-    if (!Number.isSafeInteger(unit) || unit <= 0) return null;
+    if (!Number.isSafeInteger(unit) || unit <= 0 || unit % 2 !== 0) return null;
     if (BigInt(unit) * 50n > BigInt(Number.MAX_SAFE_INTEGER)) return null;
     return [
+      { key: 'api-half', amount: unit / 2, weight: 6000 },
       ...recommendedQuotaTiers.map(([units, weight]) => ({ key: `api-${units}`, amount: unit * units, weight })),
       ...recommendedExpRewards.map(r => ({...r})),
     ];
@@ -150,7 +151,7 @@
       if (epoch !== this.epoch) return "";
       if (list.current_reward_rule_supported !== true || list.continuous_supported !== true || list.unlimited_quota_supported !== true || list.unlimited_experience_supported !== true) return `<section class="card card-pad mt24"><h2>${t("抽奖奖励规则")}</h2><p class="muted mt16">${t("奖励配置暂不可用，请确认服务已升级并完成管理通道配对。")}</p></section>`;
       const now = Date.parse(list.periods[0]?.queried_at) || Date.now();
-      const upcoming = list.periods.some(p => p.status === 'active' && p.key === 'draw-bonus-v1-long-term-20270101' && Date.parse(p.starts_at) > now);
+      const upcoming = list.periods.some(p => p.status === 'active' && ['draw-bonus-v1-long-term-20270101', 'draw-bonus-v1-long-term-20270101-r2'].includes(p.key) && Date.parse(p.starts_at) > now);
       this.current = list.periods.filter(p => p.status === 'active' && Date.parse(p.starts_at) <= now && Date.parse(p.ends_at) > now).sort((a,b) => Number(Boolean(b.continuous))-Number(Boolean(a.continuous)) || Date.parse(b.starts_at)-Date.parse(a.starts_at) || b.id-a.id)[0];
       const preset = recommendedRewards(this.quotaPerUnit);
       const initialRewards = this.current?.rewards?.length ? this.current.rewards : (preset || recommendedExpRewards);
@@ -163,7 +164,7 @@
           <label>${t("额度奖励有效天数")}<input name="quota_validity_days" type="number" min="1" max="3650" step="1" value="${this.current?.quota_validity_days || 30}" required><span class="prod-field-help">${t("从每张券获得时起计算，默认 30 天；到期后仅抽取经验。")}</span></label>
         </div>
         <h3 class="mt24">${t("统一抽奖规则")}</h3><p class="prod-field-help">${t("每次独立抽取，中奖不减少奖项权重，纯按概率发放，不设额度与经验奖池预算。至少设置一个经验奖项。保存不会开启抽奖。")}</p>
-        <p class="prod-field-help">${t("实际支出随券量与概率波动，请通过奖项数量和权重控制平均成本。")}</p><div data-period-prizes>${initialRewards.map(rewardRow).join('')}</div><button class="btn mt16" type="button" data-action="admin-period-add">${t("添加奖项")}</button><button class="btn mt16" type="button" data-action="admin-period-preset">${t("载入必得闪推荐方案")}</button><p class="prod-field-help">${t("推荐方案：有效券必得 1/2/5/10/50 ⚡️，平均 1.20 闪，另有 10% 概率获得经验；到期券仅抽经验。")}</p>
+        <p class="prod-field-help">${t("实际支出随券量与概率波动，请通过奖项数量和权重控制平均成本。")}</p><div data-period-prizes>${initialRewards.map(rewardRow).join('')}</div><button class="btn mt16" type="button" data-action="admin-period-add">${t("添加奖项")}</button><button class="btn mt16" type="button" data-action="admin-period-preset">${t("载入必得闪推荐方案")}</button><p class="prod-field-help">${t("推荐方案：有效券必得 0.5/1/2/5/10/50 ⚡️，平均 0.90 闪，另有 10% 概率获得经验；到期券仅抽经验。")}</p>
         <p class="prod-field-help mt16">${t("同类奖项按各自权重抽取；有效券的经验奖项是额外奖励，到期券只抽经验。")}</p>
         <button class="btn mt16" type="button" data-action="admin-period-expectation">${t("预览概率与期望")}</button><div class="prod-field-help mt8" data-period-expectation role="status"></div><label class="prod-admin-field mt24">${t("修改原因")}<textarea name="reason" required minlength="3" maxlength="500" rows="2"></textarea></label>
         <label class="prod-check mt16"><input name="confirm" type="checkbox" required> ${t("我已确认更新普通券奖池，不改变受保护的旧券奖池和所有券的有效期。")}</label>
@@ -292,7 +293,7 @@
       if (action === "admin-period-preset") {
         const rewards = recommendedRewards(this.quotaPerUnit);
         if (!rewards) {
-          form.querySelector("[data-period-expectation]").textContent = t("当前额度换算比例无法生成安全的整数奖项，请核对 quota_per_unit（须为正整数且不能过大）。");
+          form.querySelector("[data-period-expectation]").textContent = t("当前额度换算比例无法精确表示半闪或奖项金额过大，请使用合适的正偶数。");
           return;
         }
         form.querySelector('[data-period-prizes]').innerHTML = rewards.map(rewardRow).join('');

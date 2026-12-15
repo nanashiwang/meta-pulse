@@ -13,35 +13,35 @@ import (
 )
 
 func TestLongTermPrizeDistribution(t *testing.T) {
-	for _, unit := range []int64{1, 3, 500000, int64(maxPublicRewardInteger) / 50} {
+	for _, unit := range []int64{2, 100, 500000, int64(maxPublicRewardInteger) / 100 * 2} {
 		rows, err := LongTermPrizes(unit)
-		if err != nil || len(rows) != 8 {
+		if err != nil || len(rows) != 9 {
 			t.Fatal(err, len(rows))
 		}
 		var total, exp uint64
 		sum := new(big.Int)
 		for i, p := range rows {
-			if p.Weight != []uint64{9300, 550, 100, 35, 15, 50, 30, 20}[i] {
+			if p.Weight != []uint64{6000, 3300, 550, 100, 35, 15, 50, 30, 20}[i] {
 				t.Fatal(i, p.Weight)
 			}
-			if i < 5 {
-				if p.Amount != unit*[]int64{1, 2, 5, 10, 50}[i] || p.RewardType != "newapi_quota" {
+			if i < 6 {
+				if p.Amount != (unit/2)*[]int64{1, 2, 4, 10, 20, 100}[i] || p.RewardType != "newapi_quota" {
 					t.Fatal(p)
 				}
 				total += p.Weight
 				sum.Add(sum, new(big.Int).Mul(big.NewInt(p.Amount), new(big.Int).SetUint64(p.Weight)))
 			} else {
-				if p.Amount != []int64{1, 4, 20}[i-5] || p.RewardType != ExperienceRewardType {
+				if p.Amount != []int64{1, 4, 20}[i-6] || p.RewardType != ExperienceRewardType {
 					t.Fatal(p)
 				}
 				exp += p.Weight
 			}
 		}
-		if total != 10000 || exp != 100 || sum.Cmp(new(big.Int).Mul(big.NewInt(12000), big.NewInt(unit))) != 0 || !usesDrawBonus(LongTermPolicyKey) || drawBonusPercentage != 10 {
+		if total != 10000 || exp != 100 || sum.Cmp(new(big.Int).Mul(big.NewInt(9000), big.NewInt(unit))) != 0 || !usesDrawBonus(LongTermPolicyKey) || drawBonusPercentage != 10 {
 			t.Fatal(sum, total, exp)
 		}
 	}
-	for _, unit := range []int64{0, -1, int64(maxPublicRewardInteger)/50 + 1} {
+	for _, unit := range []int64{0, -1, 1, 3, 500001, int64(maxPublicRewardInteger)/50 + 1} {
 		if _, err := LongTermPrizes(unit); !errors.Is(err, ErrInvalidPeriod) {
 			t.Fatal(unit)
 		}
@@ -102,6 +102,50 @@ func TestLongTermPolicySchedulesOnceAndDoesNotBackdate(t *testing.T) {
 	}
 }
 
+func TestLongTermPolicyRevisesScheduledPoolOnlyOnce(t *testing.T) {
+	ctx := context.Background()
+	u, svc, now := policyFixture(t, true)
+	old := u.admin.periods[0]
+	v1 := old
+	v1.ID = 2
+	v1.Key = initialLongTermPolicyKey
+	v1.ConfigVersion = v1.Key
+	v1.StartsAt = longTermStart()
+	u.admin.nextID = v1.ID
+	u.admin.periods = append(u.admin.periods, v1)
+	svc.now = func() time.Time { return now }
+	periods := checkinPolicyPeriods{u.admin}
+	// During a rolling upgrade the original snapshot may be the only one
+	// present, even when an administrator has since saved a newer rule.
+	manual := v1
+	manual.ID = 99
+	manual.Key = "newer-custom"
+	manual.ConfigVersion = manual.Key
+	manual.StartsAt = v1.StartsAt.Add(time.Minute)
+	priorLot := &ports.TicketLot{EarnedAt: v1.StartsAt.Add(-time.Hour), QuotaExpiresAt: v1.StartsAt.Add(24 * time.Hour)}
+	pool, err := ticketPool(ctx, periods, manual, old, priorLot, manual.StartsAt)
+	if err != nil || pool.ID != old.ID {
+		t.Fatal("pre-revision protection lost", err)
+	}
+	result, err := svc.ApplyLongTermPolicy(ctx, 500000)
+	if err != nil || result.PeriodID == v1.ID || result.Key != LongTermPolicyKey || !result.StartsAt.Equal(v1.StartsAt) {
+		t.Fatal(result, err)
+	}
+	before, err := periods.FindActiveAt(ctx, v1.StartsAt.Add(-time.Second))
+	if err != nil || before.ID != old.ID {
+		t.Fatal(before, err)
+	}
+	at, err := periods.FindActiveAt(ctx, v1.StartsAt)
+	if err != nil || at.ID != result.PeriodID || u.admin.periods[1] != v1 {
+		t.Fatal(at, err)
+	}
+	now = v1.StartsAt.Add(time.Hour)
+	repeat, err := svc.ApplyLongTermPolicy(ctx, 500000)
+	if err != nil || repeat.PeriodID != result.PeriodID || len(u.admin.periods) != 3 || len(u.audit.logs) != 1 {
+		t.Fatal(repeat, err)
+	}
+}
+
 func TestLongTermPolicyNoImplicitSiteOrMutableSnapshot(t *testing.T) {
 	ctx := context.Background()
 	u, svc, _ := policyFixture(t, true)
@@ -110,9 +154,11 @@ func TestLongTermPolicyNoImplicitSiteOrMutableSnapshot(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	cmd := validCreateCommand()
-	cmd.Key = LongTermPolicyKey
-	if _, err := svc.Create(ctx, cmd); !errors.Is(err, ErrInvalidPeriod) {
-		t.Fatal(err)
+	for _, key := range []string{initialLongTermPolicyKey, LongTermPolicyKey} {
+		cmd.Key = key
+		if _, err := svc.Create(ctx, cmd); !errors.Is(err, ErrInvalidPeriod) {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -141,8 +187,23 @@ func TestMySQLLongTermSplitBatchUsesEarnedPoolAndReplays(t *testing.T) {
 	t.Cleanup(func() {
 		sqlDB.Exec("DELETE FROM pulse_idempotency WHERE scope=? AND idempotency_key=?", "period_create:deployment:checkin-reward-policy", LongTermPolicyKey)
 	})
+	// An installation may already have scheduled the five-tier pool. Both
+	// immutable snapshots share midnight; the newer one must win the tie.
+	firstVersion := PeriodCreateCommand{
+		Key: initialLongTermPolicyKey, ConfigVersion: initialLongTermPolicyKey, RandomVersion: initialLongTermPolicyKey,
+		RequestID: key + "-scheduled", ActorType: "deployment", ActorID: "test", Reason: "pre-existing January rule",
+		Activate: true, Continuous: true, QuotaValidityDays: 30, ExpectedPeriodID: old.PeriodID,
+		QuotaBudgetUnlimited: true, ExperienceBudgetUnlimited: true, TicketThresholdMilli: 1000,
+		Rules:   []PeriodRuleSpec{{Key: "default", Eligible: true, MultiplierBps: 10000}},
+		Rewards: []PeriodRewardSpec{{Key: "one", Amount: 100, Weight: 9300}, {Key: "two", Amount: 200, Weight: 550}, {Key: "five", Amount: 500, Weight: 100}, {Key: "ten", Amount: 1000, Weight: 35}, {Key: "fifty", Amount: 5000, Weight: 15}, {Key: "exp", RewardType: ExperienceRewardType, Amount: 4, Weight: 1}},
+	}
+	previous, err := creator.create(ctx, firstVersion, cut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sqlDB.Exec("DELETE FROM pulse_period WHERE id=?", previous.PeriodID) })
 	fresh, err := creator.ApplyLongTermPolicy(ctx, 100)
-	if err != nil || !fresh.StartsAt.Equal(cut) {
+	if err != nil || !fresh.StartsAt.Equal(cut) || fresh.PeriodID <= previous.PeriodID {
 		t.Fatal(fresh, err)
 	}
 	t.Cleanup(func() { sqlDB.Exec("DELETE FROM pulse_period WHERE id=?", fresh.PeriodID) })
@@ -177,14 +238,30 @@ func TestMySQLLongTermSplitBatchUsesEarnedPoolAndReplays(t *testing.T) {
 		}
 	}
 	latest, err := rules.GetForUser(ctx, user)
-	if err != nil || latest.ProtectedPool || latest.SplitBatch || latest.BatchDrawCount != 3 || latest.TicketCount != 3 || latest.Period.ID != fresh.PeriodID || latest.TotalWeight != 10000 || latest.BonusExperiencePercent != 10 || len(latest.Rewards) != 5 {
+	if err != nil || latest.ProtectedPool || latest.SplitBatch || latest.BatchDrawCount != 3 || latest.TicketCount != 3 || latest.Period.ID != fresh.PeriodID || latest.TotalWeight != 10000 || latest.BonusExperiencePercent != 10 || len(latest.Rewards) != 6 {
 		t.Fatal("new pool not applied", err)
+	}
+	want, err := LongTermPrizes(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range want[:6] {
+		found := false
+		for _, p := range latest.Rewards {
+			if p.Name == row.Key && p.Amount == row.Amount && p.Weight == row.Weight {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("missing tier %s in the real preview", row.Key)
+		}
 	}
 	if _, e := executor.Execute(ctx, command("-stale", mixed.Selection)); !errors.Is(e, ErrSelectionChanged) {
 		t.Fatal("stale old selection", e)
 	}
 	next, err := executor.Execute(ctx, command("-third", latest.Selection))
-	if err != nil || next.PeriodID != fresh.PeriodID || next.Amount%100 != 0 {
+	if err != nil || next.PeriodID != fresh.PeriodID || next.Amount < 50 || next.Amount%50 != 0 {
 		t.Fatal("new ticket", err)
 	}
 	for i := 0; i < 100; i++ {

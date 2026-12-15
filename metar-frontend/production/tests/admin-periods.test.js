@@ -88,27 +88,27 @@ test('quota expectation includes experience weight and avoids unsafe products',(
  assert.match(context.MetarPeriodAdmin.quotaExpectation([{type:'newapi_quota',amount:Number.MAX_SAFE_INTEGER,weight:Number.MAX_SAFE_INTEGER}]),/9007199254740991\.0000$/);
 });
 
-test('1.20-unit pool has five tiers and calculates independent EXP',()=>{
+test('0.90-unit pool has six tiers and calculates independent EXP',()=>{
  const {context}=harness();
  const {recommendedRewards,rewardPreview}=context.MetarPeriodAdmin;
- for (const unit of [100000,500000,3]) {
+ for (const unit of [100000,500000,2]) {
   const rows=recommendedRewards(unit);
-  assert.equal(rows.length,8);
-  assert.equal(rows.map(r=>r.weight).join(','),'9300,550,100,35,15,50,30,20');
-  assert.equal(rows.slice(0,5).map(r=>r.amount).join(','),[1,2,5,10,50].map(n=>unit*n).join(','));
-  assert.equal(rows.slice(5).map(r=>r.amount).join(','),'1,4,20');
+  assert.equal(rows.length,9);
+  assert.equal(rows.map(r=>r.weight).join(','),'6000,3300,550,100,35,15,50,30,20');
+  assert.equal(rows.slice(0,6).map(r=>r.amount).join(','),[1,2,4,10,20,100].map(n=>unit/2*n).join(','));
+  assert.equal(rows.slice(6).map(r=>r.amount).join(','),'1,4,20');
   const stats=context.MetarAdapters.pulseRewardStats(rows);
   assert.equal(stats.total,10100n);assert.equal(stats.quotaWeight,10000n);
-  assert.equal(stats.quotaAmount*100n,120n*BigInt(unit)*stats.quotaWeight);
+  assert.equal(stats.quotaAmount*100n,90n*BigInt(unit)*stats.quotaWeight);
   assert.equal(stats.expAmount*100n,57n*stats.expWeight*10n);
   assert.equal(stats.expAmount*10n,57n*stats.expWeight);
   const html=rewardPreview(rows,unit,true);
-  for(const v of ['93%','5.5%','1%','0.35%','0.15%','10%','2%','5%','3%','50%','20%','100%','1.2 ⚡️','0.57 EXP','5.7 EXP']) assert.ok(html.includes(v),v);
+  for(const v of ['60%','33%','5.5%','1%','0.35%','0.15%','10%','2%','5%','3%','50%','20%','100%','0.5 ⚡️','0.9 ⚡️','0.57 EXP','5.7 EXP']) assert.ok(html.includes(v),v);
  }
- for(const unit of [0,-4,1.5,Math.floor(Number.MAX_SAFE_INTEGER/49)]) assert.equal(recommendedRewards(unit),null);
+ for(const unit of [0,-4,1,3,500001,1.5,Math.floor(Number.MAX_SAFE_INTEGER/49)]) assert.equal(recommendedRewards(unit),null);
  // Mutating a returned form must not change the next preset.
- recommendedRewards(4)[5].amount=999;
- assert.equal(recommendedRewards(4)[5].amount,1);
+ recommendedRewards(4)[6].amount=999;
+ assert.equal(recommendedRewards(4)[6].amount,1);
 });
 test('loading the pool changes only prizes and reason, preserving validity and pending requests',()=>{
  const h=harness();
@@ -116,7 +116,7 @@ test('loading the pool changes only prizes and reason, preserving validity and p
  for(const [key,value] of Object.entries(original))h.form.querySelector(`[name="${key}"]`).value=value;
  h.view.action('admin-period-preset');
  for(const [key,value] of Object.entries(original))assert.equal(h.form.querySelector(`[name="${key}"]`).value,value);
- assert.match(h.form.querySelector('[data-period-prizes]').innerHTML,/value="9300"/);
+ assert.match(h.form.querySelector('[data-period-prizes]').innerHTML,/value="6000"/);
  assert.match(h.form.querySelector('[data-period-expectation]').innerHTML,/0.57 EXP/);
  assert.equal(h.view.pending,null);assert.equal(h.storage.size,0);
  const html=h.form.querySelector('[data-period-prizes]').innerHTML;
@@ -141,9 +141,19 @@ test('approved preset payload preserves integer amounts and weights when submitt
  assert.equal(payload.multiplier_bps,10000);assert.equal(payload.quota_validity_days,30);
 });
 
+test('half-credit presets fail closed on indivisible units without overwriting the form',()=>{
+ const h=harness();
+ h.view.quotaPerUnit=3;
+ const container=h.form.querySelector('[data-period-prizes]');
+ container.innerHTML='existing rules';
+ h.view.action('admin-period-preset');
+ assert.equal(container.innerHTML,'existing rules');
+ assert.match(h.form.querySelector('[data-period-expectation]').textContent,/半闪/);
+});
+
 test('new prize preview reports guaranteed flash and independent bonus experience',()=>{
  const {context}=harness();
  const {recommendedRewards,rewardPreview}=context.MetarPeriodAdmin;
  const html=rewardPreview(recommendedRewards(100),100,true);
- for(const value of ['100%','93%','5.5%','10%','5%','3%','2%','1.2','0.57 EXP','5.7 EXP']) assert.ok(html.includes(value),value);
+ for(const value of ['100%','60%','33%','5.5%','10%','5%','3%','2%','0.9 ⚡️','0.57 EXP','5.7 EXP']) assert.ok(html.includes(value),value);
 });
