@@ -125,8 +125,8 @@ test('ticket acquisition panel explains current check-in rules without old engag
  for(const bound of [true,false]){
   const html=context.communityTasksMarkup(bound);
   assert.match(html,/周一、周五签到各送 3 张抽奖券，每周共 6 张/);
-  assert.match(html,/2027 年 1 月 1 日/);
-  for(const range of ['0.15～0.35 闪占 75%','0.36～0.71 闪占 20%','0.72～1.50 闪占 5%']) assert.ok(html.includes(range));
+  assert.ok(html.includes('2027 年 1 月 1 日前为 0.01～1.50 闪，此后为 0.01～0.75 闪。'));
+  for(const range of ['0.01～0.40 闪占 75%','0.41～0.69 闪占 20%','0.70～0.75 闪占 5%']) assert.ok(html.includes(range));
   assert.match(html,/其他日期不赠送签到券/);assert.doesNotMatch(html,/理论期望|2\.5 闪/);assert.match(html,/北京时间/);
   assert.doesNotMatch(html,/收到.*评论|给别人点赞|互动达标|有效互动|每天最多|每日签到 · \+1/);
  }

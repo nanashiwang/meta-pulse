@@ -1368,8 +1368,8 @@
 
   function communityTasksMarkup(bound = true) {
     return `<section class="card card-pad mt24" data-community-tasks><div class="between wrap"><h2>${t('获取抽奖券')}</h2><button class="btn" data-task-checkin>${t('每日签到')}</button></div>
-      <ul class="mini-list"><li>${t('周一、周五签到各送 3 张抽奖券，每周共 6 张。')}</li><li>${t('每天签到领取经验。已绑定账号另领随机闪：2027 年 1 月 1 日前为 0.01～1.50 闪，此后为 0.15～1.50 闪。')}</li><li>${t('其他日期不赠送签到券；点赞和评论不再发新券，已获得的券不变。签到闪与抽奖分别发放。')}</li></ul>
-      <details class="mt12"><summary>${t('签到金额分布（2027 年 1 月 1 日起）')}</summary><p class="muted mt8">${t('新签到规则：0.15～0.35 闪占 75%，0.36～0.71 闪占 20%，0.72～1.50 闪占 5%。各档内按 0.01 闪等概率抽取。')}</p></details>
+      <ul class="mini-list"><li>${t('周一、周五签到各送 3 张抽奖券，每周共 6 张。')}</li><li>${t('每天签到领取经验。已绑定账号另领随机闪：2027 年 1 月 1 日前为 0.01～1.50 闪，此后为 0.01～0.75 闪。')}</li><li>${t('其他日期不赠送签到券；点赞和评论不再发新券，已获得的券不变。签到闪与抽奖分别发放。')}</li></ul>
+      <details class="mt12"><summary>${t('签到金额分布（2027 年 1 月 1 日起）')}</summary><p class="muted mt8">${t('新签到规则：0.01～0.40 闪占 75%，0.41～0.69 闪占 20%，0.70～0.75 闪占 5%。各档内按 0.01 闪等概率抽取。')}</p></details>
       ${bound ? '' : `<p class="prod-page-note">${t('未绑定账号签到可领经验；绑定元衡 API 后，周一、周五签到各得 3 张抽奖券，绑定前不补发。')}</p>`}
       <p class="muted mt12">${t('按北京时间计算签到日期，每天仅可签到一次；领取抽奖券需先绑定元衡 API 账号。')}</p>
       <p class="muted">${t('签到赠券会自动到账，通常需等待片刻；到账后自动更新可用券数。')}</p>

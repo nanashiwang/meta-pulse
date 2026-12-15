@@ -71,6 +71,11 @@ func (s *CommunityTicketService) grantForumFlash(ctx context.Context, user uint6
 		if len(idem.ResponseJSON) > 0 {
 			return json.Unmarshal(idem.ResponseJSON, &out)
 		}
+		// Enforce the new ceiling only for a first issuance. Historical receipts
+		// and late check-ins use their earned day, not today's processing date.
+		if !gift && task.Day >= longTermStart().Format(time.DateOnly) && task.Cents > 75 {
+			return ports.ErrConflict
+		}
 		if !s.CheckinFlashEnabled {
 			return errors.New("check-in flash issuance paused")
 		}

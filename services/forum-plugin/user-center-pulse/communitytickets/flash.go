@@ -29,17 +29,18 @@ type FlashReceipt struct {
 }
 
 // The earned day is the Shanghai check-in date, including for delayed repairs.
-// These are inclusive cent ranges. Select the band first, then a uniform cent.
+// Select a band, then draw an inclusive uniform cent within it. The weighted
+// mean is (75*41 + 20*110 + 5*145) / 200 = 30 cents.
 const LongTermFlashDay = "2027-01-01"
 
 func flashBand(bucket int64) (int64, int64) {
 	switch {
 	case bucket < 75:
-		return 15, 35
+		return 1, 40
 	case bucket < 95:
-		return 36, 71
+		return 41, 69
 	default:
-		return 72, 150
+		return 70, 75
 	}
 }
 

@@ -127,6 +127,37 @@ func TestCheckinFlashFixedAmountReplayAndIsolation(t *testing.T) {
 		t.Fatal("cross-user receipt read", err)
 	}
 }
+func TestCheckinFlashCeilingByShanghaiEarnedDay(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		day   string
+		cents int64
+		valid bool
+	}{
+		{"2026-12-31", 150, true}, {"2026-12-31", 151, false},
+		{"2027-01-01", 0, false}, {"2027-01-01", 1, true}, {"2027-01-01", 75, true},
+		{"2027-01-01", 76, false}, {"2027-01-02", 150, false},
+	} {
+		s, u := flashFixture()
+		s.now = func() time.Time { return time.Date(2027, 1, 1, 16, 0, 0, 0, time.UTC) }
+		task := CheckinFlash{Day: tc.day, Cents: tc.cents, EventID: 42}
+		got, err := s.GrantCheckinFlash(ctx, 9, task)
+		if !tc.valid {
+			if !errors.Is(err, ports.ErrConflict) || len(u.rewards.grants) != 0 || len(u.rewards.outboxes) != 0 || len(u.base.audit.logs) != 0 {
+				t.Fatalf("invalid check-in accepted: %s %d", tc.day, tc.cents)
+			}
+			continue
+		}
+		if err != nil || got.Cents != tc.cents {
+			t.Fatal(tc, err)
+		}
+		again, err := s.GrantCheckinFlash(ctx, 9, task)
+		if err != nil || again != got || len(u.rewards.grants) != 1 || u.rewards.grants[0].Amount != tc.cents*5000 {
+			t.Fatal(tc, err)
+		}
+	}
+}
+
 func TestCheckinFlashRollbackAndExactConversion(t *testing.T) {
 	s, u := flashFixture()
 	task := CheckinFlash{Day: "2026-11-18", Cents: 150, EventID: 42}
