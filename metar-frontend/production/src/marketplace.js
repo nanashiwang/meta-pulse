@@ -45,7 +45,17 @@
   }
   const farm={display_mode:'play',cover_url:'https://metarhub.com/games/token-farm/token-farm-4x3.jpg',demo_url:'https://metarhub.com/games/token-farm/',kind:'project',use_case:'experiment',relation:'self',pricing:'free',summary:'在 64 格机房培养六系 AI 角色，一键训练、收获，观察满血、自部署和豆包变异。',access_note:'免费，需要论坛登录并绑定元衡账号；游戏不调用付费模型。',data_note:'正式机房进度由服务器保存，绑定账号的昨日消费额度用于发种。'};
   const coverSrc=v=>v===farm.cover_url?v:/^\/(?:uploads|upload|answer\/api\/v1\/file)\/[a-zA-Z0-9_/-]+[.](?:png|jpe?g|webp)$/.test(v||'')?v:'';
-  const coverMedia=(e,title)=>coverSrc(e.cover_url)?`<img loading="lazy" referrerpolicy="no-referrer" src="${esc(coverSrc(e.cover_url))}" alt="${esc(title)}">`:'';
+  // Answer cleans up uploads referenced only by the marketplace. Match the exact
+  // published demo and old upload so a newly reviewed cover always takes priority.
+  const legacyPlayCovers=[
+    {demo:farm.demo_url,upload:'/uploads/post/5VW7QZSN5z7.jpg',src:farm.cover_url},
+    {demo:'https://duobao.xiaolihh.top/',upload:'/uploads/post/5X5TF8eXJew.jpg',src:'/games/token-duobao/assets/forum-cover.webp'},
+  ];
+  function coverMedia(e,title,publicPlay=false){
+    const bundled=publicPlay && legacyPlayCovers.find(c=>c.demo===e.demo_url && c.upload===e.cover_url);
+    const src=bundled ? bundled.src : coverSrc(e.cover_url);
+    return src?`<img loading="lazy" referrerpolicy="no-referrer" src="${esc(src)}" alt="${esc(title)}">`:'';
+  }
   // Decode and normalise on-device. Never pass arbitrary URL input to the upload service.
   async function coverJPEG(file) {
     if(!file || !['image/jpeg','image/png','image/webp'].includes(file.type) || file.size<=0 || file.size>8*1024*1024) throw Error(t('请选择不超过 8 MB 的 JPG、PNG 或 WebP 图片。','Select a JPG, PNG or WebP up to 8 MB.'));
@@ -62,9 +72,7 @@
   function card(item, privateMode = false) {
     const e = item.entry;
     if (!privateMode && e.kind==='project' && e.display_mode==='play' && item.has_published && item.status==='published') {
-      // Answer's post cleanup does not see this legacy marketplace-only upload.
-      const useFarmCover=e.demo_url===farm.demo_url && e.cover_url==='/uploads/post/5VW7QZSN5z7.jpg';
-      const image=coverMedia(useFarmCover?farm:e,item.title),play=item.demo_status==='available'&&safeURL(e.demo_url);
+      const image=coverMedia(e,item.title,true),play=item.demo_status==='available'&&safeURL(e.demo_url);
       const face=image+'<span>'+ (play?t('直接游玩 ↗','Play now ↗'):t('暂不可玩','Unavailable'))+'</span>';
       return '<article class="card market-card market-game"><div class="market-game-face">'+(play?'<a href="'+esc(play)+'" target="_blank" rel="noopener noreferrer" aria-label="'+esc(t('直接游玩：','Play: ')+item.title)+'">'+face+'</a>':face)+'</div><div class="market-game-body"><small>'+label(uses,e.use_case)+' · '+label(prices,e.pricing)+'</small><h2>'+esc(item.title)+'</h2><p>'+esc(e.summary)+'</p>'+link('/marketplace/item/'+item.id,t('介绍与讨论','Details & discussion'),'textlink')+'</div></article>';
     }

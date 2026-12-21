@@ -61,14 +61,18 @@ test('private marketplace routes are noindex and item routes support refresh han
 });
 
 test('play cover launches only from available approved public metadata',()=>{const {api}=setup();const i=item();Object.assign(i.entry,{display_mode:'play',cover_url:'https://metarhub.com/games/token-farm/token-farm-4x3.jpg',demo_url:'https://metarhub.com/games/token-farm/'});assert.match(api.card(i),/market-game-face/);assert.ok(api.card(i).includes('href="'+i.entry.demo_url+'"'));i.demo_status='unavailable';assert.ok(!api.card(i).includes('href="'+i.entry.demo_url+'"'));assert.ok(api.card(i).includes('暂不可玩'));assert.ok(!api.card(i,true).includes('market-game-face'));delete i.entry.display_mode;assert.ok(!api.card(i).includes('market-game-face'))});
-test('published Token Farm card replaces only its broken legacy upload',()=>{
- const {api}=setup();
- const i=item(),legacy='/uploads/post/5VW7QZSN5z7.jpg',demo='https://metarhub.com/games/token-farm/',cover=demo+'token-farm-4x3.jpg';
+for(const [game,demo,legacy,cover] of [
+ ['Token Farm','https://metarhub.com/games/token-farm/','/uploads/post/5VW7QZSN5z7.jpg','https://metarhub.com/games/token-farm/token-farm-4x3.jpg'],
+ ['Token Duobao','https://duobao.xiaolihh.top/','/uploads/post/5X5TF8eXJew.jpg','/games/token-duobao/assets/forum-cover.webp'],
+]) test(`published ${game} card replaces only its broken legacy upload`,async()=>{
+ const {api}=setup(),i=item();
  Object.assign(i.entry,{display_mode:'play',cover_url:legacy,demo_url:demo});
- const html=api.card(i);
+ const adapter={request:async()=>page([i])};
+ const html=await new api.View(adapter,adapter).page('/marketplace',null,new URLSearchParams());
  assert.ok(html.includes('src="'+cover+'"'));
  assert.ok(!html.includes(legacy));
  assert.ok(html.includes('href="'+demo+'"'));
+ assert.equal(api.uploadedCover(cover,'https://metarhub.com'),'');
  assert.equal(i.entry.cover_url,legacy);
  i.demo_status='unavailable';
  assert.ok(api.card(i).includes('src="'+cover+'"'));
