@@ -53,10 +53,34 @@ test('navigation, identity change and detached UI discard in-flight task respons
   assert.equal(h.counts().updates,0);assert.equal(h.timers.size,0);
  }
 });
-test('unbound check-in keeps EXP available without any Pulse calls',async()=>{
- const h=harness({bound:false});await h.mount();assert.equal(h.checkin.disabled,false);
- h.setSummary({checkin_amount:0});await h.checkin.onclick();assert.equal(h.checkin.disabled,true);
- assert.deepEqual(h.counts(),{reads:0,posts:1,updates:0});assert.equal(h.timers.size,0);
+test('unbound members must bind before claiming, without any Pulse or check-in calls',async()=>{
+ const h=harness({bound:false});await h.mount();assert.equal(h.checkin.disabled,true);assert.match(h.status.textContent,/请先绑定/);
+ await h.checkin.onclick();assert.equal(h.checkin.disabled,true);
+ assert.deepEqual(h.counts(),{reads:0,posts:0,updates:0});assert.equal(h.timers.size,0);
+});
+test('no-spend claims only poll the flash, never wait for scheduled tickets, and survive lost responses',async()=>{
+ for(const lost of [false,true]) {
+  const h=harness();h.setTask(progress({checkin_ticket_target:3}));await h.mount();h.setPostFail(lost);
+  const receipt={day:'2026-12-25',experience:0,flash_only:true,flash_amount:'0.01',flash_status:'pending'};
+  h.setSummary({checkin_amount:0,checkin_receipt:receipt});await h.checkin.onclick();
+  assert.equal(h.checkin.disabled,true);assert.equal(h.checkin.textContent,'今日已申领');assert.match(h.receipt.textContent,/0\.01 闪（发放中）/);
+  assert.doesNotMatch(h.status.textContent,/已签到|同步|已到账/);assert.equal(h.timers.size,1);
+  h.setSummary({checkin_amount:0,checkin_receipt:{...receipt,flash_status:'settled'}});await h.tick();
+  assert.equal(h.timers.size,0);assert.match(h.receipt.textContent,/0\.01 闪（已到账）/);
+  await h.checkin.onclick();assert.equal(h.counts().posts,1);
+ }
+});
+test('task progress alone protects a flash-only claim while the receipt loads',async()=>{
+ const h=harness();h.setTask(progress({checkin_flash_only:true,checkin_ticket_target:0}));await h.mount();
+ assert.equal(h.checkin.disabled,true);assert.equal(h.checkin.textContent,'今日已申领');assert.equal(h.timers.size,1);
+ await h.checkin.onclick();assert.equal(h.counts().posts,0);
+});
+test('explicit binding and spend rejections never start ticket polling or show a claim',async()=>{
+ for(const code of ['binding_required','checkin_unavailable']) {
+  const h=harness();await h.mount();h.context.answer.request=async()=>{throw {details:{error:code}};};
+  await h.checkin.onclick();assert.equal(h.timers.size,0);assert.equal(h.checkin.disabled,code==='binding_required');
+  assert.match(h.status.textContent,code==='binding_required'?/请先绑定/:/暂时无法核实/);
+ }
 });
 test('growth summary cards keep experience information without check-in buttons',async()=>{
  const {View}=require('../src/growth.js');
@@ -109,11 +133,11 @@ test('an eligible EXP check-in not yet collected starts polling on page entry',a
 });
 
 test('non-ticket weekdays still check in for EXP without waiting for a ticket',async()=>{
- const h=harness();h.setTask(progress({checkin_ticket_target:0}));await h.mount();assert.equal(h.checkin.textContent,'每日签到 · 领经验');
+ const h=harness();h.setTask(progress({checkin_ticket_target:0}));await h.mount();assert.equal(h.checkin.textContent,'每日签到');
  h.setTask(progress({checked_in:true,checkin_ticket_target:0,checkin_ineligible_reason:'not_scheduled'}));await h.checkin.onclick();assert.equal(h.checkin.textContent,'今日已签到');assert.equal(h.timers.size,0);assert.match(h.status.textContent,/经验与随机闪明细/);
 });
 test('Monday and Friday three-ticket check-in waits for all three while exposing partial delivery',async()=>{
- const h=harness();h.setTask(progress({checkin_ticket_target:3}));await h.mount();assert.equal(h.checkin.textContent,'每日签到 · +3 券');
+ const h=harness();h.setTask(progress({checkin_ticket_target:3}));await h.mount();assert.equal(h.checkin.textContent,'每日签到');assert.match(h.status.textContent,/核实昨日 API 消费/);
  h.setTask(progress({checked_in:true,checkin_ticket_target:3,earned:3,delivered:1,checkin_delivered:false}));await h.checkin.onclick();assert.equal(h.timers.size,1);assert.equal(h.counts().updates,1);
  h.setTask(progress({checked_in:true,checkin_ticket_target:3,earned:3,delivered:3,checkin_delivered:true}));await h.tick();assert.equal(h.timers.size,0);assert.equal(h.counts().updates,2);
 });
@@ -124,6 +148,7 @@ test('ticket acquisition panel explains current check-in rules without old engag
  const context=vm.createContext({t:s=>s,link:()=>''});vm.runInContext(markup,context);
  for(const bound of [true,false]){
   const html=context.communityTasksMarkup(bound);
+  assert.match(html,/绑定元衡 API 账号且昨日有消费/);assert.match(html,/仅可领取 0\.01 闪/);assert.doesNotMatch(html,/未绑定账号签到可领经验/);
   assert.match(html,/周一、周五签到各送 3 张抽奖券，每周共 6 张/);
   assert.ok(html.includes('2027 年 1 月 1 日前为 0.01～1.50 闪，此后为 0.01～0.75 闪。'));
   for(const range of ['0.01～0.40 闪占 75%','0.41～0.69 闪占 20%','0.70～0.75 闪占 5%']) assert.ok(html.includes(range));
@@ -143,7 +168,7 @@ test('background engagement delivery cannot turn a completed check-in into a che
 });
 test('a legacy one-ticket target never advertises the retired daily +1 check-in rule',async()=>{
  const h=harness();h.setTask(progress({checkin_ticket_target:1}));await h.mount();
- assert.equal(h.checkin.textContent,'每日签到');assert.match(h.status.textContent,/周一、周五签到各赠 3 张券/);
+ assert.equal(h.checkin.textContent,'每日签到');assert.match(h.status.textContent,/核实昨日 API 消费/);
 });
 
 test('Pulse shows actual daily EXP receipt separately from unrelated ticket progress',async()=>{

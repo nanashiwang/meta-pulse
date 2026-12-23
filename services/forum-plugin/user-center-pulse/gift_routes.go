@@ -9,7 +9,11 @@ import (
 	"time"
 )
 
-func (uc *UserCenter) giftSpend(ctx context.Context, forumUser, external, day string) (*int64, error) {
+var errUsagePending = errors.New("usage snapshot not ready")
+
+// A successful null is a confirmed absence of recorded consumption, not a
+// snapshot that is still being prepared by the worker.
+func (uc *UserCenter) yesterdayUsage(ctx context.Context, forumUser, external, day string) (*int64, error) {
 	uc.runtimeMu.RLock()
 	defer uc.runtimeMu.RUnlock()
 	if uc.Client == nil {
@@ -24,6 +28,9 @@ func (uc *UserCenter) giftSpend(ctx context.Context, forumUser, external, day st
 		return nil, errors.New("binding changed")
 	}
 	data, status, e := uc.Client.communityRequest(ctx, http.MethodGet, "/v1/internal/me/gift-usage", external, "", nil)
+	if e == nil && status == http.StatusServiceUnavailable {
+		return nil, errUsagePending
+	}
 	if e != nil || status != 200 {
 		return nil, errors.New("usage temporarily unavailable")
 	}
@@ -66,7 +73,7 @@ func (uc *UserCenter) giftMember(session func(*gin.Context) (string, error), sit
 			communityError(c, 503, "unavailable")
 			return
 		}
-		offer, receipt, e := s.Gift(ctx, user, body.ID, func(c context.Context, ext, day string) (*int64, error) { return uc.giftSpend(c, user, ext, day) })
+		offer, receipt, e := s.Gift(ctx, user, body.ID, func(c context.Context, ext, day string) (*int64, error) { return uc.yesterdayUsage(c, user, ext, day) })
 		if e != nil {
 			communityError(c, 503, "gift_unavailable")
 			return

@@ -6,9 +6,16 @@ import (
 	"database/sql"
 	"errors"
 	"math/big"
+
+	"github.com/nanashiwang/meta-pulse/services/forum-plugin/user-center-pulse/growth"
 )
 
 const FlashStartDay = "2026-11-18"
+
+// Freeze the tier at claim time. In particular, capped EXP is still a normal
+// check-in, while a flash-only claim is never eligible for a random draw.
+const flashEventSQL = `((e.kind='checkin' AND e.status IN('awarded','capped')) OR (e.kind='` + growth.CheckinFlashOnly + `' AND e.status='recorded'))`
+
 const flashSchema = `CREATE TABLE IF NOT EXISTS metar_checkin_flash (
  user_id BIGINT UNSIGNED NOT NULL, earned_day CHAR(10) NOT NULL,
  event_id BIGINT UNSIGNED NOT NULL UNIQUE, external_id VARCHAR(32) NOT NULL,
@@ -68,8 +75,8 @@ func flashCentsForDay(day string, pick func(int64) (int64, error)) (int64, error
 	return lo + offset, nil
 }
 
-// Generate only from immutable, server-owned EXP check-in facts and protected
-// bindings. Random cents commit before the signed delivery request is possible.
+// Generate only from immutable, server-owned claims and protected bindings.
+// Both fixed and random cents commit before delivery is possible.
 func (s *Store) PrepareFlash(ctx context.Context, user string) error {
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
@@ -80,21 +87,25 @@ func (s *Store) PrepareFlash(ctx context.Context, user string) error {
 	if _, err = tx.ExecContext(ctx, "INSERT INTO metar_ticket_day VALUES(?,?) ON DUPLICATE KEY UPDATE user_id=VALUES(user_id)", user, day); err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.earned_day,b.external_id FROM metar_exp_event e
+	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.earned_day,b.external_id,e.kind FROM metar_exp_event e
  JOIN user_external_login b ON b.user_id=e.user_id AND b.provider='pulse_user_center'
  JOIN user u ON u.id=e.user_id
  LEFT JOIN metar_checkin_flash f ON f.user_id=e.user_id AND f.earned_day=e.earned_day
- WHERE e.user_id=? AND e.kind='checkin' AND e.status IN('awarded','capped') AND e.earned_day>=? AND e.occurred_at<=?
+ WHERE e.user_id=? AND `+flashEventSQL+` AND e.earned_day>=? AND e.occurred_at<=?
  AND e.occurred_at>UNIX_TIMESTAMP(b.created_at) AND u.status=1 AND u.mail_status=1 AND f.user_id IS NULL
  ORDER BY e.id LIMIT 100`, user, FlashStartDay, s.Now().Unix())
 	if err != nil {
 		return err
 	}
-	var items []FlashReceipt
+	type claim struct {
+		FlashReceipt
+		kind string
+	}
+	var items []claim
 	for rows.Next() {
-		var v FlashReceipt
+		var v claim
 		v.UserID = user
-		if err = rows.Scan(&v.EventID, &v.Day, &v.ExternalID); err != nil {
+		if err = rows.Scan(&v.EventID, &v.Day, &v.ExternalID, &v.kind); err != nil {
 			rows.Close()
 			return err
 		}
@@ -106,9 +117,12 @@ func (s *Store) PrepareFlash(ctx context.Context, user string) error {
 		return err
 	}
 	for _, v := range items {
-		cents, err := flashCentsForDay(v.Day, randomCentIndex)
-		if err != nil {
-			return err
+		cents := int64(1)
+		if v.kind == "checkin" {
+			cents, err = flashCentsForDay(v.Day, randomCentIndex)
+			if err != nil {
+				return err
+			}
 		}
 		if _, err = tx.ExecContext(ctx, "INSERT IGNORE INTO metar_checkin_flash(user_id,earned_day,event_id,external_id,cents) VALUES(?,?,?,?,?)", v.UserID, v.Day, v.EventID, v.ExternalID, cents); err != nil {
 			return err
@@ -121,7 +135,7 @@ func (s *Store) CollectFlash(ctx context.Context) error {
  JOIN user_external_login b ON b.user_id=e.user_id AND b.provider='pulse_user_center'
  JOIN user u ON u.id=e.user_id
  LEFT JOIN metar_checkin_flash f ON f.event_id=e.id
- WHERE e.kind='checkin' AND e.status IN('awarded','capped') AND e.earned_day>=? AND e.occurred_at<=? AND e.occurred_at>UNIX_TIMESTAMP(b.created_at)
+ WHERE `+flashEventSQL+` AND e.earned_day>=? AND e.occurred_at<=? AND e.occurred_at>UNIX_TIMESTAMP(b.created_at)
  AND u.status=1 AND u.mail_status=1 AND f.event_id IS NULL ORDER BY e.user_id LIMIT 100`, FlashStartDay, s.Now().Unix())
 	if err != nil {
 		return err
@@ -189,6 +203,6 @@ func (s *Store) Flash(ctx context.Context, user, day string) (FlashReceipt, erro
 
 func (s *Store) FlashEligible(ctx context.Context, user, day string) (bool, error) {
 	var n int
-	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM metar_exp_event e JOIN user_external_login b ON b.user_id=e.user_id AND b.provider='pulse_user_center' JOIN user u ON u.id=e.user_id WHERE e.user_id=? AND e.earned_day=? AND e.earned_day>=? AND e.kind='checkin' AND e.status IN('awarded','capped') AND e.occurred_at<=? AND e.occurred_at>UNIX_TIMESTAMP(b.created_at) AND u.status=1 AND u.mail_status=1`, user, day, FlashStartDay, s.Now().Unix()).Scan(&n)
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM metar_exp_event e JOIN user_external_login b ON b.user_id=e.user_id AND b.provider='pulse_user_center' JOIN user u ON u.id=e.user_id WHERE e.user_id=? AND e.earned_day=? AND e.earned_day>=? AND `+flashEventSQL+` AND e.occurred_at<=? AND e.occurred_at>UNIX_TIMESTAMP(b.created_at) AND u.status=1 AND u.mail_status=1`, user, day, FlashStartDay, s.Now().Unix()).Scan(&n)
 	return n == 1, err
 }

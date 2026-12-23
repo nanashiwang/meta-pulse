@@ -32,3 +32,5 @@ Status: implemented
 ## 个人空间入口补充（2026-11-17）
 
 [个人空间直接签到](../../implemented/feature/2026-11-17-profile-checkin.md) 取代本篇仅在 Pulse 提供签到入口的决定；Pulse 异步赠券、进度查询与故障恢复继续按本篇执行。
+
+[签到资格调整](../feature/2026-12-23-checkin-usage.md) 取代未绑定可领经验的决定。仅领闪不等待赠券；旧版绑定前签到的回执仍可恢复。

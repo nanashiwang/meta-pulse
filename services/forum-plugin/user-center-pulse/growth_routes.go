@@ -101,6 +101,38 @@ func experienceJSON(c *gin.Context, v any) bool {
 	d.DisallowUnknownFields()
 	return d.Decode(v) == nil
 }
+
+func (uc *UserCenter) checkinIdentity(ctx context.Context, user string) (string, error) {
+	uc.runtimeMu.RLock()
+	defer uc.runtimeMu.RUnlock()
+	reader, ok := uc.Guard.(communityIdentityReader)
+	if !ok {
+		return "", growth.ErrCheckinUnavailable
+	}
+	return reader.CommunityIdentity(ctx, user)
+}
+
+// A first read can schedule the snapshot. Allow one worker cycle without
+// holding a DB transaction or a runtime lock while waiting.
+func (uc *UserCenter) checkinUsage(ctx context.Context, user, external, day string) (*int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	for _, wait := range []time.Duration{0, time.Second, 2 * time.Second, 2 * time.Second} {
+		if wait > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(wait):
+			}
+		}
+		quota, err := uc.yesterdayUsage(ctx, user, external, day)
+		if !errors.Is(err, errUsagePending) {
+			return quota, err
+		}
+	}
+	return nil, errUsagePending
+}
+
 func (uc *UserCenter) experienceHandler(operation string, session func(*gin.Context) (string, error), admin bool, siteURL func() string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
@@ -167,7 +199,12 @@ func (uc *UserCenter) experienceHandler(operation string, session func(*gin.Cont
 				break
 			}
 			if operation == "checkin" {
-				err = store.Checkin(ctx, user)
+				external, identityErr := uc.checkinIdentity(ctx, user)
+				if identityErr != nil {
+					communityIdentityError(c, identityErr)
+					return
+				}
+				err = store.Checkin(ctx, user, external, uc.checkinUsage)
 				if err == nil {
 					var summary growth.Summary
 					summary, err = store.Summary(ctx, user)
@@ -245,6 +282,8 @@ func (uc *UserCenter) experienceHandler(operation string, session func(*gin.Cont
 		if err != nil {
 			status, code := 503, "experience_unavailable"
 			switch {
+			case errors.Is(err, growth.ErrCheckinUnavailable):
+				code = "checkin_unavailable"
 			case errors.Is(err, growth.ErrInvalid):
 				status, code = 400, "invalid_request"
 			case errors.Is(err, growth.ErrConflict):

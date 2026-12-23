@@ -112,7 +112,9 @@ func (uc *UserCenter) enrichCheckinFlash(ctx context.Context, user string, summa
 			summary.CheckinReceipt.FlashStatus = "unavailable"
 		} else if eligible {
 			summary.CheckinReceipt.FlashStatus = "preparing"
-			summary.CheckinReceipt.FlashAmount = ""
+			if !summary.CheckinReceipt.FlashOnly {
+				summary.CheckinReceipt.FlashAmount = ""
+			}
 		}
 		return
 	}

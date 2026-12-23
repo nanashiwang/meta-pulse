@@ -55,12 +55,13 @@ type Notice struct {
 	CreatedAt int64  `json:"created_at"`
 }
 
-// CheckinReceipt is a read-only projection of today's actual check-in ledger.
+// CheckinReceipt projects today's actual check-in or flash-only claim.
 // The Forum route enriches flash fields from the durable server-generated
 // reward receipt; unbound and pre-binding check-ins retain not_issued.
 type CheckinReceipt struct {
 	Day          string `json:"day"`
 	Experience   int64  `json:"experience"`
+	FlashOnly    bool   `json:"flash_only,omitempty"`
 	FlashAmount  string `json:"flash_amount"`
 	FlashStatus  string `json:"flash_status"`
 	FlashGrantID string `json:"flash_grant_id,omitempty"`
@@ -143,7 +144,17 @@ func scanEvent(row interface{ Scan(...any) error }) (Event, error) {
 	return e, err
 }
 func register(ctx context.Context, tx *sql.Tx, e Event) (Event, error) {
-	if len(e.Source) == 0 || len(e.Source) > 191 || e.Amount < 1 || e.Amount > 1000000 || !validID(e.UserID) {
+	if len(e.Source) == 0 || len(e.Source) > 191 || !validID(e.UserID) {
+		return Event{}, ErrInvalid
+	}
+	e.Status = "pending"
+	if e.Kind == CheckinFlashOnly {
+		// This is a daily claim, never a pending EXP credit or a normal check-in.
+		if e.Amount != 0 {
+			return Event{}, ErrInvalid
+		}
+		e.Status = "recorded"
+	} else if e.Amount < 1 || e.Amount > 1000000 {
 		return Event{}, ErrInvalid
 	}
 	if e.ObjectID == "" {
@@ -152,7 +163,6 @@ func register(ctx context.Context, tx *sql.Tx, e Event) (Event, error) {
 	if e.ActorID == "" {
 		e.ActorID = "0"
 	}
-	e.Status = "pending"
 	// Stable business identity. Rule changes cannot change an existing event's
 	// promised amount or make old content earn a second time.
 	e.Fingerprint = fingerprint([]any{e.Source, e.UserID, e.Kind, e.ObjectType, e.ObjectID, e.ActorID})
@@ -226,30 +236,85 @@ func settle(ctx context.Context, tx *sql.Tx, a *Account, e Event, now time.Time)
 	_, err := tx.ExecContext(ctx, `UPDATE metar_exp_event SET status='awarded' WHERE id=?`, e.ID)
 	return err
 }
-func (s *Store) Checkin(ctx context.Context, user string) error {
-	now := s.Now()
+
+// CheckinFlashOnly is deliberately distinct from the ticket collector's
+// "checkin" kind. A zero EXP award alone does not identify this tier.
+const CheckinFlashOnly = "checkin_flash_only"
+
+var ErrCheckinUnavailable = errors.New("checkin_unavailable")
+
+type CheckinUsage func(ctx context.Context, forumUser, external, day string) (*int64, error)
+
+func checkinSource(user, day string) string { return "checkin:" + user + ":" + day }
+
+func checkinKind(ctx context.Context, q queryer, user, day string) (string, error) {
+	var kind string
+	err := q.QueryRowContext(ctx, `SELECT kind FROM metar_exp_event WHERE source_key=?`, checkinSource(user, day)).Scan(&kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return kind, err
+}
+
+func (s *Store) Checkin(ctx context.Context, user, external string, usage CheckinUsage) error {
+	if !validID(user) || !validID(external) || usage == nil {
+		return ErrCheckinUnavailable
+	}
+	start := s.Now().In(Zone)
+	day := Day(start)
+	// Replays do not depend on the snapshot. Never wait for it under a DB lock.
+	if kind, err := checkinKind(ctx, s.DB, user, day); err != nil || kind != "" {
+		return err
+	}
+	quota, err := usage(ctx, user, external, Day(start.AddDate(0, 0, -1)))
+	if err != nil || quota != nil && *quota < 0 {
+		return ErrCheckinUnavailable
+	}
 	return s.transaction(ctx, user, func(tx *sql.Tx, a *Account) error {
+		now := s.Now().In(Zone)
+		if Day(now) != day {
+			return ErrCheckinUnavailable
+		}
+		if kind, err := checkinKind(ctx, tx, user, day); err != nil || kind != "" {
+			return err
+		}
+		// Both collectors require a strictly older binding, even within one second.
+		var bound bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM user_external_login WHERE user_id=? AND provider='pulse_user_center' AND external_id=? AND UNIX_TIMESTAMP(created_at)<?)`, user, external, now.Unix()).Scan(&bound); err != nil {
+			return err
+		}
+		if !bound {
+			return ErrCheckinUnavailable
+		}
 		cfg, err := settings(ctx, tx)
 		if err != nil {
+			return err
+		}
+		event := Event{Source: checkinSource(user, day), UserID: user, OccurredAt: now.Unix(), EligibleAt: now.Unix(), Day: day, RuleVersion: cfg.Version}
+		if quota == nil || *quota == 0 {
+			event.Kind, event.Reason = CheckinFlashOnly, "昨日无消费，仅领取签到闪"
+			_, err = register(ctx, tx, event)
 			return err
 		}
 		amount, streak := CheckinReward(cfg.Rules, a.LastCheckin, a.Streak, now)
 		if amount == 0 {
 			return nil
 		}
-		e, err := register(ctx, tx, Event{Source: "checkin:" + user + ":" + Day(now), UserID: user, Kind: "checkin", OccurredAt: now.Unix(), EligibleAt: now.Unix(), Day: Day(now), Amount: amount, DailyCap: cfg.Rules.DailyCap, DailyCount: 1, DailyAmount: amount, RuleVersion: cfg.Version, Reason: "每日签到"})
+		event.Kind, event.Reason = "checkin", "每日签到"
+		event.Amount, event.DailyCap, event.DailyCount, event.DailyAmount = amount, cfg.Rules.DailyCap, 1, amount
+		e, err := register(ctx, tx, event)
 		if err != nil {
 			return err
 		}
 		if err = settle(ctx, tx, a, e, now); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE metar_exp_account SET last_checkin=?,streak=? WHERE user_id=?`, Day(now), streak, user)
+		_, err = tx.ExecContext(ctx, `UPDATE metar_exp_account SET last_checkin=?,streak=? WHERE user_id=?`, day, streak, user)
 		return err
 	})
 }
 func (s *Store) Summary(ctx context.Context, user string) (Summary, error) {
-	now := s.Now()
+	now := s.Now().In(Zone)
 	out := Summary{Notices: []Notice{}}
 	err := s.transaction(ctx, user, func(tx *sql.Tx, a *Account) error {
 		cfg, err := settings(ctx, tx)
@@ -285,6 +350,11 @@ func (s *Store) Summary(ctx context.Context, user string) (Summary, error) {
 				return err
 			}
 			out.CheckinReceipt = receipt
+		} else if kind, err := checkinKind(ctx, tx, user, Day(now)); err != nil {
+			return err
+		} else if kind == CheckinFlashOnly {
+			out.CheckinAmount, out.Streak = 0, 0
+			out.CheckinReceipt = &CheckinReceipt{Day: Day(now), FlashOnly: true, FlashAmount: "0.01", FlashStatus: "preparing"}
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT id,level,created_at FROM metar_exp_notice WHERE user_id=? AND read_at=0 ORDER BY id DESC LIMIT 8`, user)
 		if err != nil {

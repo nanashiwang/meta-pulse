@@ -1097,12 +1097,26 @@
 
   function checkinReceiptText(summary, compact = false) {
     const r = summary?.checkin_receipt;
-    if (r && r.flash_status === 'preparing' && Number.isSafeInteger(r.experience) && r.experience >= 0) return compact ? `${r.experience}exp · —⚡️` : t('今日签到：{experience} EXP 已到账，闪奖励金额正在由服务器生成。',{experience:String(r.experience)});
-    if (!r || !/^\d{4}-\d{2}-\d{2}$/.test(r.day) || !Number.isSafeInteger(r.experience) || r.experience < 0 || !/^(0|[1-9]\d{0,11})\.\d{2}$/.test(r.flash_amount)) return '';
-    const labels = {not_issued:t('未发放'), settled:t('已到账'), pending:t('发放中'), blocked:t('待处理'), reversed:t('已撤销'), unavailable:t('到账状态暂不可用')};
-    if (!Object.hasOwn(labels,r.flash_status) || (r.flash_status === 'not_issued' && r.flash_amount !== '0.00')) return '';
+    const labels = {preparing:t('准备中'), not_issued:t('未发放'), settled:t('已到账'), pending:t('发放中'), blocked:t('待处理'), reversed:t('已撤销'), unavailable:t('到账状态暂不可用')};
+    if (!r || !/^\d{4}-\d{2}-\d{2}$/.test(r.day) || !Number.isSafeInteger(r.experience) || r.experience < 0 || !Object.hasOwn(labels,r.flash_status)) return '';
+    if (r.flash_only === true) {
+      if (r.experience !== 0 || r.flash_amount !== '0.01' || r.flash_status === 'not_issued') return '';
+      return t('昨日无 API 消费，仅领 0.01 闪（{state}）', {state:labels[r.flash_status]});
+    }
+    if (r.flash_status === 'preparing') return compact ? `${r.experience}exp · —⚡️` : t('今日签到：{experience} EXP 已到账，闪奖励金额正在由服务器生成。',{experience:String(r.experience)});
+    if (!/^(0|[1-9]\d{0,11})\.\d{2}$/.test(r.flash_amount) || (r.flash_status === 'not_issued' && r.flash_amount !== '0.00')) return '';
     if (compact) return `${r.experience}exp · ${r.flash_amount}⚡️`;
     return t('今日签到奖励：{experience} EXP 已到账 · {flash} 闪（{state}）', {experience:String(r.experience),flash:r.flash_amount,state:labels[r.flash_status]});
+  }
+
+  function checkinRejection(error) {
+    switch (error?.details?.error) {
+      case 'binding_required': return t('请先绑定元衡 API 账号。');
+      case 'account_unavailable':
+      case 'pulse_unavailable': return t('暂时无法确认签到资格，请稍后重试。');
+      case 'checkin_unavailable': return t('暂时无法核实昨日 API 消费，请稍后重试。');
+      default: return '';
+    }
   }
 
   async function mountProfileCheckin() {
@@ -1112,7 +1126,7 @@
     const button = root.querySelector('button'), status = root.querySelector('[role="status"]');
     const user = currentUser?.id, sequence = navigationSequence, identity = identitySequence;
     const current = () => root.isConnected && user === currentUser?.id && identity === identitySequence && sequence === navigationSequence;
-    let busy = false, known = false, confirmed = false, receipt, flashPending = false, attempts = 0, timer;
+    let busy = false, known = false, confirmed = false, unbound = false, receipt, flashPending = false, attempts = 0, timer;
     const rememberReceipt = summary => {
       receipt = summary;
       flashPending = ['preparing','pending','unavailable'].includes(summary?.checkin_receipt?.flash_status);
@@ -1134,16 +1148,24 @@
     };
     const show = () => {
       button.disabled = busy || confirmed;
-      button.textContent = t(busy ? '签到中…' : confirmed ? '今日已签到' : known ? '每日签到' : '重试签到');
+      const done = receipt?.checkin_receipt?.flash_only ? '今日已申领' : '今日已签到';
+      button.textContent = t(busy ? '签到中…' : confirmed ? done : unbound ? '去绑定 API' : known ? '每日签到' : '重试签到');
     };
     const read = async () => {
       const summary = await answer.request('/metar/experience/summary');
       if (!Number.isSafeInteger(summary.checkin_amount) || summary.checkin_amount < 0) throw new Error('invalid check-in status');
       if (!current()) return;
-      known = true;
       confirmed = summary.checkin_amount === 0;
       rememberReceipt(summary);
       if (confirmed) showStatus(t('今日已签到，到账明细暂不可用。'));
+      else {
+        const binding = await answer.getBindingState();
+        if (!current()) return;
+        if (!['bound', 'unbound'].includes(binding.status)) throw new Error('binding unavailable');
+        unbound = binding.status === 'unbound';
+        if (!known || unbound) showStatus(t(unbound ? '请先绑定元衡 API 账号。' : '昨日无 API 消费仅可领 0.01 闪。'));
+      }
+      known = true;
     };
     const updateGrowth = async () => {
       try {
@@ -1156,10 +1178,11 @@
     };
     button.onclick = async () => {
       if (busy || confirmed || !current()) return;
+      if (unbound) { if (router.go('/settings/binding')) navigate(); return; }
       busy = true; show(); showStatus();
       try {
         await read();
-        if (!current()) return;
+        if (!current() || unbound) return;
         if (!confirmed) {
           const summary = await answer.request('/metar/experience/checkin', {method:'POST', headers:{'Content-Type':'application/json','X-Metar-Request':'1'}, body:'{}'});
           if (!current()) return;
@@ -1168,7 +1191,15 @@
         }
         showStatus(t('今日已签到，到账明细暂不可用。'));
         await updateGrowth();
-      } catch (_) {
+      } catch (error) {
+        if (!current()) return;
+        const rejection = checkinRejection(error);
+        if (rejection) {
+          unbound = error.details.error === 'binding_required';
+          known = false;
+          showStatus(rejection);
+          return;
+        }
         // A lost response may already have committed the daily check-in.
         known = false;
         try { await read(); } catch (_) { /* Keep the retry entry available. */ }
@@ -1355,23 +1386,22 @@
   async function pulseUnboundPage(sequence, userId) {
     const coreReady = await loadPulseCore();
     if (sequence !== navigationSequence || currentUser?.id !== userId) return '';
-    const reason = t('绑定元衡 API 账号后即可获得抽奖券并抽奖');
+    const reason = t('请先绑定元衡 API 账号。');
     pulseHasPendingRewards = false;
     pulseCoreState = { unbound: true, tickets: number(0), canDraw: false, batchCount: 0, canDrawBatch: false, selection: null, pending: false, busy: false, quotaPerUnit: undefined, result: null, message: '', reason };
     const dialogHeader = (id, title) => `<div class="prod-pulse-dialog-header"><h2 id="${id}-title">${t(title)}</h2><form method="dialog"><button type="submit" class="prod-pulse-dialog-close" aria-label="${t('关闭窗口')}" autofocus>×</button></form></div>`;
     const bind = link('/settings/binding', t('去绑定元衡 API 账号 ') + I('arrow', 'sm'), 'btn primary');
     return `${coreReady ? window.MetarPulseCore.markup({ t }) : `<section class="card card-pad"><h1>${esc(t('可用脉冲券：{count}', { count: number(0) }))}</h1><div class="actions"><button type="button" class="btn primary" disabled>${t('开启一次脉冲 · 1 券')}</button><button type="button" class="btn primary" disabled>${t('全部抽')}</button></div></section>`}
-      <div data-pulse-details><section class="card card-pad mt24 prod-pulse-bind" data-pulse-bind role="status"><div class="between wrap"><h2>${I('link')} ${t('尚未绑定元衡 API 账号')}</h2>${badge(t('未绑定'))}</div><p class="muted mt8">${t('抽奖券、额度奖励和抽奖记录都归属你的元衡 API 账号。完成绑定后，可通过周一、周五签到获得抽奖券，额度奖励直接到账 API 账号。社区账号仍可独立使用。')}</p><div class="actions mt16">${bind}${link('/latest', t('继续浏览社区'), 'btn')}</div></section></div>
+      <div data-pulse-details><section class="card card-pad mt24 prod-pulse-bind" data-pulse-bind role="status"><div class="between wrap"><h2>${I('link')} ${t('尚未绑定元衡 API 账号')}</h2>${badge(t('未绑定'))}</div><p class="muted mt8">${t('签到需先绑定元衡 API 账号。昨日有 API 消费可正常签到；昨日无消费仅可领取 0.01 闪。未绑定仍可浏览和参与社区讨论。')}</p><div class="actions mt16">${bind}${link('/latest', t('继续浏览社区'), 'btn')}</div></section></div>
       ${communityTasksMarkup(false)}
       <dialog id="pulse-benefits" class="prod-pulse-dialog prod-pulse-benefits-dialog" aria-labelledby="pulse-benefits-title">${dialogHeader('pulse-benefits', '我的权益')}<div data-pulse-benefits-body><p>${t('尚未绑定元衡 API 账号，暂无抽奖券和权益。')}</p><div class="actions mt16">${bind}</div></div></dialog>${footer()}`;
   }
 
   function communityTasksMarkup(bound = true) {
-    return `<section class="card card-pad mt24" data-community-tasks><div class="between wrap"><h2>${t('获取抽奖券')}</h2><button class="btn" data-task-checkin>${t('每日签到')}</button></div>
-      <ul class="mini-list"><li>${t('周一、周五签到各送 3 张抽奖券，每周共 6 张。')}</li><li>${t('每天签到领取经验。已绑定账号另领随机闪：2027 年 1 月 1 日前为 0.01～1.50 闪，此后为 0.01～0.75 闪。')}</li><li>${t('其他日期不赠送签到券；点赞和评论不再发新券，已获得的券不变。签到闪与抽奖分别发放。')}</li></ul>
+    return `<section class="card card-pad mt24" data-community-tasks><div class="between wrap"><h2>${t('获取抽奖券')}</h2><button class="btn" data-task-checkin disabled>${t(bound ? '每日签到' : '请先绑定 API')}</button></div>
+      <ul class="mini-list"><li>${t('绑定元衡 API 账号且昨日有消费，签到可获经验和随机闪。周一、周五签到各送 3 张抽奖券，每周共 6 张。')}</li><li>${t('已绑定但昨日无消费，仅可领取 0.01 闪，不发经验和抽奖券，不计连续签到。')}</li><li>${t('随机闪范围：2027 年 1 月 1 日前为 0.01～1.50 闪，此后为 0.01～0.75 闪。')}</li><li>${t('其他日期不赠送签到券；点赞和评论不再发新券，已获得的券不变。签到闪与抽奖分别发放。')}</li></ul>
       <details class="mt12"><summary>${t('签到金额分布（2027 年 1 月 1 日起）')}</summary><p class="muted mt8">${t('新签到规则：0.01～0.40 闪占 75%，0.41～0.69 闪占 20%，0.70～0.75 闪占 5%。各档内按 0.01 闪等概率抽取。')}</p></details>
-      ${bound ? '' : `<p class="prod-page-note">${t('未绑定账号签到可领经验；绑定元衡 API 后，周一、周五签到各得 3 张抽奖券，绑定前不补发。')}</p>`}
-      <p class="muted mt12">${t('按北京时间计算签到日期，每天仅可签到一次；领取抽奖券需先绑定元衡 API 账号。')}</p>
+      <p class="muted mt12">${t('消费和签到均按北京时间计算，每天仅可领取一次。')}</p>
       <p class="muted">${t('签到赠券会自动到账，通常需等待片刻；到账后自动更新可用券数。')}</p>
       <p role="status" data-task-progress>${t('正在读取签到进度…')}</p><p class="muted" role="status" data-task-receipt aria-live="polite" hidden></p><div class="actions"><button class="btn" data-task-refresh>${t('刷新签到进度')}</button><button class="btn" data-action="pulse-refresh">${t('刷新权益')}</button>${link('/latest',t('参与讨论'),'btn')}</div></section>`;
   }
@@ -1379,7 +1409,7 @@
     const root = document.querySelector('[data-community-tasks]');
     if (!root || root.dataset.mounted) return;
     root.dataset.mounted = '1';
-    const bound = !pulseCoreState?.unbound;
+    let bound = !pulseCoreState?.unbound;
     const user = currentUser?.id, sequence = navigationSequence, identity = identitySequence;
     const current = () => root.isConnected && user === currentUser?.id && identity === identitySequence && sequence === navigationSequence;
     const receipt = root.querySelector('[data-task-receipt]');
@@ -1391,7 +1421,7 @@
       receipt.hidden = !receipt.textContent;
     };
     const status = root.querySelector('[data-task-progress]'), checkin = root.querySelector('[data-task-checkin]'), refresh = root.querySelector('[data-task-refresh]');
-    let busy = false, signing = false, confirmed = false, awaitingCheckin = false;
+    let busy = false, signing = false, confirmed = false, flashOnly = false, awaitingCheckin = false;
     let syncing = false, checkinPending = false, flashPending = false, attempts = 0, timer, lastDelivered = null;
     const schedule = () => {
       clearTimeout(timer);
@@ -1413,19 +1443,30 @@
           if (!Number.isSafeInteger(summary.checkin_amount) || summary.checkin_amount < 0) throw new Error('invalid check-in status');
           confirmed ||= summary.checkin_amount === 0;
           showReceipt(summary);
-          syncing = (awaitingCheckin && !confirmed) || flashPending;
-          checkinPending = syncing;
-          if (confirmed) awaitingCheckin = false;
-          checkin.textContent = t(confirmed ? '今日已签到' : '每日签到 · 领经验');
-          status.textContent = t(confirmed ? '今日已签到' : '未绑定账号签到可领经验；绑定元衡 API 后，周一、周五签到各得 3 张抽奖券，绑定前不补发。');
+          syncing = false;
+          checkin.textContent = t(confirmed ? '今日已签到' : '请先绑定 API');
+          status.textContent = t(confirmed ? '今日已签到' : '请先绑定元衡 API 账号。');
           return;
         }
         const [taskResult, summaryResult] = await Promise.allSettled([pulse.request('tasks'), answer.request('/metar/experience/summary')]);
         if (!current()) return;
         const summary = summaryResult.status === 'fulfilled' ? summaryResult.value : null;
-        if (summary?.checkin_amount === 0) { confirmed = true; checkin.textContent=t('今日已签到'); }
-        showReceipt(summary);
-        if (taskResult.status === 'rejected') throw taskResult.reason;
+        flashOnly ||= summary?.checkin_receipt?.flash_only === true || taskResult.value?.checkin_flash_only === true;
+        confirmed ||= flashOnly || summary?.checkin_amount === 0;
+        if (flashOnly) {
+          showReceipt(summary);
+          awaitingCheckin = checkinPending = false;
+          syncing = flashPending || !summary?.checkin_receipt;
+          checkin.textContent = t('今日已申领');
+          status.textContent = t('本次领取不发经验和抽奖券，不计连续签到。');
+          if (refreshBenefits) await refreshPulse();
+          return;
+        }
+        if (taskResult.status === 'rejected') {
+          if (confirmed) checkin.textContent = t('今日已签到');
+          showReceipt(summary);
+          throw taskResult.reason;
+        }
         const progress = taskResult.value;
         if (!current()) return;
         if (!['likes','comments','received','earned','delivered'].every(k=>Number.isSafeInteger(progress[k]) && progress[k]>=0) || progress.earned>8 || progress.delivered>progress.earned || typeof progress.checked_in !== 'boolean') throw new Error('invalid task progress');
@@ -1437,7 +1478,7 @@
         showReceipt(summary);
         if (ineligible) awaitingCheckin = false;
         checkin.disabled = signing || confirmed;
-        checkin.textContent = t(confirmed ? '今日已签到' : target === 3 ? '每日签到 · +3 券' : target === 1 ? '每日签到' : '每日签到 · 领经验');
+        checkin.textContent = t(confirmed ? '今日已签到' : '每日签到');
         if (lastDelivered === null) lastDelivered = progress.delivered;
         const deliveryChanged = lastDelivered !== progress.delivered;
         const wasSyncing = syncing;
@@ -1446,7 +1487,7 @@
         status.textContent = ineligible ? t(ineligible === 'not_scheduled' ? '今日已签到；经验与随机闪明细见下方，周一、周五签到各赠 3 张券。' : ineligible === 'before_binding' ? '今日已签到；签到发生在账号绑定前，今天不补发签到券。请在后续周一或周五签到领券。' : '今日已签到；签到发生在赠券功能启用前，今天不补发签到券。请在后续周一或周五签到领券。')
           : checkinPending ? t('签到赠券正在同步，到账后将自动更新可用券数。')
           : confirmed ? t(progress.checkin_delivered === true ? '今日已签到，签到赠券已到账。' : target === 0 ? '今日已签到，经验与随机闪明细见下方。' : '今日已签到；赠券安排为周一、周五各 3 张。')
-          : t(target === 0 ? '今日尚未签到，签到可领取经验和随机闪。' : target === 3 ? '今日尚未签到，签到可领取经验、随机闪和 3 张抽奖券。' : '今日尚未签到；周一、周五签到各赠 3 张券。');
+          : t('签到时将核实昨日 API 消费。');
         // Refresh the authoritative selection as well as the count: a newly
         // delivered ticket may enable single or five draws. Never invent +1.
         if (deliveryChanged || (!ineligible && target > 0 && (awaitingCheckin || progress.checked_in) && progress.checkin_delivered === undefined && attempts % 3 === 2) || (!syncing && (awaitingCheckin || wasSyncing || refreshBenefits))) {
@@ -1460,29 +1501,41 @@
         if (current()) status.textContent=t('签到进度暂不可用，请稍后刷新。已确认的券不会重复发放。');
       } finally {
         busy=false;
-        if(current()) { refresh.disabled=false; checkin.disabled=signing || confirmed; schedule(); }
+        if(current()) { refresh.disabled=false; checkin.disabled=!bound || signing || confirmed; schedule(); }
       }
     };
     refresh.onclick=() => { attempts=0; return load({refreshBenefits:true}); };
     checkin.onclick=async()=>{
-      if(checkin.disabled || busy || signing || !current())return;
+      if(!bound || checkin.disabled || busy || signing || !current())return;
       signing=true; checkin.disabled=true;
+      let rejected = false;
+      status.textContent=t('正在核实昨日 API 消费…');
       try {
         const summary = await answer.request('/metar/experience/checkin',{method:'POST',headers:{'Content-Type':'application/json','X-Metar-Request':'1'},body:'{}'});
-        if (current()) showReceipt(summary);
         if (!current()) return;
         confirmed=true;
-        checkin.textContent=t('今日已签到');
-        status.textContent=t('签到与赠券正在同步，到账后将自动更新抽奖券。');
-      }catch(_){
-        if(current())status.textContent=t('暂时无法确认签到，请重试；同一天不会重复签到或发券。');
+        flashOnly = summary?.checkin_receipt?.flash_only === true;
+        showReceipt(summary);
+        checkin.textContent=t(flashOnly ? '今日已申领' : '今日已签到');
+        status.textContent=t('正在读取签到进度…');
+      }catch(error){
+        if (!current()) return;
+        const rejection = checkinRejection(error);
+        rejected = !!rejection;
+        if (error?.details?.error === 'binding_required') {
+          bound = false;
+          checkin.textContent = t('请先绑定 API');
+        }
+        status.textContent=rejection || t('暂时无法确认签到，请重试；同一天不会重复签到或发券。');
       }finally{
         signing=false;
         if(current()) {
-          checkin.disabled=confirmed;
+          checkin.disabled=!bound || confirmed;
           // Even a lost response may have committed. Recover with reads only.
-          awaitingCheckin=true; syncing=true; attempts=0;
-          await load();
+          if (!rejected) {
+            awaitingCheckin=true; syncing=true; attempts=0;
+            await load();
+          }
         }
       }
     };

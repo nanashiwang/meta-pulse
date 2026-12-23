@@ -36,7 +36,7 @@ func fixture(t *testing.T) (*Store, *time.Time) {
 	}
 	t.Cleanup(func() { db.Close() })
 	db.SetMaxOpenConns(12)
-	for _, name := range []string{"metar_exp_config", "metar_exp_account", "metar_exp_event", "metar_exp_ledger", "metar_exp_cursor", "metar_exp_notice", "metar_exp_audit", "question", "answer", "activity", "config", "user_role_rel", "user"} {
+	for _, name := range []string{"metar_exp_config", "metar_exp_account", "metar_exp_event", "metar_exp_ledger", "metar_exp_cursor", "metar_exp_notice", "metar_exp_audit", "question", "answer", "activity", "config", "user_role_rel", "user_external_login", "user"} {
 		if _, err = db.Exec("DROP TABLE IF EXISTS `" + name + "`"); err != nil {
 			t.Fatal(err)
 		}
@@ -44,6 +44,8 @@ func fixture(t *testing.T) (*Store, *time.Time) {
 	for _, q := range []string{
 		"CREATE TABLE `user` (id BIGINT PRIMARY KEY,username VARCHAR(60),status INT,mail_status INT,created_at TIMESTAMP)",
 		"CREATE TABLE user_role_rel (user_id BIGINT,role_id INT)",
+		"CREATE TABLE user_external_login(user_id BIGINT,external_id VARCHAR(32),provider VARCHAR(32),created_at TIMESTAMP)",
+		"INSERT INTO user_external_login VALUES(2,'102','pulse_user_center','2026-01-01')",
 		"CREATE TABLE question (id BIGINT PRIMARY KEY,user_id BIGINT,status INT,`show` INT,accepted_answer_id BIGINT DEFAULT 0,created_at TIMESTAMP)",
 		"CREATE TABLE answer (id BIGINT PRIMARY KEY,user_id BIGINT,question_id BIGINT,status INT,created_at TIMESTAMP)",
 		"CREATE TABLE config (id INT PRIMARY KEY,`key` VARCHAR(80))",
@@ -97,14 +99,78 @@ func concurrent(t *testing.T, fn func() error) {
 		must(t, err)
 	}
 }
+func spentYesterday(context.Context, string, string, string) (*int64, error) {
+	quota := int64(1)
+	return &quota, nil
+}
+
+func TestMySQLCheckinUsageAndReplay(t *testing.T) {
+	s, now := fixture(t)
+	ctx := context.Background()
+	*now = time.Date(2026, 12, 31, 15, 59, 59, 0, time.UTC)
+	if err := s.Checkin(ctx, "2", "103", spentYesterday); !errors.Is(err, ErrCheckinUnavailable) {
+		t.Fatal("different binding", err)
+	}
+	for _, lookup := range []CheckinUsage{
+		nil,
+		func(context.Context, string, string, string) (*int64, error) { return nil, errors.New("offline") },
+		func(context.Context, string, string, string) (*int64, error) { n := int64(-1); return &n, nil },
+		func(context.Context, string, string, string) (*int64, error) {
+			*now = now.Add(time.Second)
+			return nil, nil
+		},
+	} {
+		if err := s.Checkin(ctx, "2", "102", lookup); !errors.Is(err, ErrCheckinUnavailable) {
+			t.Fatal("invalid snapshot or midnight rollover accepted", err)
+		}
+	}
+	var n int
+	must(t, s.DB.QueryRow("SELECT COUNT(*) FROM metar_exp_event").Scan(&n))
+	if n != 0 {
+		t.Fatal("failed lookup consumed a claim")
+	}
+	must(t, s.Checkin(ctx, "2", "102", func(c context.Context, user, external, day string) (*int64, error) {
+		if user != "2" || external != "102" || day != "2026-12-31" {
+			t.Fatal("wrong user or Shanghai yesterday", user, external, day)
+		}
+		return spentYesterday(c, user, external, day)
+	}))
+	for _, quota := range []*int64{new(int64), nil} {
+		*now = now.AddDate(0, 0, 1)
+		concurrent(t, func() error {
+			return s.Checkin(ctx, "2", "102", func(context.Context, string, string, string) (*int64, error) { return quota, nil })
+		})
+		must(t, s.Checkin(ctx, "2", "102", func(context.Context, string, string, string) (*int64, error) {
+			t.Fatal("replay looked up usage again")
+			return nil, nil
+		}))
+		v, err := s.Summary(ctx, "2")
+		must(t, err)
+		if v.LastCheckin != "2027-01-01" || v.Streak != 0 || v.CheckinAmount != 0 || v.Today != 0 || v.CheckinReceipt == nil || !v.CheckinReceipt.FlashOnly || v.CheckinReceipt.Experience != 0 || v.CheckinReceipt.FlashAmount != "0.01" {
+			t.Fatalf("flash-only claim %+v %+v", v, v.CheckinReceipt)
+		}
+	}
+	must(t, s.DB.QueryRow("SELECT COUNT(*) FROM metar_exp_ledger").Scan(&n))
+	if n != 1 {
+		t.Fatal("flash-only claim wrote EXP", n)
+	}
+	*now = now.AddDate(0, 0, 1)
+	must(t, s.Checkin(ctx, "2", "102", spentYesterday))
+	v, err := s.Summary(ctx, "2")
+	must(t, err)
+	if v.Streak != 1 || v.Balance != 4 || v.CheckinReceipt == nil || v.CheckinReceipt.FlashOnly {
+		t.Fatal("normal check-in did not restart streak", v)
+	}
+}
+
 func TestMySQLCheckinAndPulseReplay(t *testing.T) {
 	s, now := fixture(t)
 	ctx := context.Background()
-	concurrent(t, func() error { return s.Checkin(ctx, "2") })
+	concurrent(t, func() error { return s.Checkin(ctx, "2", "102", spentYesterday) })
 	balance(t, s, "2", 2)
 	for i := 0; i < 6; i++ {
 		*now = now.AddDate(0, 0, 1)
-		must(t, s.Checkin(ctx, "2"))
+		must(t, s.Checkin(ctx, "2", "102", spentYesterday))
 	}
 	balance(t, s, "2", 15)
 	concurrent(t, func() error { return s.AwardPulse(ctx, "2", "test-grant", 600, false) })
@@ -119,11 +185,11 @@ func TestMySQLCheckinAndPulseReplay(t *testing.T) {
 	must(t, s.AwardPulse(ctx, "2", "reverse-first", 500, true))
 	must(t, s.AwardPulse(ctx, "2", "reverse-first", 500, false))
 	balance(t, s, "2", 15)
-	if err := s.Checkin(ctx, "4"); !errors.Is(err, ErrForbidden) {
+	if err := s.Checkin(ctx, "4", "104", spentYesterday); !errors.Is(err, ErrForbidden) {
 		t.Fatal(err)
 	}
 	*now = now.AddDate(0, 0, 2)
-	must(t, s.Checkin(ctx, "2"))
+	must(t, s.Checkin(ctx, "2", "102", spentYesterday))
 	v, err := s.Summary(ctx, "2")
 	must(t, err)
 	if v.Streak != 1 {
@@ -282,13 +348,13 @@ func TestMySQLCheckinReceiptUsesActualLedgerAcrossRuleChangesAndOtherAwards(t *t
 	if before.CheckinReceipt != nil {
 		t.Fatal("receipt before check-in", before.CheckinReceipt)
 	}
-	concurrent(t, func() error { return s.Checkin(ctx, "2") })
+	concurrent(t, func() error { return s.Checkin(ctx, "2", "102", spentYesterday) })
 	must(t, s.AwardPulse(ctx, "2", "receipt-unrelated-pulse", 600, false))
 	rules := DefaultRules()
 	rules.Checkin = 9
 	rules.StreakCheckin = 9
 	must(t, s.UpdateRules(ctx, "1", "receipt-rules", "调整后仍读原签到到账", 1, rules))
-	must(t, s.Checkin(ctx, "2"))
+	must(t, s.Checkin(ctx, "2", "102", spentYesterday))
 	after, err := s.Summary(ctx, "2")
 	must(t, err)
 	if after.CheckinReceipt == nil || after.CheckinReceipt.Experience != 2 || after.CheckinReceipt.Day != Day(*now) || after.CheckinReceipt.FlashAmount != "0.00" || after.CheckinReceipt.FlashStatus != "not_issued" || after.Balance != 602 || after.CheckinAmount != 0 {
@@ -315,7 +381,7 @@ func TestMySQLCappedCheckinReceiptDoesNotClaimConfiguredEXP(t *testing.T) {
 		}
 		return settle(ctx, tx, a, event, *now)
 	}))
-	must(t, s.Checkin(ctx, "2"))
+	must(t, s.Checkin(ctx, "2", "102", spentYesterday))
 	v, err := s.Summary(ctx, "2")
 	must(t, err)
 	if v.CheckinReceipt == nil || v.CheckinReceipt.Experience != 0 || v.CheckinAmount != 0 || v.Balance != 60 {

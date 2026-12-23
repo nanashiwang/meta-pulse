@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/nanashiwang/meta-pulse/services/forum-plugin/user-center-pulse/growth"
 )
 
 type Store struct {
@@ -88,6 +90,7 @@ type Progress struct {
 	Earned                  int    `json:"earned"`
 	Delivered               int    `json:"delivered"`
 	CheckinTicketTarget     int    `json:"checkin_ticket_target"`
+	CheckinFlashOnly        bool   `json:"checkin_flash_only,omitempty"`
 	CheckinDelivered        bool   `json:"checkin_delivered"`
 	CheckinIneligibleReason string `json:"checkin_ineligible_reason,omitempty"`
 }
@@ -131,15 +134,19 @@ func (s *Store) Progress(ctx context.Context, user string) (Progress, error) {
 		return p, err
 	}
 	var occurred, bound, started int64
-	err = s.DB.QueryRowContext(ctx, `SELECT e.occurred_at,UNIX_TIMESTAMP(b.created_at),c.started_at
+	var kind string
+	err = s.DB.QueryRowContext(ctx, `SELECT e.occurred_at,UNIX_TIMESTAMP(b.created_at),c.started_at,e.kind
 FROM metar_exp_event e JOIN user_external_login b ON b.user_id=e.user_id AND b.provider='pulse_user_center'
 JOIN metar_ticket_config c ON c.id=1
-WHERE e.user_id=? AND e.kind='checkin' AND e.occurred_at>=? AND e.occurred_at<? AND e.occurred_at<=?
-ORDER BY e.id DESC LIMIT 1`, user, dayStart.Unix(), dayStart.AddDate(0, 0, 1).Unix(), now.Unix()).Scan(&occurred, &bound, &started)
+WHERE e.user_id=? AND e.kind IN('checkin',?) AND e.occurred_at>=? AND e.occurred_at<? AND e.occurred_at<=?
+ORDER BY e.id DESC LIMIT 1`, user, growth.CheckinFlashOnly, dayStart.Unix(), dayStart.AddDate(0, 0, 1).Unix(), now.Unix()).Scan(&occurred, &bound, &started, &kind)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return p, err
 	}
-	if err == nil {
+	if kind == growth.CheckinFlashOnly {
+		p.CheckinFlashOnly = true
+		p.CheckinTicketTarget = 0
+	} else if err == nil {
 		p.CheckedIn = true
 		switch {
 		case occurred <= bound:

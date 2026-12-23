@@ -6,7 +6,60 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/nanashiwang/meta-pulse/services/forum-plugin/user-center-pulse/growth"
 )
+
+func TestMySQLFlashOnlyAndNormalClaimsOnTicketDays(t *testing.T) {
+	s, now := fixture(t)
+	ctx := context.Background()
+	// Use the real growth event writer instead of fabricating a check-in.
+	must(t, s.DB, "DROP TABLE IF EXISTS metar_exp_event,metar_exp_account,metar_exp_ledger,metar_exp_config")
+	g := growth.New(s.DB)
+	g.Now = s.Now
+	if err := g.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for i, day := range []string{"2026-12-25", "2026-12-28", "2027-01-01"} {
+		*now, _ = time.Parse("2006-01-02", day)
+		if ScheduledCheckinTickets(day) != 3 {
+			t.Fatal("fixture must be a ticket day")
+		}
+		quota := int64(0)
+		if i == 2 {
+			quota = 1
+		}
+		if err := g.Checkin(ctx, "2", "102", func(context.Context, string, string, string) (*int64, error) { return &quota, nil }); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := s.FlashEligible(ctx, "2", day); !ok || err != nil {
+			t.Fatal("missing flash claim", err)
+		}
+		if i == 0 {
+			if err := s.PrepareFlash(ctx, "2"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		collect(t, s)
+		p, err := s.Progress(ctx, "2")
+		if err != nil || p.CheckinFlashOnly != (quota == 0) || p.CheckedIn != (quota > 0) || p.CheckinTicketTarget != int(quota)*3 || p.Earned != int(quota)*3 {
+			t.Fatal("incorrect ticket eligibility", day, p, err)
+		}
+	}
+	// A delayed repair after the year boundary must never upgrade a fixed claim.
+	if err := s.CollectFlash(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PrepareFlash(ctx, "2"); err != nil {
+		t.Fatal(err)
+	}
+	for day, max := range map[string]int64{"2026-12-25": 1, "2026-12-28": 1, "2027-01-01": 75} {
+		v, err := s.Flash(ctx, "2", day)
+		if err != nil || v.Cents < 1 || v.Cents > max || v.Status != "pending" {
+			t.Fatal("incorrect flash", day, v.Cents, err)
+		}
+	}
+}
 
 func TestRandomFlashCentsBounds(t *testing.T) {
 	for i := 0; i < 1000; i++ {

@@ -12,10 +12,32 @@ function harness() {
   const context = vm.createContext({document:{querySelector:s=>s==='[data-profile-checkin]'?root:card}, currentUser:{id:'one'}, navigationSequence:1, identitySequence:1, t:(s,v)=>s.replace(/\{(\w+)\}/g,(_,k)=>v?.[k]??'{'+k+'}'),
     setTimeout:fn=>{timers.set(++timerID,fn);return timerID;},clearTimeout:id=>timers.delete(id),
     growthView:async()=>({compact:async()=>'<section>updated EXP</section>'}),
+    router:{go:path=>{context.destination=path;return true;}}, navigate:()=>{},
     answer:{request:async(url,options)=>{calls.push({url,options}); if(options) {if(commit)amount=0;if(pending)return pending;if(failPost)throw Error('lost response');return {checkin_amount:amount,checkin_receipt:amount===0?receipt:null};} if(failRead)throw Error('offline');return {checkin_amount:amount,checkin_receipt:amount===0?receipt:null};}}});
+  context.answer.getBindingState=async()=>({status:'bound'});
   vm.runInContext(receiptSource+mount,context);
   return {button,status,card,root,context,calls,timers,tick:async()=>{const [id,fn]=timers.entries().next().value;timers.delete(id);await fn();},mount:()=>context.mountProfileCheckin(), receipt:v=>receipt=v, amount:v=>amount=v, failRead:v=>failRead=v, failPost:v=>failPost=v, commit:v=>commit=v,pending:v=>pending=v};
 }
+test('profile requires a confirmed binding and offers an unbound user the binding page',async()=>{
+ for(const state of ['unbound','unavailable']) {
+  const h=harness();h.context.answer.getBindingState=async()=>({status:state});await h.mount();
+  assert.equal(h.button.textContent,state==='unbound'?'去绑定 API':'重试签到');
+  await h.button.onclick();assert.equal(h.calls.filter(c=>c.options).length,0);
+  assert.equal(h.context.destination,state==='unbound'?'/settings/binding':undefined);
+ }
+});
+test('profile confirms a flash-only claim without advertising EXP or counting a check-in',async()=>{
+ const h=harness();h.receipt({day:'2026-12-23',flash_only:true,experience:0,flash_amount:'0.01',flash_status:'pending'});
+ await h.mount();await h.button.onclick();assert.equal(h.button.textContent,'今日已申领');assert.equal(h.button.disabled,true);
+ assert.match(h.status.textContent,/昨日无 API 消费.*0\.01 闪（发放中）/);assert.doesNotMatch(h.status.textContent,/exp|已到账/i);
+ h.receipt({day:'2026-12-23',flash_only:true,experience:0,flash_amount:'0.01',flash_status:'settled'});await h.tick();
+ assert.match(h.status.textContent,/已到账/);assert.equal(h.timers.size,0);assert.equal(h.calls.filter(c=>c.options).length,1);
+});
+test('profile explains an unavailable spend check and does not silently downgrade it',async()=>{
+ const h=harness();await h.mount();const read=h.context.answer.request;
+ h.context.answer.request=async(url,options)=>{if(options)throw {details:{error:'checkin_unavailable'}};return read(url);};
+ await h.button.onclick();assert.match(h.status.textContent,/暂时无法核实/);assert.equal(h.button.disabled,false);assert.equal(h.timers.size,0);
+});
 test('profile shows daily state and posts no identity or amount; success updates EXP',async()=>{
  const h=harness();await h.mount();assert.equal(h.button.textContent,'每日签到');assert.equal(h.button.disabled,false);
  await h.button.onclick();assert.equal(h.button.textContent,'今日已签到');assert.equal(h.button.disabled,true);assert.match(h.card.innerHTML,/updated EXP/);
