@@ -2,3 +2,5 @@
 services/forum/answer-session-retention.patch -whitespace
 
 services/forum/answer-mentions.patch -whitespace
+deploy/site-patch.sh text eol=lf
+deploy/test-site-patch.sh text eol=lf

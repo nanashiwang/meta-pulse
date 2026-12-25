@@ -78,6 +78,12 @@ WORKDIR /build
 COPY services/forum-plugin/user-center-pulse ./user-center-pulse
 COPY services/forum-plugin/captcha-turnstile ./captcha-turnstile
 
+# The digest is a cache input; private patch content is not a build argument.
+ARG SITE_PATCH_SHA256
+RUN --network=none --mount=type=secret,id=site_patch \
+    --mount=type=bind,source=deploy/site-patch.sh,target=/tmp/site-patch.sh \
+    sh /tmp/site-patch.sh apply
+
 # Fail before the expensive Answer build if vendor would drop a UI dependency.
 COPY services/forum/verify_frontend.py /build/services/forum/verify_frontend.py
 RUN mkdir -p /build/services/forum-plugin \
@@ -97,11 +103,17 @@ RUN python3 /build/services/forum/verify_binary.py /out/answer
 
 RUN cd /build/user-center-pulse && CGO_ENABLED=0 go build -o /out/forum-config ./cmd/forum-config
 
+RUN --network=none --mount=type=secret,id=site_patch \
+    --mount=type=bind,source=deploy/site-patch.sh,target=/tmp/site-patch.sh \
+    sh /tmp/site-patch.sh verify /out/answer
+
 FROM alpine:3.20
 ARG META_PULSE_REVISION=unknown
 ARG META_PULSE_VERSION=dev
 LABEL org.opencontainers.image.revision=$META_PULSE_REVISION
 LABEL org.opencontainers.image.version=$META_PULSE_VERSION
+ARG SITE_PATCH_SHA256
+LABEL org.metar.site-patch.sha256=$SITE_PATCH_SHA256
 RUN apk add --no-cache ca-certificates tzdata
 COPY --from=answer-base /data /data
 COPY --from=builder /out/answer /usr/bin/answer

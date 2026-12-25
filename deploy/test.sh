@@ -93,6 +93,7 @@ python3 "$ROOT/metar-frontend/production/build.py" --output "$community_dist" >/
 [[ -s "$community_dist/index.html" && -s "$community_dist/assets/app.js" && -s "$community_dist/assets/favicon.svg" && -s "$community_dist/runtime-config.js" ]]
 ! grep -R -E 'SEED_POSTS|CANDIDATES|X-Pulse-Signature|New-Api-User|未发送到线上' "$community_dist" >/dev/null
 
+bash "$ROOT/deploy/test-site-patch.sh" "$tmp_dir"
 python3 "$ROOT/deploy/test_infrastructure.py"
 python3 "$ROOT/deploy/test_backup_retention.py"
 python3 "$ROOT/deploy/test_build_cache.py"
