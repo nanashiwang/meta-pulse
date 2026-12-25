@@ -139,3 +139,28 @@ func (uc *UserCenter) enrichCheckinFlash(ctx context.Context, user string, summa
 	summary.CheckinReceipt.FlashStatus = v.Status
 	summary.CheckinReceipt.FlashGrantID = v.GrantID
 }
+
+// Only check-in views need the ticket queue. Ordinary growth reads stay cheap.
+func (uc *UserCenter) enrichCheckinTickets(ctx context.Context, user string, r *growth.CheckinReceipt) {
+	if r == nil || r.FlashOnly || communitytickets.ScheduledCheckinTickets(r.Day) != 3 {
+		return
+	}
+	c, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if s, err := uc.communityTicketStore(c); err == nil {
+		if progress, err := s.Progress(c, user); err == nil {
+			projectCheckinTickets(r, progress)
+		}
+	}
+}
+
+func projectCheckinTickets(r *growth.CheckinReceipt, p communitytickets.Progress) {
+	if r.Day != p.Day || r.FlashOnly || p.CheckinFlashOnly || !p.CheckedIn || p.CheckinIneligibleReason != "" || p.CheckinTicketTarget != 3 {
+		return
+	}
+	if p.CheckinDelivered {
+		r.TicketsDelivered = p.CheckinTicketTarget
+	} else {
+		r.TicketsPending = true
+	}
+}

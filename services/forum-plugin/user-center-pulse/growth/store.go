@@ -59,15 +59,25 @@ type Notice struct {
 // The Forum route enriches flash fields from the durable server-generated
 // reward receipt; unbound and pre-binding check-ins retain not_issued.
 type CheckinReceipt struct {
-	Day          string `json:"day"`
-	Experience   int64  `json:"experience"`
-	FlashOnly    bool   `json:"flash_only,omitempty"`
-	FlashAmount  string `json:"flash_amount"`
-	FlashStatus  string `json:"flash_status"`
-	FlashGrantID string `json:"flash_grant_id,omitempty"`
+	Day              string `json:"day"`
+	Experience       int64  `json:"experience"`
+	TicketsDelivered int    `json:"tickets_delivered,omitempty"`
+	TicketsPending   bool   `json:"tickets_pending,omitempty"`
+	FlashOnly        bool   `json:"flash_only,omitempty"`
+	FlashAmount      string `json:"flash_amount"`
+	FlashStatus      string `json:"flash_status"`
+	FlashGrantID     string `json:"flash_grant_id,omitempty"`
+}
+
+// CheckinPreview is advisory. It is never persisted or accepted from a client.
+type CheckinPreview struct {
+	Day     string `json:"day"`
+	Mode    string `json:"mode"`
+	Tickets int    `json:"tickets"`
 }
 
 type Summary struct {
+	CheckinPreview   *CheckinPreview `json:"checkin_preview,omitempty"`
 	CheckinReceipt   *CheckinReceipt `json:"checkin_receipt,omitempty"`
 	PulseSyncPending bool            `json:"pulse_sync_pending"`
 	Account
@@ -245,6 +255,9 @@ var ErrCheckinUnavailable = errors.New("checkin_unavailable")
 
 type CheckinUsage func(ctx context.Context, forumUser, external, day string) (*int64, error)
 
+// Call only after a successful usage lookup: nil means confirmed no record.
+func FlashOnlyForUsage(quota *int64) bool { return quota == nil || *quota == 0 }
+
 func checkinSource(user, day string) string { return "checkin:" + user + ":" + day }
 
 func checkinKind(ctx context.Context, q queryer, user, day string) (string, error) {
@@ -291,7 +304,7 @@ func (s *Store) Checkin(ctx context.Context, user, external string, usage Checki
 			return err
 		}
 		event := Event{Source: checkinSource(user, day), UserID: user, OccurredAt: now.Unix(), EligibleAt: now.Unix(), Day: day, RuleVersion: cfg.Version}
-		if quota == nil || *quota == 0 {
+		if FlashOnlyForUsage(quota) {
 			event.Kind, event.Reason = CheckinFlashOnly, "昨日无消费，仅领取签到闪"
 			_, err = register(ctx, tx, event)
 			return err

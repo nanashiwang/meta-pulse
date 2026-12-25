@@ -1103,10 +1103,22 @@
       if (r.experience !== 0 || r.flash_amount !== '0.01' || r.flash_status === 'not_issued') return '';
       return t('昨日无 API 消费，仅领 0.01 闪（{state}）', {state:labels[r.flash_status]});
     }
-    if (r.flash_status === 'preparing') return compact ? `${r.experience}exp · —⚡️` : t('今日签到：{experience} EXP 已到账，闪奖励金额正在由服务器生成。',{experience:String(r.experience)});
+    const tickets = r.tickets_pending === true ? ` · ${t('抽奖券同步中')}` : r.tickets_delivered === 3 ? ` · ${t('抽奖券 +3（已到账）')}` : '';
+    if (r.flash_status === 'preparing') return (compact ? `${r.experience}exp · —⚡️` : t('今日签到：{experience} EXP 已到账，闪奖励金额正在由服务器生成。',{experience:String(r.experience)})) + tickets;
     if (!/^(0|[1-9]\d{0,11})\.\d{2}$/.test(r.flash_amount) || (r.flash_status === 'not_issued' && r.flash_amount !== '0.00')) return '';
-    if (compact) return `${r.experience}exp · ${r.flash_amount}⚡️`;
-    return t('今日签到奖励：{experience} EXP 已到账 · {flash} 闪（{state}）', {experience:String(r.experience),flash:r.flash_amount,state:labels[r.flash_status]});
+    if (compact) return `${r.experience}exp · ${r.flash_amount}⚡️${tickets}`;
+    return t('今日签到奖励：{experience} EXP 已到账 · {flash} 闪（{state}）', {experience:String(r.experience),flash:r.flash_amount,state:labels[r.flash_status]}) + tickets;
+  }
+
+  function checkinPreviewText(summary, day) {
+    const preview = summary?.checkin_preview;
+    if (Number.isSafeInteger(summary?.checkin_amount) && summary.checkin_amount > 0 && !summary.checkin_receipt &&
+        /^\d{4}-\d{2}-\d{2}$/.test(preview?.day) && (!day || day === preview.day)) {
+      if (preview.mode === 'normal' && preview.tickets === 3) return t('今日签到：经验 · 随机闪 · 抽奖券 +3');
+      if (preview.mode === 'normal' && preview.tickets === 0) return t('今日签到可领经验和随机闪。');
+      if (preview.mode === 'flash_only' && preview.tickets === 0) return t('昨日未查到 API 消费，今日仅可领 0.01 闪。');
+    }
+    return t('签到时将核实昨日 API 消费。');
   }
 
   function checkinRejection(error) {
@@ -1119,6 +1131,10 @@
     }
   }
 
+  function getCheckinSummary(preview) {
+    return answer.request('/metar/experience/summary', preview ? {headers:{'X-Metar-Checkin-Preview':'1'}} : undefined);
+  }
+
   async function mountProfileCheckin() {
     const root = document.querySelector('[data-profile-checkin]');
     if (!root || root.dataset.mounted) return;
@@ -1126,10 +1142,10 @@
     const button = root.querySelector('button'), status = root.querySelector('[role="status"]');
     const user = currentUser?.id, sequence = navigationSequence, identity = identitySequence;
     const current = () => root.isConnected && user === currentUser?.id && identity === identitySequence && sequence === navigationSequence;
-    let busy = false, known = false, confirmed = false, unbound = false, receipt, flashPending = false, attempts = 0, timer;
+    let busy = false, known = false, confirmed = false, unbound = false, receipt, receiptPending = false, attempts = 0, timer;
     const rememberReceipt = summary => {
       receipt = summary;
-      flashPending = ['preparing','pending','unavailable'].includes(summary?.checkin_receipt?.flash_status);
+      receiptPending = summary?.checkin_receipt?.tickets_pending === true || ['preparing','pending','unavailable'].includes(summary?.checkin_receipt?.flash_status);
     };
     const showStatus = (message = '') => {
       const detail = confirmed && checkinReceiptText(receipt);
@@ -1138,7 +1154,7 @@
     };
     const schedule = () => {
       clearTimeout(timer);
-      if (!current() || !flashPending || attempts >= 12) return;
+      if (!current() || !receiptPending || attempts >= 12) return;
       timer = setTimeout(async () => {
         if (!current() || busy) return;
         attempts++;
@@ -1152,7 +1168,7 @@
       button.textContent = t(busy ? '签到中…' : confirmed ? done : unbound ? '去绑定 API' : known ? '每日签到' : '重试签到');
     };
     const read = async () => {
-      const summary = await answer.request('/metar/experience/summary');
+      const summary = await getCheckinSummary(!known || confirmed);
       if (!Number.isSafeInteger(summary.checkin_amount) || summary.checkin_amount < 0) throw new Error('invalid check-in status');
       if (!current()) return;
       confirmed = summary.checkin_amount === 0;
@@ -1163,7 +1179,7 @@
         if (!current()) return;
         if (!['bound', 'unbound'].includes(binding.status)) throw new Error('binding unavailable');
         unbound = binding.status === 'unbound';
-        if (!known || unbound) showStatus(t(unbound ? '请先绑定元衡 API 账号。' : '昨日无 API 消费仅可领 0.01 闪。'));
+        if (!known || unbound) showStatus(unbound ? t('请先绑定元衡 API 账号。') : checkinPreviewText(summary));
       }
       known = true;
     };
@@ -1212,6 +1228,7 @@
       }
     };
     busy = true;
+    showStatus(t('正在核实昨日 API 消费…'));
     try { await read(); }
     catch (_) { if (current()) showStatus(t('签到状态暂不可用，请点击重试签到。')); }
     finally { busy = false; if (current()) { show(); schedule(); } }
@@ -1448,7 +1465,7 @@
           status.textContent = t(confirmed ? '今日已签到' : '请先绑定元衡 API 账号。');
           return;
         }
-        const [taskResult, summaryResult] = await Promise.allSettled([pulse.request('tasks'), answer.request('/metar/experience/summary')]);
+        const [taskResult, summaryResult] = await Promise.allSettled([pulse.request('tasks'), getCheckinSummary(!confirmed && !awaitingCheckin)]);
         if (!current()) return;
         const summary = summaryResult.status === 'fulfilled' ? summaryResult.value : null;
         flashOnly ||= summary?.checkin_receipt?.flash_only === true || taskResult.value?.checkin_flash_only === true;
@@ -1487,7 +1504,7 @@
         status.textContent = ineligible ? t(ineligible === 'not_scheduled' ? '今日已签到；经验与随机闪明细见下方，周一、周五签到各赠 3 张券。' : ineligible === 'before_binding' ? '今日已签到；签到发生在账号绑定前，今天不补发签到券。请在后续周一或周五签到领券。' : '今日已签到；签到发生在赠券功能启用前，今天不补发签到券。请在后续周一或周五签到领券。')
           : checkinPending ? t('签到赠券正在同步，到账后将自动更新可用券数。')
           : confirmed ? t(progress.checkin_delivered === true ? '今日已签到，签到赠券已到账。' : target === 0 ? '今日已签到，经验与随机闪明细见下方。' : '今日已签到；赠券安排为周一、周五各 3 张。')
-          : t('签到时将核实昨日 API 消费。');
+          : checkinPreviewText(summary, progress.day);
         // Refresh the authoritative selection as well as the count: a newly
         // delivered ticket may enable single or five draws. Never invent +1.
         if (deliveryChanged || (!ineligible && target > 0 && (awaitingCheckin || progress.checked_in) && progress.checkin_delivered === undefined && attempts % 3 === 2) || (!syncing && (awaitingCheckin || wasSyncing || refreshBenefits))) {

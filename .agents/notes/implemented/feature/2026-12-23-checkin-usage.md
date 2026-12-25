@@ -14,6 +14,8 @@ Status: implemented
 
 ## Existing capabilities and note review
 
+2026-12-25：签到前的无消费提示会让有消费的人误以为已被判定为低档。两个签到入口按需从本人总览读取预览，复用绑定核验、昨日统计和赠券日历；不可核实时只解释稍后核实。静态条件句无法说明本人的资格，依浏览器星期几推断又会错过时区、绑定和消费条件。预览不产生领取事实，不替代提交校验。延续[实际到账明细](2026-11-18-checkin-receipt.md)，只有三张签到券全部交付才显示 +3 已到账，闪先到账时继续有限次查询。
+
 取代[个人空间](../../implemented/feature/2026-11-17-profile-checkin.md)、[任务赠券](../../implemented/feature/2026-11-06-community-tickets.md)和[签到刷新](../../implemented/bug-fix/2026-11-13-checkin-ticket-refresh.md)中未绑定也能签到的决定，保留历史回执和恢复行为。复用[限时赠礼](../../implemented/feature/2026-11-22-limited-gift.md)的昨日消费核对、[每日签到闪](../../implemented/feature/2026-11-18-daily-checkin-flash.md)的到账记录和[长期奖励](../../implemented/feature/2026-12-15-long-term-rewards.md)的正常档。历史贡献退役、统计、抽奖和内容奖不变。
 
 ## Alternatives considered
@@ -22,6 +24,8 @@ Status: implemented
 - 核对失败一律给 0.01 闪：返回快，却可能把消费记录尚未准备好的正常成员锁在低档。
 
 ## Verification
+
+预览回归覆盖上海周五零点、周一、非赠券日、零或无记录、无效数据、未绑定、跨日、旧响应和只读重试。隔离 MySQL 验证部分交付和缺少回执不能报全额到账。模拟页面检查窄屏和桌面提示，不代表线上签到。
 
 本地 Go 路由、成长和赠券测试及隔离 MySQL 8.4 验证未绑定、正消费、零或无记录、读取异常、跨日、100 并发、断签、周一周五和跨年补录。两个入口的前端测试覆盖绑定引导、实际回执、重试和不误等赠券；正式前端构建通过。线上启用和实际到账不属于本次验证。
 

@@ -12,7 +12,7 @@ function harness({bound=true}={}) {
   const root={dataset:{}, isConnected:true, querySelector:s=>s==='[data-task-progress]'?status:s==='[data-task-receipt]'?receipt:s==='[data-task-checkin]'?checkin:refresh};
   const context=vm.createContext({document:{querySelector:()=>root}, currentUser:{id:'one'}, navigationSequence:1, identitySequence:1, pulseCoreState:{unbound:!bound}, t:(s,v)=>s.replace(/\{(\w+)\}/g,(_,k)=>v?.[k]??'{'+k+'}'),
     pulse:{request:async()=>{reads++; if(pending)return pending; if(fail)throw Error('offline'); return task;}},
-    answer:{request:async(path,opts)=>{if(opts){posts++;if(postFail)throw Error('lost');return {};} return summary;}},
+    answer:{request:async(path,opts)=>{if(opts?.method==='POST'){posts++;if(postFail)throw Error('lost');return {};} return summary;}},
     refreshPulse:async()=>{updates++;return update;},
     setTimeout:fn=>{timers.set(++id,fn);return id;}, clearTimeout:id=>timers.delete(id)});
   vm.runInContext(receiptSource+mount,context);
@@ -20,6 +20,17 @@ function harness({bound=true}={}) {
     setTask:v=>task=v, setFail:v=>fail=v, setUpdate:v=>update=v, setPostFail:v=>postFail=v, setPending:v=>pending=v, setSummary:v=>summary=v,
     counts:()=>({reads,posts,updates})};
 }
+test('draw page shares the preview and ignores stale or unverified claims',async()=>{
+  const day='2026-12-25',h=harness();
+  h.setTask(progress({day,checkin_ticket_target:3}));
+  h.setSummary({checkin_amount:2,checkin_preview:{day,mode:'normal',tickets:3}});
+  await h.mount();assert.match(h.status.textContent,/抽奖券 \+3/);
+  h.setSummary({checkin_amount:2,checkin_preview:{day:'2026-12-24',mode:'flash_only',tickets:0}});
+  await h.refresh.onclick();assert.doesNotMatch(h.status.textContent,/\+3|0\.01/);
+  h.setSummary({checkin_amount:2,checkin_preview:{day,mode:'flash_only',tickets:0}});
+  await h.refresh.onclick();assert.match(h.status.textContent,/仅可领 0\.01 闪/);
+  assert.equal(h.counts().posts,0);assert.equal(h.timers.size,0);
+});
 test('delayed collection and delivery refresh authoritative tickets without duplicate check-ins',async()=>{
  const h=harness();await h.mount();await h.checkin.onclick();
  assert.equal(h.checkin.disabled,true);assert.equal(h.counts().updates,0);

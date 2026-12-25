@@ -3,13 +3,16 @@ package pulse_user_center
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/nanashiwang/meta-pulse/services/forum-plugin/user-center-pulse/communitytickets"
 	"github.com/nanashiwang/meta-pulse/services/forum-plugin/user-center-pulse/growth"
 )
 
@@ -54,6 +57,82 @@ func TestCheckinOnlyAcceptsVerifiedYesterday(t *testing.T) {
 		q, err := uc.checkinUsage(context.Background(), "7", "42", "2026-12-22")
 		if (err != nil) != tc.invalid || err == nil && ((q == nil) != tc.missing || q != nil && *q != tc.want) {
 			t.Fatal(tc.body, q, err)
+		}
+	}
+}
+
+func TestCheckinPreviewUsesVerifiedShanghaiDay(t *testing.T) {
+	for _, tc := range []struct {
+		date, quota, mode string
+		tickets           int
+	}{
+		{"2026-12-24", "7123456", "normal", 3}, // Friday midnight, UTC Thursday
+		{"2026-12-27", "1", "normal", 3},
+		{"2026-12-25", "1", "normal", 0},
+		{"2026-12-24", "0", "flash_only", 0},
+		{"2026-12-24", "null", "flash_only", 0},
+		{"2026-12-24", "-1", "", 0},
+	} {
+		start, err := time.Parse(time.RFC3339, tc.date+"T16:00:00Z")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, uc, _ := communityTestRouter(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Write([]byte(`{"Day":"` + tc.date + `","Quota":` + tc.quota + `}`))
+		})
+		v := uc.checkinPreview(context.Background(), "7", func() time.Time { return start })
+		if tc.mode == "" {
+			if v != nil {
+				t.Fatal("unexpected preview for invalid usage")
+			}
+			continue
+		}
+		if v == nil || v.Day != growth.Day(start) || v.Mode != tc.mode || v.Tickets != tc.tickets {
+			t.Fatal(tc, v)
+		}
+		b, _ := json.Marshal(v)
+		if bytes.Contains(b, []byte("7123456")) || bytes.Contains(b, []byte("quota")) {
+			t.Fatal("leaked usage")
+		}
+	}
+}
+
+func TestCheckinPreviewDoesNotAssumeZeroOrCrossDays(t *testing.T) {
+	start := time.Date(2026, 12, 25, 23, 59, 59, 0, growth.Zone)
+	var calls atomic.Int32
+	_, uc, guard := communityTestRouter(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Write([]byte(`{"Day":"2026-12-24","Quota":1}`))
+	})
+	ctx := context.Background()
+	if uc.checkinPreview(ctx, "7", func() time.Time { return start.Add(time.Duration(calls.Load()) * time.Second) }) != nil {
+		t.Fatal("crossed midnight")
+	}
+	guard.err = errCommunityBindingRequired
+	if uc.checkinPreview(ctx, "7", time.Now) != nil || calls.Load() != 1 {
+		t.Fatal("queried unbound member")
+	}
+}
+
+func TestOnlyConfirmedWeeklyTicketsAppearOnCheckinReceipt(t *testing.T) {
+	p := communitytickets.Progress{Day: "2026-12-25", CheckedIn: true, CheckinTicketTarget: 3, Delivered: 3}
+	for _, mode := range []string{"pending", "delivered", "otherDay", "unbound", "flashOnly", "notScheduled"} {
+		r := growth.CheckinReceipt{Day: p.Day}
+		progress := p
+		progress.CheckinDelivered = mode != "pending"
+		switch mode {
+		case "otherDay":
+			progress.Day = "2026-12-28"
+		case "unbound":
+			progress.CheckinIneligibleReason = "before_binding"
+		case "flashOnly":
+			r.FlashOnly = true
+		case "notScheduled":
+			progress.CheckinTicketTarget = 0
+		}
+		projectCheckinTickets(&r, progress)
+		if r.TicketsPending != (mode == "pending") || (r.TicketsDelivered == 3) != (mode == "delivered") {
+			t.Fatal(mode, r)
 		}
 	}
 }

@@ -159,13 +159,13 @@ ORDER BY e.id DESC LIMIT 1`, user, growth.CheckinFlashOnly, dayStart.Unix(), day
 	}
 	var issued, delivered, legacy int
 	err = s.DB.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(SUM(delivered),0),COALESCE(SUM(category IN('checkin','checkin_weekly')),0),COALESCE(SUM(category IN('checkin','checkin_weekly') AND delivered=1),0),COALESCE(SUM(category='checkin'),0) FROM metar_ticket_outbox WHERE user_id=? AND earned_day=?`, user, p.Day).Scan(&p.Earned, &p.Delivered, &issued, &delivered, &legacy)
-	p.CheckinDelivered = issued > 0 && delivered == issued
 	if legacy > 0 {
 		p.CheckinTicketTarget = legacy
 		if p.CheckinIneligibleReason == "not_scheduled" {
 			p.CheckinIneligibleReason = ""
 		}
 	}
+	p.CheckinDelivered = issued > 0 && issued == p.CheckinTicketTarget && delivered == issued
 	return p, err
 }
 

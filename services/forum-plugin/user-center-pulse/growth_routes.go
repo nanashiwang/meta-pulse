@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	mysqlDriver "github.com/go-sql-driver/mysql"
+	"github.com/nanashiwang/meta-pulse/services/forum-plugin/user-center-pulse/communitytickets"
 	"github.com/nanashiwang/meta-pulse/services/forum-plugin/user-center-pulse/growth"
 	"github.com/segmentfault/pacman/log"
 )
@@ -133,6 +134,25 @@ func (uc *UserCenter) checkinUsage(ctx context.Context, user, external, day stri
 	return nil, errUsagePending
 }
 
+// Only the two check-in views ask for this projection. Other growth reads must
+// not schedule usage collection. A missing preview is unknown, never zero spend.
+func (uc *UserCenter) checkinPreview(ctx context.Context, user string, now func() time.Time) *growth.CheckinPreview {
+	start := now().In(growth.Zone)
+	external, err := uc.checkinIdentity(ctx, user)
+	if err != nil {
+		return nil
+	}
+	quota, err := uc.checkinUsage(ctx, user, external, growth.Day(start.AddDate(0, 0, -1)))
+	day := growth.Day(start)
+	if err != nil || ctx.Err() != nil || growth.Day(now()) != day {
+		return nil
+	}
+	if growth.FlashOnlyForUsage(quota) {
+		return &growth.CheckinPreview{Day: day, Mode: "flash_only"}
+	}
+	return &growth.CheckinPreview{Day: day, Mode: "normal", Tickets: communitytickets.ScheduledCheckinTickets(day)}
+}
+
 func (uc *UserCenter) experienceHandler(operation string, session func(*gin.Context) (string, error), admin bool, siteURL func() string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
@@ -177,6 +197,13 @@ func (uc *UserCenter) experienceHandler(operation string, session func(*gin.Cont
 			summary.PulseSyncPending = pending
 			if err == nil {
 				uc.enrichCheckinFlash(ctx, user, &summary, false)
+				if c.GetHeader("X-Metar-Checkin-Preview") == "1" {
+					if summary.CheckinReceipt != nil {
+						uc.enrichCheckinTickets(ctx, user, summary.CheckinReceipt)
+					} else if summary.CheckinAmount > 0 {
+						summary.CheckinPreview = uc.checkinPreview(ctx, user, store.Now)
+					}
+				}
 			}
 			result = summary
 		case "history":
@@ -210,6 +237,7 @@ func (uc *UserCenter) experienceHandler(operation string, session func(*gin.Cont
 					summary, err = store.Summary(ctx, user)
 					if err == nil {
 						uc.enrichCheckinFlash(ctx, user, &summary, true)
+						uc.enrichCheckinTickets(ctx, user, summary.CheckinReceipt)
 					}
 					result = summary
 				}

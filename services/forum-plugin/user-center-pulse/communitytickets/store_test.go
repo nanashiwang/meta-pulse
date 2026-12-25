@@ -408,6 +408,12 @@ func TestMySQLWeeklyCheckinThreeReceiptsAndPartialDelivery(t *testing.T) {
 	if err != nil || !p.CheckinDelivered || p.Delivered != 3 {
 		t.Fatal(p, err)
 	}
+	// Two acknowledged rows must not appear as a full three-ticket receipt.
+	must(t, s.DB, "DELETE FROM metar_ticket_outbox WHERE id=?", pending[2].ID)
+	p, err = s.Progress(ctx, "2")
+	if err != nil || p.CheckinDelivered || p.Delivered != 2 {
+		t.Fatal(p, err)
+	}
 	*now = now.AddDate(0, 0, 1)
 	must(t, s.DB, "INSERT INTO metar_exp_event VALUES(2,2,'checkin',?)", now.Unix())
 	if err = s.Collect(ctx); err != nil {
