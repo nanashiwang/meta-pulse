@@ -46,6 +46,7 @@ COPY services/forum/answer-notification-inbox.patch /build/answer-notification-i
 COPY services/forum/answer-topic-polls.patch /build/answer-topic-polls.patch
 COPY services/forum/answer-ai-content-disclosure.patch /build/answer-ai-content-disclosure.patch
 COPY services/forum/answer-mentions.patch /build/answer-mentions.patch
+COPY services/forum/answer-public-snapshot.patch /build/answer-public-snapshot.patch
 COPY services/forum/answer-editor-formatting.patch /build/answer-editor-formatting.patch
 COPY services/forum/editor-formatting.mjs /build/answer/ui/src/components/Editor/utils/formatting.js
 COPY services/forum/normalize-source.py /build/normalize-source.py
@@ -70,6 +71,7 @@ RUN python3 /build/normalize-source.py /build/answer \
     && patch -p1 --fuzz=0 < /build/answer-notification-inbox.patch \
     && patch -p1 --fuzz=0 < /build/answer-ai-content-disclosure.patch \
     && patch -p1 --fuzz=0 < /build/answer-mentions.patch \
+    && patch -p1 --fuzz=0 < /build/answer-public-snapshot.patch \
     && patch -p1 --fuzz=0 < /build/answer-editor-formatting.patch
 RUN cd /build/answer && CGO_ENABLED=0 go test ./internal/migrations -run '^TestMetarAIContent' -count=1
 ENV ANSWER_MODULE=/build/answer
