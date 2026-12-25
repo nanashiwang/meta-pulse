@@ -67,6 +67,7 @@ if (( SKIP_WORKER == 0 )); then
   validate_worker_environment
 fi
 validate_compose
+validate_site inputs
 GATEWAY_ENABLED=0
 if compose config --services | grep -Fx gateway >/dev/null; then
   GATEWAY_ENABLED=1
@@ -92,14 +93,15 @@ if (( NO_BUILD == 0 )); then
   (( SKIP_FORUM == 0 )) && build_services+=(forum)
   log "构建服务镜像：${build_services[*]}"
   compose build "${build_services[@]}"
-  if (( GATEWAY_ENABLED == 1 )); then
+fi
+validate_site candidate
+
+if (( GATEWAY_ENABLED == 1 )); then
+  if (( NO_BUILD == 0 )); then
     log "构建社区博客与 METAR 正式前端"
     "$SCRIPT_DIR/build-blog.sh"
     "$SCRIPT_DIR/build-community.sh"
   fi
-fi
-
-if (( GATEWAY_ENABLED == 1 )); then
   [[ -s "$REPO_ROOT/sites/blog/docs/.vitepress/dist/index.html" ]] || die "社区网关已启用，但博客静态产物不存在"
   [[ -s "$REPO_ROOT/sites/blog/docs/.vitepress/dist/metar/index.html" ]] || die "社区网关已启用，但 METAR 正式前端产物不存在"
 fi
@@ -135,6 +137,7 @@ if (( GATEWAY_ENABLED == 1 )); then
   compose exec -T gateway nginx -t
 fi
 
+validate_site installed
 if ! rollout_dnsprobe; then warn "DNS 探测服务更新失败，论坛与 Pulse 不受影响"; fi
 
 trap - ERR

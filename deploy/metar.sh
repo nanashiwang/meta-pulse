@@ -77,7 +77,9 @@ run_command() (
   esac
   case "$command" in
     start)
+      validate_site candidate
       compose up -d --no-build
+      validate_site installed
       healthy
       ;;
     restart)

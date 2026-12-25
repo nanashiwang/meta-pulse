@@ -19,7 +19,7 @@ class MetarTest(unittest.TestCase):
         self.repo = self.base / 'repo with spaces'
         self.deploy = self.repo / 'deploy'
         self.deploy.mkdir(parents=True)
-        for name in ('metar.sh', 'lib.sh', 'install-cli.sh'):
+        for name in ('metar.sh', 'lib.sh', 'install-cli.sh', 'site_integrity.py'):
             shutil.copy2(ROOT / 'deploy' / name, self.deploy / name)
         (self.repo / '.env').write_text('PULSE_ENV=production\n')
         (self.repo / 'docker-compose.yml').write_text('services: {}\n')
@@ -42,6 +42,7 @@ with open(os.environ['MOCK_LOG'], 'a') as f:
  f.write(json.dumps({'args': args, 'pulse': os.getenv('PULSE_DB_PASSWORD')})+'\\n')
 if os.getenv('FAIL_ACTION') in args: sys.exit(42)
 if args[0] == 'inspect': print('running healthy')
+elif '--format' in args and 'config' in args: print(json.dumps({'name':'fixture','services':{'forum':{},'pulse-api':{}}}))
 elif '--services' in args: print('pulse-api\\npulse-worker\\nforum\\ngateway')
 elif 'ps' in args and '-q' in args: print('fixture-container')
 ''')

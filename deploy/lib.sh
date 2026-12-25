@@ -258,6 +258,14 @@ validate_compose() {
   compose config >/dev/null
 }
 
+# Send the resolved model through a pipe only: it can contain credentials.
+validate_site() {
+  local revision
+  revision="$(git -C "$REPO_ROOT" rev-parse --verify HEAD 2>/dev/null || true)"
+  compose config --format json | python3 "$SCRIPT_DIR/site_integrity.py" "$1" "$revision" "${SKIP_FORUM:-0}" \
+    || die '站点扩展、附件挂载或镜像校验失败，请核对本机覆盖配置，禁止改用通用镜像。'
+}
+
 # Encryption keys must be backed up with the DB containing UI overrides. Docker
 # cp works for stopped containers too; absence of a mount means a pre-UI release.
 backup_runtime_keys_if_present() {

@@ -105,6 +105,7 @@ RUN cd /build/user-center-pulse && CGO_ENABLED=0 go build -o /out/forum-config .
 
 RUN --network=none --mount=type=secret,id=site_patch \
     --mount=type=bind,source=deploy/site-patch.sh,target=/tmp/site-patch.sh \
+    sh /tmp/site-patch.sh require /out/answer verifyFarmReceipt && \
     sh /tmp/site-patch.sh verify /out/answer
 
 FROM alpine:3.20

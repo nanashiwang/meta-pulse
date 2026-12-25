@@ -219,11 +219,8 @@ on_error() {
 [meta-pulse] 当前代码可能已更新到：$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)
 [meta-pulse] 原 commit：$OLD_COMMIT
 [meta-pulse] 配置备份：$BACKUP_DIR/.env
-[meta-pulse] 如需回退代码，请先确认新迁移与旧版本兼容，再执行：
-  git -C "$REPO_ROOT" checkout "$OLD_BRANCH"
-  git -C "$REPO_ROOT" reset --hard "$OLD_COMMIT"
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" build pulse-api pulse-worker forum
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d pulse-api pulse-worker forum
+[meta-pulse] 如需回退，请先确认新迁移与旧版兼容，保留本机覆盖、站点扩展与原镜像。
+[meta-pulse] 原分支：$OLD_BRANCH。参见 deploy/README.md 回滚原则，勿仅按基础 Compose 文件重建。
 EOF_ERROR
   exit "$rc"
 }
@@ -263,6 +260,7 @@ git -C "$REPO_ROOT" merge --ff-only "$TARGET_COMMIT"
 [[ "$(git -C "$REPO_ROOT" rev-parse HEAD)" == "$TARGET_COMMIT" ]] || die "部署提交与目标版本不一致"
 
 validate_compose
+validate_site inputs
 GATEWAY_ENABLED=0
 BLOG_CHANGED=0
 COMMUNITY_CHANGED=0
@@ -286,6 +284,17 @@ if [[ -n "$RELEASE_TAG" ]]; then
   BLOG_CHANGED=1
   COMMUNITY_CHANGED=1
 fi
+# Check the built artifacts before touching either live static files or services.
+if (( NO_BUILD == 0 )); then
+  python3 "$SCRIPT_DIR/build-cache.py" --check-only "$REPO_ROOT"
+  build_services=(pulse-api)
+  (( SKIP_WORKER == 0 )) && build_services+=(pulse-worker)
+  (( SKIP_FORUM == 0 )) && build_services+=(forum)
+  log "构建服务镜像：${build_services[*]}"
+  compose build "${build_services[@]}"
+fi
+validate_site candidate
+
 if (( GATEWAY_ENABLED == 1 && (BLOG_CHANGED == 1 || COMMUNITY_CHANGED == 1) )); then
   if (( NO_BUILD == 0 )); then
     python3 "$SCRIPT_DIR/build-cache.py" --check-only "$REPO_ROOT"
@@ -300,15 +309,6 @@ if (( GATEWAY_ENABLED == 1 && (BLOG_CHANGED == 1 || COMMUNITY_CHANGED == 1) )); 
   else
     warn "检测到社区静态前端变更，但 --no-build 已跳过构建"
   fi
-fi
-
-if (( NO_BUILD == 0 )); then
-  python3 "$SCRIPT_DIR/build-cache.py" --check-only "$REPO_ROOT"
-  build_services=(pulse-api)
-  (( SKIP_WORKER == 0 )) && build_services+=(pulse-worker)
-  (( SKIP_FORUM == 0 )) && build_services+=(forum)
-  log "构建服务镜像：${build_services[*]}"
-  compose build "${build_services[@]}"
 fi
 
 preflight_infrastructure
@@ -362,6 +362,7 @@ if (( GATEWAY_ENABLED == 1 )); then
   compose exec -T gateway nginx -t
   compose exec -T gateway nginx -s reload
 fi
+validate_site installed
 
 # Every step is checked explicitly: this runs in a condition, where set -e and
 # the ERR trap are suspended so an Intel failure cannot abort the update.

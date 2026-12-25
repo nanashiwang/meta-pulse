@@ -31,6 +31,7 @@ RUN export CGO_ENABLED=0 GOOS=linux; \
 
 RUN --network=none --mount=type=secret,id=site_patch \
     --mount=type=bind,source=deploy/site-patch.sh,target=/tmp/site-patch.sh \
+    sh /tmp/site-patch.sh require /out/meta-pulse-api ExchangeFarmTicket && \
     sh /tmp/site-patch.sh verify /out/meta-pulse-api
 
 FROM alpine:3.20

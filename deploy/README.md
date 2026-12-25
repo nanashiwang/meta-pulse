@@ -203,14 +203,7 @@ docker compose --env-file .env -f docker-compose.yml logs -f
 
 ## 回滚原则
 
-代码回退不能等同于数据库回滚。更新失败时先查看脚本提示和备份，再确认新迁移对旧版本兼容；不要直接执行 destructive migration 或删除数据卷。代码回退示例：
-
-```bash
-git checkout main
-git reset --hard <旧 commit>
-docker compose --env-file .env -f docker-compose.yml build pulse-api pulse-worker forum
-docker compose --env-file .env -f docker-compose.yml up -d pulse-api pulse-worker forum
-```
+代码回退不能等同于数据库回滚。更新失败时先查看脚本提示和备份，再确认新迁移对旧版本兼容；不要直接执行 destructive migration 或删除数据卷。回退需用配套的旧版本、已核准的本机覆盖、站点输入和已验证镜像。不要只按基础 Compose 文件重建，这会遗漏站点扩展和附件挂载。
 
 如果新版本已经写入不可逆 schema，必须按数据库备份/恢复方案处理，禁止用 `docker compose down -v`“解决”问题。
 
@@ -372,6 +365,10 @@ journalctl -u metar-disk-maintenance.service --since today
 签到预算升级复用现有部署命令，仅首次发布 `draw-bonus-v1-signin-budget-20261118`，额度子池期望 2.42 闪、额外 EXP 10%。已发券、已入队回执和后续管理员另存的规则不被重写。论坛及静态前端需同步升级以停止新增互动赠券并展示推荐奖、伯乐勋章与六档光效。
 
 ## 站点构建补丁
+
+站点扩展使用各自独立的本地镜像名和 `pull_policy: never`。安装、更新和启动时检查当前项目的扩展与挂载；更新在替换静态文件、停服和迁移之前核验构建输入、候选镜像摘要与提交，切换后复核。使用已有镜像也必须通过校验。已定制论坛不能跳过论坛构建单独升级。内置农场支持还会随通用镜像一起校验。
+
+若校验未通过，保留现有容器和数据卷，恢复配套的覆盖、文件和镜像后再重试。不要先移除容器或改项目名：原容器是发现遗漏的依据。计划迁移资源或退役扩展需要单独安排，不属于常规更新。首次由旧版更新脚本拉取本版时，完整更新检查从下一次调用新版脚本开始。
 
 普通安装和公共 CI 不需要附加输入。需要站点定制时，通过原有本机 Compose 覆盖文件为相应服务配置只读 BuildKit secret（构建目标名 `site_patch`）和构建参数 `SITE_PATCH_SHA256`（文件的小写 SHA-256）。文件保存在构建上下文和 Git 之外。补丁与摘要必须来自可信发布者，不包含任何凭据。只在可信的本机构建，不向外导出缓存和镜像。
 

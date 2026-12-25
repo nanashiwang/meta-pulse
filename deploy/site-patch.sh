@@ -3,6 +3,17 @@
 set -eu
 export LC_ALL=C
 fail() { echo "Site patch: $1" >&2; exit 1; }
+check_marker() {
+    case "$2" in ''|*[!a-zA-Z0-9_.-]*) fail 'invalid check' ;; esac
+    # BusyBox grep treats NUL as a terminator; make binary strings searchable.
+    tr '\000' '\n' < "$1" | grep -Fq -e "$2" || fail 'incomplete executable'
+}
+# Built-in integrations must also be present in builds without a site patch.
+if [ "$1" = require ]; then
+    [ -s "$2" ] || fail 'missing executable'
+    check_marker "$2" "$3"
+    exit 0
+fi
 file=${3:-/run/secrets/site_patch}
 if [ -z "${SITE_PATCH_SHA256:-}" ]; then
     [ ! -e "$file" ] || fail 'missing digest'
@@ -24,9 +35,7 @@ case "$1" in
                 'Verify: '*) marker=${line#Verify: } ;;
                 *) break ;;
             esac
-            case "$marker" in ''|*[!a-zA-Z0-9_.-]*) fail 'invalid check' ;; esac
-            # BusyBox grep treats NUL as a terminator; make binary strings searchable.
-            tr '\000' '\n' < "$2" | grep -Fq -e "$marker" || fail 'incomplete executable'
+            check_marker "$2" "$marker"
             checked=1
         done < "$file"
         [ "$checked" = 1 ] || fail 'missing checks'

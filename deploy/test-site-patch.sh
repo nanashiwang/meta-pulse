@@ -8,6 +8,10 @@ unset SITE_PATCH_SHA256
 reject() { if sh "$hook" "$@" 2>err; then echo 'unexpected site patch success' >&2; exit 1; fi; ! grep -q ExampleFeature err; }
 sh "$hook" apply - absent
 sh "$hook" verify absent absent
+reject require absent ExampleFeature
+printf 'ELF\0ExampleFeature\0' >bin
+sh "$hook" require bin ExampleFeature
+reject require bin MissingFeature
 cat >input <<'PATCH'
 Verify: ExampleFeature
 Verify: RequiredPart
@@ -39,6 +43,7 @@ printf 'ELF\0ExampleFeature\0' >bin
 reject verify bin input
 printf 'RequiredPart\0' >>bin
 sh "$hook" verify bin input
+reject require bin MissingFeature
 sed '/^Verify:/d' input >no-checks
 pin no-checks
 reject verify bin no-checks

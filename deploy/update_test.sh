@@ -8,7 +8,7 @@ tmp="$(cd "$tmp" && pwd -P)"
 trap 'rm -rf "$tmp"' EXIT
 export REAL_GIT="$(command -v git)"
 mkdir -p "$tmp/repo/deploy/nginx" "$tmp/repo/metar-frontend/src" "$tmp/mock"
-cp "$ROOT/deploy/"{update.sh,lib.sh,backup-retention.py,meta-pulse.env.example} "$tmp/repo/deploy/"
+cp "$ROOT/deploy/"{update.sh,lib.sh,site_integrity.py,backup-retention.py,meta-pulse.env.example} "$tmp/repo/deploy/"
 printf 'server {}\n' >"$tmp/repo/deploy/nginx/meta-pulse.conf"
 printf 'body{}\n' >"$tmp/repo/metar-frontend/src/styles.css"
 cat >"$tmp/repo/deploy/build-community.sh" <<'BUILD'
@@ -91,6 +91,13 @@ cat >"$tmp/mock/docker" <<'MOCK'
 printf 'docker %s\n' "$*" >>"$MOCK_LOG"
 if [[ -n "${MOCK_DOCKER_FAIL:-}" && "${MOCK_DOCKER_FAIL:-}" != health && "$*" == *"$MOCK_DOCKER_FAIL"* ]]; then exit 46; fi
 case " $* " in
+  *' config --format json '*)
+    printf '{"name":"fixture","services":{"forum":{},"pulse-api":{}}}\n'
+    ;;
+  *' ps -a --filter '*)
+    [[ "${MOCK_SITE_LOST:-0}" == 1 ]] && printf 'abc123\tforum\tFalse\n'
+    ;;
+  *' inspect '*org.metar.site-patch.sha256*) printf '%064d\told\t[]\n' 1 ;;
   *' config --services '*)
     [[ "${MOCK_GATEWAY:-0}" == 1 ]] && printf 'gateway\n'
     ;;
@@ -218,6 +225,13 @@ awk '
 grep -q 'run --rm --no-deps --entrypoint nginx gateway -t' "$MOCK_LOG"
 grep -q 'up -d gateway' "$MOCK_LOG"
 grep -q 'exec -T gateway nginx -s reload' "$MOCK_LOG"
+# Lost site config must abort before either replacing the static site or draining services.
+: >"$MOCK_LOG"
+if MOCK_SITE_LOST=1 MOCK_GATEWAY=1 MOCK_FETCH_SUCCEED=1 MOCK_COMMUNITY_CHANGED=1 bash "$tmp/repo/deploy/update.sh" --force >"$tmp/output" 2>&1; then
+  echo 'site extension removal accepted' >&2; exit 1
+fi
+grep -q 'existing site extension omitted' "$tmp/output"
+! grep -Eq 'build-community| build | migrate-up| stop | up -d' "$MOCK_LOG"
 # 直接挂载的 Nginx 文件在 Git 快进后可能更换 inode；配置变更时必须重建网关，不能只 reload。
 : >"$MOCK_LOG"
 MOCK_GATEWAY=1 MOCK_FETCH_SUCCEED=1 MOCK_NGINX_CHANGED=1 bash "$tmp/repo/deploy/update.sh" >"$tmp/output" 2>&1 || { cat "$tmp/output" >&2; exit 1; }
