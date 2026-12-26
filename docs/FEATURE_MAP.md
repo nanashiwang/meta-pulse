@@ -135,7 +135,7 @@ new-api 接收端与实际到账、生产普通账号流程、邮件与跨实例
 
 全站列表首页从 Answer 公开 `announcement` 帖中取最新一条置顶帖作为公告，空结果或失败自动隐藏。「优秀内容评选」在列表上方；待回答、精选（`feeds` 高赞排序）、我的关注进入列表工具栏。见 `community-announcement.test.js`。
 
-首页公共聊天室：全站列表右侧广告下方吸顶、折叠恢复推荐、手机精简显示、帖子「聊聊」分享。仅已激活的社区成员读写，沿用聊天限额、举报与撤回，不写私信未读。见[使用说明](COMMUNITY.md#首页公共聊天室)、[客户端](../metar-frontend/production/src/lobby.js)、[前端回归](../metar-frontend/production/tests/lobby.test.js)、[MySQL 集成测试](../services/forum-plugin/user-center-pulse/chat/lobby_test.go)和[决策记录](../.agents/notes/implemented/feature/2026-12-26-home-lobby.md)。
+首页公共聊天室：全站列表右侧广告下方吸顶、折叠恢复推荐、手机精简显示、帖子「聊聊」分享。头像不追加等级，昵称和时间同排，正文独立换行；见[头像等级回归](../services/forum-plugin/user-center-pulse/growth-presentation.test.js)。仅已激活的社区成员读写，沿用聊天限额、举报与撤回，不写私信未读。见[使用说明](COMMUNITY.md#首页公共聊天室)、[客户端](../metar-frontend/production/src/lobby.js)、[前端回归](../metar-frontend/production/tests/lobby.test.js)、[MySQL 集成测试](../services/forum-plugin/user-center-pulse/chat/lobby_test.go)和[决策记录](../.agents/notes/implemented/feature/2026-12-26-home-lobby.md)。
 
 帖子列表右栏包含「等你来回答」（Answer unanswered 前五条）与「精选阅读」（既有 feeds / 好文收藏、score 排序前五条），独立异步加载，隐藏查看全部并用细分隔线区分帖子，保留已关注标签；见 `discussion-rail.test.js`。
 

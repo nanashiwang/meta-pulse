@@ -43,6 +43,7 @@
       let badge = anchor.querySelector(".metar-exp-badge");
       if (
         anchor.matches(".discussion-avatar") ||
+        anchor.matches(".lobby-person") ||
         anchor.closest(".discussion-last-reply") ||
         (img &&
         ![...anchor.childNodes]

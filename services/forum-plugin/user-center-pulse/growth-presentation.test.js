@@ -6,7 +6,7 @@ const { install } = globalThis.MetarGrowthPresentation;
 let nextUser = 0;
 function anchor(kind, withImage = false, oldBadge = false) {
   const a = {href:'https://example.test/users/user'+(++nextUser),isConnected:true,childNodes:[{textContent:kind === 'avatar' ? 'A' : 'Alice'}],badge:null,image:withImage ? {dataset:{}} : null,
-    matches:selector=>selector === '.discussion-avatar' && kind === 'avatar',
+    matches:selector=>(selector === '.discussion-avatar' && kind === 'avatar') || (selector === '.lobby-person' && kind === 'lobby'),
     closest:selector=>selector === '.discussion-last-reply' && kind === 'reply' ? {} : null,
     querySelector:selector=>selector === 'img' ? a.image : a.badge,
     append:node=>{a.badge=node;},
@@ -31,6 +31,15 @@ test('avatar links never receive a level badge, including initials and stale bad
 test('last reply links stay compact while normal profile names retain levels',async()=>{
   const reply=anchor('reply',false,true),author=anchor('author');
   await paint([reply,author]);assert.equal(reply.badge,null);assert.equal(author.badge.textContent,'Lv.2');
+});
+
+test('lobby portraits with fallback initials never add a level on top of the adjacent name', async()=>{
+  const initial=anchor('lobby'), photo=anchor('lobby',true), stale=anchor('lobby',true,true), author=anchor('author');
+  author.href=photo.href;
+  await paint([initial,photo,stale,author]);
+  for (const link of [initial,photo,stale]) assert.equal(link.badge,null);
+  assert.equal(photo.image.dataset.metarAppearance,'default');
+  assert.equal(author.badge.textContent,'Lv.2');
 });
 
 test('avatar and name sharing a pending profile both finish without a later DOM mutation',async()=>{

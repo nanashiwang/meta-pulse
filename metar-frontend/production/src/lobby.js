@@ -104,10 +104,16 @@
       const when = date.toLocaleTimeString(english?'en-US':'zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
       const color = [...String(sender.id)].reduce((sum,c)=>sum+c.charCodeAt(0),0)%5;
       return `<div class="lobby-message${mine?' is-mine':''}" data-lobby-seq="${m.seq}">
-        <a class="lobby-person" href="${esc(profileHref(sender.username))}">${avatar(avatarUser(sender))}</a>
-        <div class="lobby-copy"><strong class="lobby-name color-${color}">${esc(name)}</strong> <time title="${esc(date.toLocaleString())}">${esc(when)}</time>
-        <div class="lobby-body">${m.removed?`<em>${t('已撤回或移除','Message removed')}</em>`:bodyHTML(m.body,esc,questionHref)}</div></div>
-        ${m.removed?'':button('options',t('消息操作：','Message actions: ')+name,'···')}
+        <a class="lobby-person" href="${esc(profileHref(sender.username))}" title="${esc(name)}">${avatar(avatarUser(sender))}</a>
+        <div class="lobby-copy">
+          <div class="lobby-meta">
+            <strong class="lobby-name color-${color}" title="${esc(name)}">${esc(name)}</strong>
+            ${mine?`<span class="lobby-self">${t('我','You')}</span>`:''}
+            <time title="${esc(date.toLocaleString())}">${esc(when)}</time>
+            ${m.removed?'':button('options',t('消息操作：','Message actions: ')+name,'···')}
+          </div>
+          <div class="lobby-body">${m.removed?`<em>${t('已撤回或移除','Message removed')}</em>`:bodyHTML(m.body,esc,questionHref)}</div>
+        </div>
       </div>`;
     }
     function paint(keepBottom, prepend = false) {
