@@ -872,19 +872,25 @@
       : '<p class="rail-content-state">' + esc(t(unanswered ? '暂时没有待回答问题' : '暂无精选内容')) + '</p>';
   }
 
+  function announcementLink(post) {
+    if (post?.pin !== 2 || !post.id || typeof post.title !== 'string' || !post.title.trim()) return '';
+    return external(questionHref(post.id),
+      `<strong class="announcement-label">${I('megaphone', 'sm')}${t('站务公告')}</strong><span class="announcement-title">${esc(post.title)}</span><span class="announcement-more">${t('查看详情')}${I('arrow', 'sm')}</span>`,
+      'community-announcement-link');
+  }
+
   async function mountCommunityAnnouncement() {
     const node = document.querySelector('[data-community-announcement]');
-    if (!node) return;
+    if (!node || node.hasAttribute('data-announcement-from-feed')) return;
     const sequence = navigationSequence, scope = taxonomy.scope(answer);
     try {
-      // Answer sorts pinned posts first for newest, then by creation time. Pin 2 means pinned.
+      // Filtered views (unanswered, featured, etc.) may not contain the notice.
       const result = await answer.listQuestions({page:1, pageSize:1, order:'newest', tag:'announcement'});
       const post = Array.isArray(result?.list) ? result.list[0] : null;
       if (!node.isConnected || sequence !== navigationSequence || scope !== taxonomy.scope(answer)) return;
-      if (post?.pin !== 2 || !post.id || typeof post.title !== 'string' || !post.title.trim()) return;
-      node.innerHTML = external(questionHref(post.id),
-        `<strong class="announcement-label">${I('megaphone', 'sm')}${t('站务公告')}</strong><span class="announcement-title">${esc(post.title)}</span><span class="announcement-more">${t('查看详情')}${I('arrow', 'sm')}</span>`,
-        'community-announcement-link');
+      const html = announcementLink(post);
+      if (!html) return;
+      node.innerHTML = html;
       node.hidden = false;
     } catch (_) {
       // Optional site notice: never replace the feed with an error or leave an empty bar.
@@ -993,6 +999,10 @@
     const stream = window.MetarDiscussionStream.batch(result, 0, 50);
     const catalog = navigationCatalogScope === taxonomy.scope(answer) ? navigationCatalog : null;
     const list = stream.list;
+    // The flag and banner must reflect one response, even during a pin rotation.
+    const fromFeed = !tag && (order === 'active' || order === 'newest');
+    const notice = fromFeed ? announcementLink(list.find(item => item.pin === 2 &&
+      Array.isArray(item.tags) && item.tags.some(label => label?.slug_name === 'announcement'))) : '';
     const base = tag ? `/topic/${encodeURIComponent(tag)}` : '/latest';
     const title = tag || t("最新话题");
     const askPath = tag ? taxonomy.askURL(config.answerAskPath, tag) : config.answerAskPath;
@@ -1004,7 +1014,7 @@
     return `<section class="community-discussions"${tag ? '' : ' data-lobby-home'}>
       ${pageTitle(title)}
       <div data-tag-shortcuts><p class="muted">${t('正在加载…')}</p></div>
-      ${!tag ? '<div data-community-announcement hidden></div><div data-home-ad="top" hidden></div>' : ''}
+      ${!tag ? `<div data-community-announcement${notice ? '' : ' hidden'}${fromFeed ? ' data-announcement-from-feed' : ''}>${notice}</div><div data-home-ad="top" hidden></div>` : ''}
       <div class="community-layout">
         ${link('/awards', `<span class="community-award-icon">${I('trophy')}</span><span class="community-award-copy"><small>${t('社区活动')}</small><strong>${t('优秀内容评选')}</strong></span>${I('arrow', 'sm')}`, 'community-award')}
         <div class="community-feed">

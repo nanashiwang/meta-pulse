@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(require.resolve('../src/app.js'), 'utf8');
 
 function load(name, context) {
-  const start = source.indexOf('  async function ' + name + '(');
+  const start = source.indexOf('  ' + (name === 'announcementLink' ? '' : 'async ') + 'function ' + name + '(');
   const end = source.indexOf('\n  }', start) + 4;
   assert.ok(start >= 0);
   return vm.runInNewContext('(' + source.slice(start, end) + ')', context);
@@ -35,6 +35,7 @@ test('home waits for the active identity and leaves guests and stale views out o
   }
 });
 function setup(request, node = {hidden:true, isConnected:true, innerHTML:''}) {
+  node.hasAttribute ||= () => false;
   const context = {
     navigationSequence:1, session:'guest', document:{querySelector:() => node},
     answer:{listQuestions:request}, taxonomy:{scope:() => context.session},
@@ -42,8 +43,18 @@ function setup(request, node = {hidden:true, isConnected:true, innerHTML:''}) {
     esc:x => String(x).replaceAll('<','&lt;').replaceAll('>','&gt;'),
     external:(url, text, cls) => '<a href="' + url + '" class="' + cls + '">' + text + '</a>'
   };
+  context.announcementLink = load('announcementLink', context);
   return {node, context, mount:load('mountCommunityAnnouncement', context)};
 }
+
+test('the banner on unfiltered tabs never replaces the list snapshot with a cached older pin', async () => {
+  let calls = 0;
+  const node = {innerHTML:'new',hidden:false,isConnected:true,hasAttribute:name=>name==='data-announcement-from-feed'};
+  const {mount} = setup(async () => { calls++; return {list:[pinned]}; }, node);
+  await mount();
+  assert.equal(calls,0);
+  assert.equal(node.innerHTML,'new');
+});
 
 test('requests only the first public announcement and links a pinned result to its native post', async () => {
   const calls = [];
@@ -84,10 +95,12 @@ test('late notices cannot update a detached view or a later route or session', a
 test('renders one awards link before the feed and mounts notices on the unfiltered stream including legacy page links', async () => {
   let query = new URLSearchParams();
   const requests = [];
+  const items = [];
   const questionsPage = load('questionsPage', {
+    announcementLink:setup().context.announcementLink,
     window:{MetarDiscussionStream:require('../src/discussion-stream.js')}, discussionList:()=>'<div class="discussion-list"></div>',
     loadTagDirectory:async () => {}, route:() => ({query}), questionOrders:() => ({active:'active',newest:'newest',unanswered:'unanswered'}),
-    answer:{listQuestions:async args => {requests.push(args);return {list:[],count:0};}}, taxonomy:{scope:() => 'guest',askURL:() => '/questions/ask'},
+    answer:{listQuestions:async args => {requests.push(args);return {list:items,count:items.length};}}, taxonomy:{scope:() => 'guest',askURL:() => '/questions/ask'},
     navigationCatalogScope:'', config:{answerAskPath:'/questions/ask'}, t:x => x, esc:x => x, I:() => '',
     pageTitle:() => '', footer:() => '', external:() => '', empty:() => '', currentUser:null, tagPanelOpen:false,
     followedRailMarkup:() => '', tagPanelMarkup:() => '',
@@ -114,6 +127,18 @@ test('renders one awards link before the feed and mounts notices on the unfilter
   assert.match(featured, /data-lobby-home/);
   await questionsPage('develop');
   assert.deepEqual(requests.slice(-2).map(o=>[o.order,o.tag,o.pageSize]),[['score','feeds',50],['active','develop',50]]);
+  assert.doesNotMatch(featured, /data-announcement-from-feed/);
+  items.push({...pinned,tags:[{slug_name:'feedback'},{slug_name:'announcement'}]},
+    {id:'8',pin:1,title:'Previous notice',tags:[{slug_name:'announcement'}]},
+    {id:'7',pin:2,title:'Other pinned topic',tags:[{slug_name:'feedback'}]});
+  for (const order of ['active','newest']) {
+    query = new URLSearchParams({order});
+    const page = await questionsPage();
+    assert.match(page,/data-announcement-from-feed><a href="\/questions\/9"/);
+    assert.match(page,/&lt;b&gt;维护通知&lt;\/b&gt;/);
+  }
+  items[0].pin=1;
+  assert.match(await questionsPage(), /data-community-announcement hidden data-announcement-from-feed/);
   assert.match(paginated, /data-community-announcement/);
   for (const html of [home,filtered,paginated]) assert.doesNotMatch(html, /prod-pager/);
 });

@@ -1,0 +1,384 @@
+diff --git a/internal/migrations/migrations.go b/internal/migrations/migrations.go
+--- a/internal/migrations/migrations.go
++++ b/internal/migrations/migrations.go
+@@ -25,6 +25,7 @@
+ 
+ 	"github.com/apache/answer/internal/base/data"
+ 	"github.com/apache/answer/internal/entity"
++	"github.com/apache/answer/internal/repo/announcement"
+ 	"xorm.io/xorm"
+ )
+ 
+@@ -105,6 +106,7 @@
+ 	NewMigration("v1.6.0", "move user config to interface", moveUserConfigToInterface, true),
+ 	NewMigration("v1.7.0", "add optional tags", addOptionalTags, true),
+ 	NewMigration("v1.7.1-metar-ai-disclosure", "add AI content disclosure", addAIContentDisclosure, true),
++	NewMigration("v1.7.1-metar-announcement", "pin the latest official community announcement", announcement.Backfill, false),
+ }
+ 
+ func GetMigrations() []Migration {
+diff --git a/internal/repo/announcement/pin.go b/internal/repo/announcement/pin.go
+new file mode 100644
+--- /dev/null
++++ b/internal/repo/announcement/pin.go
+@@ -0,0 +1,69 @@
++// Package announcement implements the forum's single official announcement slot.
++package announcement
++
++import (
++	"context"
++	"strconv"
++
++	"github.com/apache/answer/internal/entity"
++	"github.com/apache/answer/internal/service/role"
++	"xorm.io/xorm"
++)
++
++const Slug = "announcement"
++
++// Pinned is an ordering predicate, not a synthetic pin. Keep it inside the
++// native query so filtering and page boundaries continue to use the same rows.
++const Pinned = `(question.pin = 2 AND EXISTS (
++    SELECT 1 FROM tag_rel tr JOIN tag t ON t.id = tr.tag_id
++    WHERE tr.object_id = question.id AND tr.status = 1 AND t.status = 1 AND t.slug_name = '` + Slug + `'))`
++
++// Backfill runs once on upgrade. Ordinary reads never re-pin a withdrawn notice.
++func Backfill(ctx context.Context, db *xorm.Engine) error {
++	return Replace(ctx, db, "")
++}
++
++// Replace only switches pins when the publishing question is still the latest
++// eligible one. An empty trigger is reserved for the upgrade above.
++func Replace(ctx context.Context, db *xorm.Engine, trigger string) error {
++	_, err := db.Transaction(func(tx *xorm.Session) (any, error) {
++		tx.Context(ctx)
++		// Serialize publishers on the existing, uniquely named tag. This must
++		// precede the first snapshot read under MySQL REPEATABLE READ.
++		lock := " FOR UPDATE"
++		if db.DriverName() == "sqlite" || db.DriverName() == "sqlite3" {
++			lock = ""
++		}
++		var tagID int64
++		ok, err := tx.SQL("SELECT id FROM tag WHERE slug_name = ? AND status = ?"+lock, Slug, entity.TagStatusAvailable).Get(&tagID)
++		if err != nil || !ok {
++			return nil, err
++		}
++
++		// A label alone is not authority: the tag may not be reserved on a
++		// given site. Use the persisted author and current Answer role only.
++		var latest int64
++		ok, err = tx.SQL(`SELECT q.id FROM tag_rel tr
++            JOIN question q ON q.id = tr.object_id
++            JOIN `+db.Quote("user")+` u ON u.id = q.user_id
++            WHERE tr.tag_id = ? AND tr.status = ? AND q.`+db.Quote("show")+` = ?
++              AND q.status IN (?, ?) AND u.status = ? AND u.mail_status = ?
++              AND (SELECT COUNT(*) FROM user_role_rel r WHERE r.user_id = u.id) = 1
++              AND EXISTS (SELECT 1 FROM user_role_rel r WHERE r.user_id = u.id AND r.role_id = ?)
++            ORDER BY q.created_at DESC, q.id DESC LIMIT 1`+lock,
++			tagID, entity.TagRelStatusAvailable, entity.QuestionShow,
++			entity.QuestionStatusAvailable, entity.QuestionStatusClosed, entity.UserStatusAvailable, entity.EmailStatusAvailable, role.RoleAdminID).Get(&latest)
++		if err != nil || !ok || (trigger != "" && trigger != strconv.FormatInt(latest, 10)) {
++			return nil, err
++		}
++
++		// Only change the native pin field. Neither editing nor replying to
++		// an old announcement changes the publication order or bumps it here.
++		_, err = tx.Exec(`UPDATE question SET pin=CASE WHEN id=? THEN ? ELSE ? END
++            WHERE (id=? OR pin=?) AND id IN
++                (SELECT object_id FROM tag_rel WHERE tag_id=? AND status=?)`,
++			latest, entity.QuestionPin, entity.QuestionUnPin, latest, entity.QuestionPin, tagID, entity.TagRelStatusAvailable)
++		return nil, err
++	})
++	return err
++}
+diff --git a/internal/repo/question/metar_announcement_test.go b/internal/repo/question/metar_announcement_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/repo/question/metar_announcement_test.go
+@@ -0,0 +1,184 @@
++package question
++
++import (
++	"context"
++	"strconv"
++	"testing"
++	"time"
++
++	"github.com/apache/answer/internal/base/data"
++	"github.com/apache/answer/internal/entity"
++	"github.com/apache/answer/internal/repo/announcement"
++	questioncommon "github.com/apache/answer/internal/service/question_common"
++	"github.com/apache/answer/pkg/uid"
++	"xorm.io/xorm"
++)
++
++const firstNotice int64 = 10010000000000101
++
++func noticeFixture(t *testing.T) *xorm.Engine {
++	t.Helper()
++	db, err := data.NewDB(false, &data.Database{Driver: "sqlite", Connection: ":memory:"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { db.Close() })
++	db.SetMaxOpenConns(1)
++	exec := func(stmt string, args ...any) {
++		t.Helper()
++		if _, err := db.Exec(append([]any{stmt}, args...)...); err != nil {
++			t.Fatal(err)
++		}
++	}
++	exec("CREATE TABLE `user` (id BIGINT PRIMARY KEY,status INT,mail_status INT)")
++	exec("CREATE TABLE user_role_rel (user_id BIGINT,role_id INT)")
++	exec("CREATE TABLE question (id BIGINT PRIMARY KEY,user_id BIGINT,created_at TIMESTAMP,post_update_time TIMESTAMP,updated_at TIMESTAMP,`show` INT,status INT,pin INT,answer_count INT)")
++	exec("CREATE TABLE tag (id BIGINT PRIMARY KEY,slug_name VARCHAR(35) UNIQUE,status INT)")
++	exec("CREATE TABLE tag_rel (object_id BIGINT,tag_id BIGINT,status INT,PRIMARY KEY(object_id,tag_id))")
++	exec("INSERT INTO `user` VALUES (1,1,1),(2,1,1),(3,9,1),(4,1,2),(5,1,1)")
++	exec("INSERT INTO user_role_rel VALUES (1,2),(2,1),(3,2),(4,2),(5,2),(5,1)")
++	exec("INSERT INTO tag VALUES (1,'announcement',1),(2,'feedback',1)")
++	now := time.Now().UTC().Truncate(time.Second)
++	for n, row := range []struct{ author, pin, visible, status, tag, relation int }{
++		{1, 2, 1, 1, 1, 1},  // prior official pin
++		{1, 1, 1, 1, 1, 1},  // newer official announcement
++		{2, 1, 1, 1, 1, 1},  // ordinary author, even if the tag is not reserved
++		{1, 2, 1, 1, 2, 1},  // unrelated manual pin
++		{1, 1, 1, 1, 1, 10}, // removed tag
++		{1, 1, 1, 11, 1, 1}, // awaiting review
++		{1, 1, 2, 1, 1, 1},  // hidden
++		{1, 1, 1, 10, 1, 1}, // deleted
++		{3, 1, 1, 1, 1, 1},  // suspended admin
++		{4, 1, 1, 1, 1, 1},  // unverified admin
++		{5, 1, 1, 1, 1, 1},  // ambiguous roles
++	} {
++		id := firstNotice + int64(n)
++		created := now.Add(time.Duration(n-20) * time.Second)
++		active := created
++		// A reply can change activity, not the original publication time.
++		if n == 0 {
++			active = now
++		}
++		exec("INSERT INTO question VALUES(?,?,?,?,?,?,?,?,?)", id, row.author, created, active, active, row.visible, row.status, row.pin, n)
++		exec("INSERT INTO tag_rel VALUES(?,?,?)", id, row.tag, row.relation)
++	}
++	return db
++}
++
++func assertNotice(t *testing.T, db *xorm.Engine, winner int64) {
++	t.Helper()
++	var ids []int64
++	if err := db.Table("question").Cols("id").Where("pin=2").Asc("id").Find(&ids); err != nil {
++		t.Fatal(err)
++	}
++	if len(ids) != 2 || !(ids[0] == winner && ids[1] == firstNotice+3 || ids[1] == winner && ids[0] == firstNotice+3) {
++		t.Fatalf("pinned %v, want announcement %d plus unrelated pin", ids, winner)
++	}
++}
++
++func TestMetarAnnouncementRotation(t *testing.T) {
++	ctx := context.Background()
++	db := noticeFixture(t)
++	for i := 0; i < 2; i++ {
++		if err := announcement.Backfill(ctx, db); err != nil {
++			t.Fatal(err)
++		}
++	}
++	assertNotice(t, db, firstNotice+1)
++	for _, n := range []int64{0, 2, 3, 4, 5, 6, 7, 8, 9, 10} {
++		if err := announcement.Replace(ctx, db, strconv.FormatInt(firstNotice+n, 10)); err != nil {
++			t.Fatal(err)
++		}
++		assertNotice(t, db, firstNotice+1)
++	}
++	// Approval can arrive late. Equal publication timestamps break ties by numeric ID.
++	if _, err := db.Exec("UPDATE question SET status=1,created_at=? WHERE id IN (?,?)", time.Now().UTC().Truncate(time.Second), firstNotice+1, firstNotice+5); err != nil {
++		t.Fatal(err)
++	}
++	svc := questioncommon.NewQuestionCommon(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, &data.Data{DB: db})
++	id := uid.NumToShortID(firstNotice + 5)
++	svc.PinPublishedAnnouncement(ctx, id, []*entity.Tag{{SlugName: "feedback"}})
++	assertNotice(t, db, firstNotice+1)
++	svc.PinPublishedAnnouncement(ctx, id, []*entity.Tag{{SlugName: "feedback"}, {SlugName: "announcement"}})
++	assertNotice(t, db, firstNotice+5)
++	if _, err := db.Exec("UPDATE question SET pin=1 WHERE id=?", firstNotice+5); err != nil {
++		t.Fatal(err)
++	}
++	if err := announcement.Replace(ctx, db, strconv.FormatInt(firstNotice+1, 10)); err != nil {
++		t.Fatal(err)
++	}
++	n, err := db.Table("question").Where("pin=2").Count()
++	if err != nil || n != 1 {
++		t.Fatal("late publication restored a withdrawn announcement", n, err)
++	}
++}
++
++func TestMetarAnnouncementPagination(t *testing.T) {
++	ctx := context.Background()
++	db := noticeFixture(t)
++	if err := announcement.Backfill(ctx, db); err != nil {
++		t.Fatal(err)
++	}
++	repo := &questionRepo{data: &data.Data{DB: db}}
++	for _, order := range []string{"active", "newest"} {
++		for page, want := range []int64{firstNotice + 1, firstNotice + 3} {
++			rows, total, err := repo.GetQuestionPage(ctx, page+1, 1, nil, "", order, 0, false, false)
++			if err != nil || total != 8 || len(rows) != 1 || rows[0].ID != strconv.FormatInt(want, 10) || rows[0].Pin != 2 {
++				t.Fatalf("%s page %d: rows %v, total %d, err %v", order, page+1, rows, total, err)
++			}
++		}
++	}
++	rows, _, err := repo.GetQuestionPage(ctx, 1, 1, []string{"1"}, "", "newest", 0, false, false)
++	if err != nil || len(rows) != 1 || rows[0].ID != strconv.FormatInt(firstNotice+1, 10) {
++		t.Fatal("notice banner", rows, err)
++	}
++	if _, err := db.Exec("UPDATE question SET created_at=?,post_update_time=? WHERE id=?", time.Now().AddDate(-1, 0, 0), time.Now().AddDate(-1, 0, 0), firstNotice+1); err != nil {
++		t.Fatal(err)
++	}
++	rows, _, err = repo.GetQuestionPage(ctx, 1, 1, nil, "", "active", 0, false, false)
++	if err != nil || len(rows) != 1 || rows[0].ID != strconv.FormatInt(firstNotice+1, 10) {
++		t.Fatal("pinned notice aged out", rows, err)
++	}
++	rows, _, err = repo.GetQuestionPage(ctx, 1, 10, nil, "", "unanswered", 0, false, false)
++	if err != nil || len(rows) != 1 || rows[0].ID != strconv.FormatInt(firstNotice, 10) || rows[0].Pin != 1 {
++		t.Fatal("unanswered filter or old pin", rows, err)
++	}
++}
++
++func TestMetarAnnouncementFailedReplacement(t *testing.T) {
++	db := noticeFixture(t)
++	if _, err := db.Exec("CREATE TRIGGER no_pin BEFORE UPDATE OF pin ON question WHEN NEW.pin=2 BEGIN SELECT RAISE(ABORT,'failed'); END"); err != nil {
++		t.Fatal(err)
++	}
++	if err := announcement.Backfill(context.Background(), db); err == nil {
++		t.Fatal("expected failed pin")
++	}
++	assertNotice(t, db, firstNotice)
++}
++
++func TestMetarAnnouncementTagAndVisibilityBoundaries(t *testing.T) {
++	ctx := context.Background()
++	db := noticeFixture(t)
++	exec := func(statement string) {
++		t.Helper()
++		if _, err := db.Exec(statement); err != nil {
++			t.Fatal(err)
++		}
++	}
++	exec("UPDATE tag SET status=10 WHERE id=1")
++	if err := announcement.Backfill(ctx, db); err != nil {
++		t.Fatal(err)
++	}
++	assertNotice(t, db, firstNotice)
++	exec("UPDATE tag SET status=1 WHERE id=1")
++	exec("UPDATE question SET pin=1 WHERE id IN (SELECT object_id FROM tag_rel WHERE tag_id=1)")
++	if err := announcement.Replace(ctx, db, strconv.FormatInt(firstNotice+1, 10)); err != nil {
++		t.Fatal(err)
++	}
++	assertNotice(t, db, firstNotice+1)
++	exec("UPDATE user_role_rel SET role_id=1 WHERE user_id=1")
++	if err := announcement.Backfill(ctx, db); err != nil {
++		t.Fatal(err)
++	}
++	assertNotice(t, db, firstNotice+1)
++}
+diff --git a/internal/repo/question/question_repo.go b/internal/repo/question/question_repo.go
+--- a/internal/repo/question/question_repo.go
++++ b/internal/repo/question/question_repo.go
+@@ -33,6 +33,7 @@
+ 	"github.com/apache/answer/internal/base/pager"
+ 	"github.com/apache/answer/internal/base/reason"
+ 	"github.com/apache/answer/internal/entity"
++	"github.com/apache/answer/internal/repo/announcement"
+ 	"github.com/apache/answer/internal/schema"
+ 	questioncommon "github.com/apache/answer/internal/service/question_common"
+ 	"github.com/apache/answer/internal/service/unique"
+@@ -423,14 +424,25 @@
+ 		session.And("question.created_at > ?", time.Now().AddDate(0, 0, -inDays))
+ 	}
+ 
++	home := userID == "" && len(tagIDs) == 0 && inDays == 0 && !showPending && !showHidden
++	if home && (orderCond == "newest" || orderCond == "active") {
++		// Rank the official pin before other pins without mutating their priority.
++		session.OrderBy("CASE WHEN " + announcement.Pinned + " THEN 1 ELSE 0 END DESC")
++	}
++
+ 	switch orderCond {
+ 	case "newest":
+-		session.OrderBy("question.pin desc,question.created_at DESC")
++		session.OrderBy("question.pin desc,question.created_at DESC,question.id DESC")
+ 	case "active":
+-		if inDays == 0 {
+-			session.And("question.created_at > ?", time.Now().AddDate(0, 0, -180))
+-		}
+-		session.And("question.post_update_time > ?", time.Now().AddDate(0, 0, -90))
++		now := time.Now()
++		if home {
++			session.And("((question.created_at > ? AND question.post_update_time > ?) OR "+announcement.Pinned+")", now.AddDate(0, 0, -180), now.AddDate(0, 0, -90))
++		} else {
++			if inDays == 0 {
++				session.And("question.created_at > ?", now.AddDate(0, 0, -180))
++			}
++			session.And("question.post_update_time > ?", now.AddDate(0, 0, -90))
++		}
+ 		session.OrderBy("question.pin desc,question.post_update_time DESC, question.updated_at DESC")
+ 	case "hot":
+ 		session.OrderBy("question.pin desc,question.hot_score DESC")
+diff --git a/internal/service/content/question_service.go b/internal/service/content/question_service.go
+--- a/internal/service/content/question_service.go
++++ b/internal/service/content/question_service.go
+@@ -448,12 +448,11 @@
+ 		newTags, newTagsErr := qs.tagCommon.GetTagListByNames(ctx, tagNameList)
+ 		if newTagsErr != nil {
+ 			log.Error("get question newTags error %v", newTagsErr)
+-			qs.externalNotificationQueueService.Send(ctx,
+-				schema.CreateNewQuestionNotificationMsg(question.ID, question.Title, question.UserID, tags))
+-		} else {
+-			qs.externalNotificationQueueService.Send(ctx,
+-				schema.CreateNewQuestionNotificationMsg(question.ID, question.Title, question.UserID, newTags))
+-		}
++			newTags = tags
++		}
++		qs.questioncommon.PinPublishedAnnouncement(ctx, question.ID, newTags)
++		qs.externalNotificationQueueService.Send(ctx,
++			schema.CreateNewQuestionNotificationMsg(question.ID, question.Title, question.UserID, newTags))
+ 	}
+ 	qs.eventQueueService.Send(ctx, schema.NewEvent(constant.EventQuestionCreate, req.UserID).TID(question.ID).
+ 		QID(question.ID, question.UserID))
+diff --git a/internal/service/question_common/metar_announcement.go b/internal/service/question_common/metar_announcement.go
+new file mode 100644
+--- /dev/null
++++ b/internal/service/question_common/metar_announcement.go
+@@ -0,0 +1,23 @@
++package questioncommon
++
++import (
++	"context"
++
++	"github.com/apache/answer/internal/entity"
++	"github.com/apache/answer/internal/repo/announcement"
++	"github.com/apache/answer/pkg/uid"
++	"github.com/segmentfault/pacman/log"
++)
++
++// Publication has already committed. A pin failure must not cause clients to
++// resubmit the post; the old pin is preserved by the replacement transaction.
++func (qs *QuestionCommon) PinPublishedAnnouncement(ctx context.Context, id string, tags []*entity.Tag) {
++	for _, tag := range tags {
++		if tag != nil && tag.SlugName == announcement.Slug {
++			if err := announcement.Replace(ctx, qs.data.DB, uid.DeShortID(id)); err != nil {
++				log.Errorf("failed to rotate community announcement %s: %v", id, err)
++			}
++			return
++		}
++	}
++}
+diff --git a/internal/service/review/review_service.go b/internal/service/review/review_service.go
+--- a/internal/service/review/review_service.go
++++ b/internal/service/review/review_service.go
+@@ -289,6 +289,7 @@
+ 			if err != nil {
+ 				log.Errorf("get question tags failed, err: %v", err)
+ 			}
++			cs.questionCommon.PinPublishedAnnouncement(ctx, questionInfo.ID, tags)
+ 			cs.externalNotificationQueueService.Send(ctx,
+ 				schema.CreateNewQuestionNotificationMsg(questionInfo.ID, questionInfo.Title, questionInfo.UserID, tags))
+ 		}

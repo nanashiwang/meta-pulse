@@ -9,7 +9,7 @@ cp -R "$SOURCE/." "$WORK/"
 chmod -R u+w "$WORK"
 python3 "$ROOT/services/forum/normalize-source.py" "$WORK"
 cd "$WORK"
-for name in session-retention optional-admin-email admin-user-list admin-privileges-compact mail-errors question-author question-participants operator-publishing discussion-labels badge-context ranking-top100 topic-polls notification-inbox ai-content-disclosure mentions; do
+for name in session-retention optional-admin-email admin-user-list admin-privileges-compact mail-errors question-author question-participants operator-publishing discussion-labels badge-context ranking-top100 topic-polls notification-inbox ai-content-disclosure mentions announcement-pin; do
  patch -p1 --fuzz=0 < "$ROOT/services/forum/answer-$name.patch"
 done
 GOWORK=off go test ./internal/router ./internal/controller -run TestMetarPublishing -count=1
@@ -19,6 +19,8 @@ GOWORK=off go test ./internal/service/badge ./internal/service/notification ./in
 GOWORK=off go test ./internal/service/content ./internal/repo/activity_common -count=1
 
 GOWORK=off go test ./internal/repo/answer ./internal/service/question_common -run TestMetarQuestionParticipants -count=1
+
+GOWORK=off go test ./internal/repo/question ./internal/service/question_common ./internal/migrations -run TestMetarAnnouncement -count=1
 
 GOWORK=off go test ./internal/service/notification ./internal/repo/notification -run TestMetar -count=1
 
