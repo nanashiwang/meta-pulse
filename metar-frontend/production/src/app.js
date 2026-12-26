@@ -45,7 +45,7 @@
         const timer = setTimeout(() => finish(true), 5000);
         script.onload = () => finish(!window[globalName]);
         script.onerror = () => finish(true);
-        script.src = `/metar-assets/${name}.js` + ({"home-ads":"?v=__HOME_ADS_VERSION__",awards:"?v=__AWARDS_VERSION__"}[name] || "");
+        script.src = `/metar-assets/${name}.js` + ({"home-ads":"?v=__HOME_ADS_VERSION__",awards:"?v=__AWARDS_VERSION__","assistant-binding":"?v=__ASSISTANT_VERSION__"}[name] || "");
         document.head.appendChild(script);
       }).catch(error => { featureScripts.delete(name); throw error; });
       featureScripts.set(name, promise);
@@ -472,6 +472,7 @@
     if (!sidebar || key !== personalSidebarKey) existing?.remove();
     personalSidebarKey = key;
     document.documentElement.classList.toggle('has-personal-sidebar', !!sidebar);
+    document.documentElement.classList.toggle('compact-account-nav', !!sidebar && ['/me', '/settings/binding'].includes(route().path));
     document.documentElement.classList.toggle('community-wide', isHomePath() || route().path.startsWith('/topic/'));
     if (sidebar && (!existing || key !== existing.dataset.personalKey)) {
       if (existing?.isConnected) existing.remove();
@@ -649,6 +650,7 @@
     void mountPulseFeed();
     void mountCommunityTasks();
     void mountProfileCheckin();
+    if (route().path === '/settings/binding') mountAssistantBinding();
     schedulePulseStatus();
     app.setAttribute('aria-busy', 'false');
     window.MetarSEO?.update();
@@ -1092,7 +1094,7 @@
     const username = currentUser.username;
     const [profile, questions, experience] = await Promise.all([answer.getProfile(username), answer.listPersonalQuestions(username), isActiveUser(currentUser) ? growthView().then(view => view.compact()).catch(() => '') : Promise.resolve('')]);
     const list = Array.isArray(questions?.list) ? questions.list : [];
-    return `<div class="content-grid"><div class="stack"><section class="card prod-user-card"><div class="between wrap">${avatar(profile, 'large')}<div class="profile-header-actions"${isActiveUser(currentUser) ? ' data-profile-checkin' : ''}>${isActiveUser(currentUser) ? `<button type="button" class="btn primary" disabled>${t("正在读取签到状态…")}</button>` : ''}${external(profileHref(username), t("公开主页"), 'btn')}${isActiveUser(currentUser) ? '<small class="profile-checkin-status muted" role="status"></small>' : ''}</div></div><h1 class="mt16">${esc(displayName(profile))}</h1><p class="muted mt8">@${esc(profile.username || username)}${profile.location ? ` · ${esc(profile.location)}` : ''}</p><p class="mt16">${esc(profile.bio || t("这位成员暂未填写个人简介。"))}</p><div class="profile-numbers"><div><strong>${number(questions?.count)}</strong><span>${t("发布问题")}</span></div><div><strong>${number(profile.answer_count)}</strong><span>${t("参与回答")}</span></div><div><strong>${number(profile.rank)}</strong><span>${t("社区声望")}</span></div></div>${currentUser.mail_status === 2 ? `<div class="prod-status error mt16">${I('shield')}<div><strong>${t("邮箱尚未激活")}</strong><p>${t("请先验证邮箱，或在登录页面重新发送激活邮件。")}</p></div></div>` : ''}</section><div data-profile-growth>${experience}</div><section class="card prod-feed"><div class="section-heading"><h2>${t("最近发布")}</h2>${link('/me/replies',t('我回过的帖'),'btn')}</div>${list.length ? list.map((item) => questionRow({ ...item, user_info: profile })).join('') : empty(t("还没有发布问题"), t("从一个具体、可复现的问题开始。"), external(config.answerAskPath, t("发起问题"), 'btn primary'), 'chat')}</section></div><aside class="stack"><section class="card card-pad"><h3>${t("账号快捷入口")}</h3><ul class="mini-list"><li>${link('/me/bookmarks', `<span>${t("我的收藏")}</span>`)}</li><li>${external('/users/notifications/inbox', `<span>${t("通知中心")}</span>`)}</li><li>${link('/settings/binding', `<span>${t("元衡账号绑定")}</span><small>${t("可选")}</small>`)}</li><li>${link('/pulse', `<span>${t("Pulse 权益")}</span><small>${t("绑定后")}</small>`)}</li><li>${external('/users/logout', `<span>${t("退出登录")}</span>`)}</li></ul></section></aside></div>${footer()}`;
+    return `<div class="content-grid profile-layout"><div class="stack profile-main"><section class="card prod-user-card"><div class="between wrap">${avatar(profile, 'large')}<div class="profile-header-actions"${isActiveUser(currentUser) ? ' data-profile-checkin' : ''}>${isActiveUser(currentUser) ? `<button type="button" class="btn primary" disabled>${t("正在读取签到状态…")}</button>` : ''}${external(profileHref(username), t("公开主页"), 'btn')}${isActiveUser(currentUser) ? '<small class="profile-checkin-status muted" role="status"></small>' : ''}</div></div><h1 class="mt16">${esc(displayName(profile))}</h1><p class="muted mt8">@${esc(profile.username || username)}${profile.location ? ` · ${esc(profile.location)}` : ''}</p><p class="mt16">${esc(profile.bio || t("这位成员暂未填写个人简介。"))}</p><div class="profile-numbers"><div><strong>${number(questions?.count)}</strong><span>${t("发布问题")}</span></div><div><strong>${number(profile.answer_count)}</strong><span>${t("参与回答")}</span></div><div><strong>${number(profile.rank)}</strong><span>${t("社区声望")}</span></div></div>${currentUser.mail_status === 2 ? `<div class="prod-status error mt16">${I('shield')}<div><strong>${t("邮箱尚未激活")}</strong><p>${t("请先验证邮箱，或在登录页面重新发送激活邮件。")}</p></div></div>` : ''}</section><div data-profile-growth>${experience}</div><section class="card prod-feed"><div class="section-heading"><h2>${t("最近发布")}</h2>${link('/me/replies',t('我回过的帖'),'btn')}</div>${list.length ? list.map((item) => questionRow({ ...item, user_info: profile })).join('') : empty(t("还没有发布问题"), t("从一个具体、可复现的问题开始。"), external(config.answerAskPath, t("发起问题"), 'btn primary'), 'chat')}</section></div><aside class="stack"><section class="card card-pad"><h3>${t("账号快捷入口")}</h3><ul class="mini-list"><li>${link('/me/bookmarks', `<span>${t("我的收藏")}</span>`)}</li><li>${external('/users/notifications/inbox', `<span>${t("通知中心")}</span>`)}</li><li>${link('/settings/binding', `<span>${t("元衡账号绑定")}</span><small>${t("可选")}</small>`)}</li><li>${link('/settings/binding?view=assistant', I('link', 'sm') + t('小衡 Bot 绑定'), 'btn primary assistant-shortcut')}</li><li>${link('/pulse', `<span>${t("Pulse 权益")}</span><small>${t("绑定后")}</small>`)}</li><li>${external('/users/logout', `<span>${t("退出登录")}</span>`)}</li></ul></section></aside></div>${footer()}`;
   }
 
   function checkinReceiptText(summary, compact = false) {
@@ -1250,11 +1252,55 @@
     if (currentUserState === 'unavailable') return identityUnavailable(t("账号绑定"));
     if (!currentUser) return loginRequired(t("账号绑定"), t("先登录独立社区账号，再自主选择是否连接元衡 API 身份。"));
     if (!isActiveUser(currentUser)) return accountUnavailable(t("账号绑定"));
-    const state = await answer.getBindingState();
-    if (state.status === 'unavailable') return `${pageTitle(t("账号绑定"))}<section class="card card-pad"><div class="prod-status error">${I('server')}<div><strong>${t("绑定服务暂不可用")}</strong><p>${t("服务器没有返回 Pulse UserCenter Connector。社区浏览、登录、发帖和回答仍然可用。")}</p></div></div></section>${footer()}`;
-    const connectorPath = safeSameOriginPath(state.connector?.link, config.answerBindingPath);
+    const state = await answer.getBindingState().catch(() => ({status:'unavailable'}));
     const bound = state.status === 'bound';
-    return `${pageTitle(t("连接元衡 API 账号"))}<section class="card card-pad"><div class="between wrap"><h2>${t("元衡 API 身份")}</h2>${badge(bound ? I('check', 'sm') + t(" 已绑定") : t("未绑定"), bound ? 'green' : '')}</div>${bound ? `<div class="prod-binding-account"><div class="topic-icon">${I('link')}</div><div><strong>${t("已通过可信回调完成绑定")}</strong><p class="muted">${t("服务端已确认一对一关系；页面不会展示外部用户 ID 或任何 API 凭据。")}</p></div>${badge(t("受保护关系"), 'green')}</div><dl class="info-pairs"><dt>${t("社区账号")}</dt><dd>${esc(displayName(currentUser))}</dd><dt>${t("社区身份事实源")}</dt><dd>Apache Answer</dd><dt>${t("API / 资金身份事实源")}</dt><dd>new-api</dd><dt>${t("普通解绑或换绑")}</dt><dd>${t("不开放；纠错需要支持流程与审计")}</dd></dl><div class="flex wrap mt24">${link('/pulse', t("查看 Pulse 状态 ") + I('arrow', 'sm'), 'btn primary')}${link('/support', t("联系支持"), 'btn')}</div>` : `<div class="prod-binding-steps"><div class="prod-binding-step"><span class="number">1</span><strong>${t("确认社区身份")}</strong><p>${t("当前登录：")}${esc(displayName(currentUser))}</p></div><div class="prod-binding-step"><span class="number">2</span><strong>${t("前往元衡授权")}</strong><p>${t("由 Connector、浏览器 flow 和固定 callback 校验 API 身份。")}</p></div><div class="prod-binding-step"><span class="number">3</span><strong>${t("建立一对一关系")}</strong><p>${t("不按同名邮箱静默合并，冲突时拒绝覆盖。")}</p></div></div><div class="prod-status">${I('shield')}<div><strong>${t("开始前请确认")}</strong><p>${t("绑定是可选的一对一关系，不会合并两个账号、密码或余额。")}</p><p>${t("绑定后不能普通自助解绑或换绑；不会读取 API Key，不会改变社区密码或治理角色。")}</p></div></div><div class="flex wrap mt24">${external(connectorPath, I('link') + t("开始安全绑定"), 'btn primary')}${link('/me', t("暂不绑定"), 'btn ghost')}</div>`}</section><section class="card card-pad mt24"><h3>${t("身份边界")}</h3><p class="muted mt8">${t("浏览器不能提交可信 user_id。所有回调参数在服务端验签、校验 flow 与 nonce 前都视为不可信输入。")}</p></section>${footer()}`;
+    const available = bound || state.status === 'unbound';
+    const connectorPath = safeSameOriginPath(state.connector?.link, config.answerBindingPath);
+    const assistant = `<section class="card card-pad assistant-binding" data-assistant-binding="${bound ? 'bound' : 'unbound'}">
+      <div class="between wrap"><button type="button" class="btn primary" data-assistant-open aria-controls="assistant-panel" aria-expanded="false">${I('link', 'sm')}${t('小衡 Bot 绑定')}</button>
+      <p class="muted">${bound ? t('关联本人的 QQ，管理签到和抽奖权限。') : available ? t('请先绑定元衡 API 账号。') : t('暂时无法确认元衡账号绑定状态。')}</p></div>
+      <div id="assistant-panel" hidden>${!available ? t('绑定服务暂不可用') : !bound ? t('请先点击下方「开始安全绑定」，完成后再回来关联 QQ。') : ''}</div>
+    </section>`;
+    if (!available) return `${pageTitle(t('账号绑定'))}${assistant}<section class="card card-pad"><div class="prod-status error">${I('server')}<strong>${t('绑定服务暂不可用')}</strong></div><button type="button" class="btn mt16" data-action="retry-identity">${t('重新确认身份')}</button></section>${footer()}`;
+    return `${pageTitle(t('连接元衡 API 账号'))}${assistant}<section class="card card-pad"><div class="between wrap"><h2>${t("元衡 API 身份")}</h2>${badge(bound ? I('check', 'sm') + t(" 已绑定") : t("未绑定"), bound ? 'green' : '')}</div>${bound ? `<div class="prod-binding-account"><div class="topic-icon">${I('link')}</div><div><strong>${t("已绑定元衡 API 账号")}</strong><p class="muted">${t("该账号与当前社区账号一对一绑定。")}</p></div>${badge(t("受保护关系"), 'green')}</div><dl class="info-pairs"><dt>${t("社区账号")}</dt><dd>${esc(displayName(currentUser))}</dd><dt>${t("普通解绑或换绑")}</dt><dd>${t("不开放；纠错需要支持流程与审计")}</dd></dl><div class="flex wrap mt24">${link('/pulse', t("查看 Pulse 状态 ") + I('arrow', 'sm'), 'btn primary')}${link('/support', t("联系支持"), 'btn')}</div>` : `<div class="prod-binding-steps"><div class="prod-binding-step"><span class="number">1</span><strong>${t("确认社区身份")}</strong><p>${t("当前登录：")}${esc(displayName(currentUser))}</p></div><div class="prod-binding-step"><span class="number">2</span><strong>${t("前往元衡授权")}</strong><p>${t("登录本人的元衡 API 账号并确认授权。")}</p></div><div class="prod-binding-step"><span class="number">3</span><strong>${t("建立一对一关系")}</strong><p>${t("不按同名邮箱静默合并，冲突时拒绝覆盖。")}</p></div></div><div class="prod-status">${I('shield')}<div><strong>${t("开始前请确认")}</strong><p>${t("绑定是可选的一对一关系，不会合并两个账号、密码或余额。")}</p><p>${t("绑定后不能普通自助解绑或换绑；不会读取 API Key，不会改变社区密码或治理角色。")}</p></div></div><div class="flex wrap mt24">${external(connectorPath, I('link') + t("开始安全绑定"), 'btn primary')}${link('/me', t("暂不绑定"), 'btn ghost')}</div>`}</section>${footer()}`;
+  }
+
+  let disposeAssistantBinding = null;
+  function mountAssistantBinding() {
+    const card = document.querySelector('#view [data-assistant-binding]');
+    if (!card || currentUserState !== 'ready' || !isActiveUser(currentUser)) return;
+    const button = card.querySelector('[data-assistant-open]');
+    const panel = card.querySelector('#assistant-panel');
+    const owner = String(currentUser.id), identity = identitySequence, session = answer.token();
+    const current = () => card.isConnected && identitySequence === identity && currentUserState === 'ready'
+      && isActiveUser(currentUser) && String(currentUser.id) === owner && answer.token() === session;
+    let view;
+    disposeAssistantBinding = () => {
+      button.onclick = null;
+      view?.dispose();
+      disposeAssistantBinding = null;
+    };
+    button.onclick = async () => {
+      if (button.disabled || view?.busy) return;
+      panel.hidden = !panel.hidden;
+      button.setAttribute('aria-expanded', String(!panel.hidden));
+      if (card.dataset.assistantBinding !== 'bound') return;
+      if (panel.hidden) { view?.dispose(); view = null; return; }
+      button.disabled = true;
+      panel.textContent = t('正在读取绑定状态…');
+      try {
+        await loadFeatureScript('assistant-binding', 'MetarAssistantBinding');
+        if (!button.onclick) return;
+        if (!current()) { panel.textContent = t('登录状态已变化，请刷新页面重新核对。'); return; }
+        view = new window.MetarAssistantBinding.View(panel, {answer, owner, current, t, link, esc});
+        await view.refresh();
+      } catch (_) {
+        panel.textContent = t('小衡 Bot 绑定暂不可用，请稍后重试。');
+      } finally {
+        button.disabled = false;
+      }
+    };
+    if (route().query.get('view') === 'assistant') button.click();
   }
 
   function loadPulseCore() {
@@ -1991,6 +2037,7 @@
     const destination = nativeDestination(location, config);
     if (destination) { location.replace(destination); return; }
     if (!isHomePath(location.pathname) && !location.pathname.startsWith('/topic/')) tagPanelOpen = false;
+    disposeAssistantBinding?.();
     personalNativeView?.dispose();
     personalNativeView = null;
     personalLeaveApproved = false;
@@ -2237,7 +2284,7 @@
     }
     return navigate({restore:router.position(), preservePublicView:true});
   });
-  window.addEventListener('pagehide', () => { router.checkpoint(); discussionStream?.dispose(); });
+  window.addEventListener('pagehide', () => { disposeAssistantBinding?.(); router.checkpoint(); discussionStream?.dispose(); });
   window.addEventListener('focus', refreshAccountExtras);
   window.addEventListener('storage', event => {
     if (event.key === '_a_ltk_' || event.key === null) { initializeIdentity(); refreshChrome(); navigate(); }

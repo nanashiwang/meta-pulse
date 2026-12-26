@@ -85,6 +85,7 @@ def build(output: Path, config_path: Path) -> None:
         "member-pages": (ROOT / "src/member-pages.js").read_text(encoding="utf-8"),
         "drafts-store": (ROOT.parents[1] / "services/forum-plugin/user-center-pulse/drafts-store.js").read_text(encoding="utf-8"),
         "personal-workspace": (ROOT / "src/personal-workspace.js").read_text(encoding="utf-8"),
+        "assistant-binding": (ROOT / "src/assistant-binding.js").read_text(encoding="utf-8"),
         "tag-shortcuts": (ROOT / "src/tag-shortcuts.js").read_text(encoding="utf-8"),
         "search-suggestions": (ROOT.parents[1] / "services/forum-plugin/user-center-pulse/search-suggestions.js").read_text(encoding="utf-8"),
         "app": (ROOT / "src/app.js").read_text(encoding="utf-8"),
@@ -146,12 +147,15 @@ def build(output: Path, config_path: Path) -> None:
     (assets / "member-pages.js").write_text(sources["member-pages"], encoding="utf-8")
     (assets / "drafts-store.js").write_text(sources["drafts-store"], encoding="utf-8")
     (assets / "personal-workspace.js").write_text(sources["personal-workspace"], encoding="utf-8")
+    (assets / "assistant-binding.js").write_text(sources["assistant-binding"], encoding="utf-8")
     shutil.copyfile(ROOT / "src/personal-workspace.css", assets / "personal-workspace.css")
     (assets / "tag-shortcuts.js").write_text(sources["tag-shortcuts"], encoding="utf-8")
     (assets / "search-suggestions.js").write_text(sources["search-suggestions"], encoding="utf-8")
     ads_version = hashlib.sha256(sources["home-ads"].encode()).hexdigest()[:16]
     awards_version = hashlib.sha256(sources["awards"].encode()).hexdigest()[:16]
+    assistant_version = hashlib.sha256(sources["assistant-binding"].encode()).hexdigest()[:16]
     app = sources["app"].replace("__HOME_ADS_VERSION__", ads_version).replace("__AWARDS_VERSION__", awards_version)
+    app = app.replace("__ASSISTANT_VERSION__", assistant_version)
     (assets / "app.js").write_text(app, encoding="utf-8")
     (assets / "pulse-feed.js").write_text(sources["pulse-feed"], encoding="utf-8")
     (assets / "pulse-core.js").write_text(sources["pulse-core"], encoding="utf-8")

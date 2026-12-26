@@ -240,3 +240,7 @@ Pulse 抽奖卡显示对应闪电奖品的实际附加经验；已确认结果�
 - 个人空间与抽奖页沿用同一到账记录。绑定且昨日有消费时，正常签到发生日决定金额分布；自 2027 年 1 月 1 日起为 0.01–0.75 闪，平均 0.30 闪。周一、周五仍各赠三张。
 - Pulse 配置提供六档新券预设（0.50–50 闪，平均 0.90 闪）和预约提示；「我的权益」展示下一张券的真实奖池。受保护的旧券保留原有规则和期限，批量确认不跨奖池，重试沿用原结果。预览、消费及数据库回归见 [决策说明](../.agents/notes/implemented/feature/2026-12-15-long-term-rewards.md)。
 - 优秀内容候选评审、公布及本人奖励办理实行利益回避；已有回执不改写。
+
+## 小衡 Bot 绑定（2026-12-26）
+
+[个人空间与账号绑定](../metar-frontend/production/src/app.js) → [小衡 Bot 绑定](../metar-frontend/production/src/assistant-binding.js)。登录的本人从账号快捷入口或原有绑定页发起，回到网页核对 QQ 和群，分别授权，撤销不改变元衡绑定。组件按需加载；站点未接入时明确提示。见[自助流程回归](../metar-frontend/production/tests/assistant-binding.test.js)和[决策](../.agents/notes/implemented/feature/2026-12-26-xiaoheng-binding.md)。

@@ -62,7 +62,7 @@ test('参数文案和数量在两种语言下保持完整语序', () => {
 
 test('app、适配器、头像中的显式中文界面词条都有英文翻译', () => {
   const { i18n } = languageContext('en_US');
-  for (const name of ['app.js', 'admin-periods.js', 'admin-pulse.js', 'adapters.js', 'taxonomy.js', 'avatars.js', 'pulse-core.js', 'pulse-feed.js']) {
+  for (const name of ['app.js', 'assistant-binding.js', 'admin-periods.js', 'admin-pulse.js', 'adapters.js', 'taxonomy.js', 'avatars.js', 'pulse-core.js', 'pulse-feed.js']) {
     for (const match of script(name).matchAll(/\bt\(\s*(["'])([^"'\n]+)\1/g)) {
       const key = match[2];
       if (/[\u3400-\u9fff]/.test(key)) assert.notEqual(i18n.t(key), key, `${name}: ${key}`);
@@ -160,7 +160,7 @@ async function shell({ language = 'en_US', user = null, binding = 'unbound', con
     pushState(_state, _title, url) { context.location = localLocation(url); },
   };
   context.MetarLoading = require('../src/loading.js');
-  for (const name of ['theme.js', 'adapters.js', 'taxonomy.js', 'avatars.js', 'growth.js', 'admin-pulse.js', 'route-policy.js', 'router.js', 'pulse-core.js', 'discussion-stream.js', 'app.js']) {
+  for (const name of ['theme.js', 'adapters.js', 'taxonomy.js', 'avatars.js', 'assistant-binding.js', 'growth.js', 'admin-pulse.js', 'route-policy.js', 'router.js', 'pulse-core.js', 'discussion-stream.js', 'app.js']) {
     vm.runInContext(script(name), context);
     if(name==='adapters.js') {
       const Session=context.MetarAdapters.PulseDrawSession;
@@ -655,5 +655,48 @@ test('unbound members see the draw entry with zero tickets and a bind prompt, wi
     assert.match(html, language === 'zh_CN' ? /尚未绑定元衡 API 账号/ : /Metar API account not linked/);
     assert.equal(view.requests.filter(r => new URL(r.url, 'https://metarhub.com').pathname.startsWith('/metar/api/pulse/')).length, 0);
     if (language === 'en_US') assertEnglish(view, '/pulse unbound');
+  }
+});
+
+test('个人空间快捷入口与原元衡绑定入口并存；访客和未激活成员无授权面板', async () => {
+  const user = {id:'1',username:'member',mail_status:1};
+  for (const binding of ['bound','unbound','unavailable']) {
+    const page = await shell({user,binding,language:'zh_CN'});
+    await page.navigate('/me');
+    assert.match(page.nodes.view.innerHTML, /账号快捷入口[\s\S]*href="\/settings\/binding"[^>]*><span>元衡账号绑定[\s\S]*href="\/settings\/binding\?view=assistant"[^>]*assistant-shortcut[\s\S]*小衡 Bot 绑定<\/a>/);
+    await page.navigate('/settings/binding');
+    const html = page.nodes.view.innerHTML;
+    assert.match(html, /data-assistant-open[^>]*>[\s\S]*小衡 Bot 绑定<\/button>/);
+    if (binding === 'bound') assert.match(html, /已绑定元衡 API 账号/);
+    if (binding === 'unbound') assert.match(html, /请先绑定元衡 API 账号。[\s\S]*开始安全绑定<\/a>/);
+    if (binding === 'unavailable') assert.match(html, /绑定服务暂不可用/);
+    assert.equal(page.requests.some(r => r.url.endsWith('/assistant-binding')),false);
+  }
+  for (const account of [null, {...user,mail_status:2}, {...user,status:'suspended'}]) {
+    const page = await shell({user:account,language:'zh_CN',binding:'bound'});
+    await page.navigate('/settings/binding?view=assistant');
+    assert.doesNotMatch(page.nodes.view.innerHTML,/data-assistant-open|开始安全绑定/);
+    assert.equal(page.requests.some(r => r.url.endsWith('/assistant-binding')),false);
+  }
+});
+
+test('从个人空间打开后仅已绑定本人读取状态；无有效服务响应时不开放授权', async () => {
+  for (const binding of ['bound','unbound','unavailable']) {
+    const page = await shell({user:{id:'1',username:'member',mail_status:1},language:'zh_CN',binding});
+    const panel = {hidden:true};
+    const trigger = {setAttribute() {}, click() { return this.onclick(); }};
+    const query = page.document.querySelector;
+    page.document.querySelector = selector => {
+      if (selector !== '#view [data-assistant-binding]') return query(selector);
+      const status = page.nodes.view.innerHTML.match(/data-assistant-binding="(\w+)"/)[1];
+      return {isConnected:true, dataset:{assistantBinding:status}, querySelector:key => key === '#assistant-panel' ? panel : trigger};
+    };
+    await page.navigate('/settings/binding?view=assistant');
+    await new Promise(setImmediate);
+    assert.equal(panel.hidden,false);
+    assert.equal(page.requests.filter(r => r.url.endsWith('/assistant-binding')).length,binding === 'bound' ? 1 : 0);
+    if (binding === 'bound') assert.match(panel.innerHTML,/无法核对绑定信息/);
+    await page.navigate('/me');
+    assert.equal(trigger.onclick,null);
   }
 });

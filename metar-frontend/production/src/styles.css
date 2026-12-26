@@ -908,3 +908,48 @@ html.community-wide:not(.preview-tools) .page{padding-bottom:calc(var(--communit
 .lg-round-actions[hidden],.lg-timing-status:empty{display:none}
 .lg-round-actions input{width:9rem}
 .lg-timing-status{color:var(--muted)}
+
+/* Keep account shortcuts above the post history when the profile collapses to one column. */
+.profile-layout .assistant-shortcut,.assistant-binding .btn { min-height:42px; white-space:normal; }
+.profile-layout .assistant-shortcut { width:100%; }
+.profile-layout .assistant-shortcut:hover { color:var(--surface); }
+.assistant-binding { margin-bottom:16px; overflow-wrap:anywhere; }
+.assistant-binding .between { gap:10px; }
+#assistant-panel { margin-top:14px; padding-top:14px; border-top:1px solid var(--border); line-height:1.65; }
+#assistant-panel [data-assistant-state] { display:grid; gap:10px; grid-template-columns:minmax(0,1fr); }
+#assistant-panel .info-pairs { margin:0; grid-template-columns:6em minmax(0,1fr); gap:4px 10px; }
+#assistant-panel .info-pairs dd { font-weight:600; font-size:15px; }
+#assistant-panel label,.assistant-actions { display:flex; align-items:center; gap:10px; }
+#assistant-panel label { min-height:44px; cursor:pointer; padding:6px 10px; border-radius:8px; background:var(--soft); }
+#assistant-panel input[type=checkbox] { flex:none; width:18px; height:18px; accent-color:var(--green); }
+#assistant-panel select { width:auto; font-size:16px; }
+#assistant-panel code { background:var(--soft); padding:10px; border-radius:8px; font-size:14px; user-select:all; -webkit-user-select:all; }
+#assistant-panel [role=alert] { color:var(--danger); margin-bottom:10px; }
+#assistant-panel [data-assistant-notice]:empty { display:none; }
+.assistant-actions { flex-wrap:wrap; }
+.assistant-actions .textlink { padding-block:10px; }
+@media(max-width:1050px) {
+  .profile-layout .profile-main { display:contents; }
+  .profile-layout .prod-user-card { order:-2; }
+  .profile-layout>aside.stack { order:-1; grid-template-columns:minmax(0,1fr); }
+  .profile-layout .mini-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-top:12px; }
+  .profile-layout .mini-list li { margin:0; align-items:center; overflow-wrap:anywhere; }
+  .profile-layout .mini-list a { font-size:13px; }
+}
+@media(max-width:540px) {
+  .assistant-binding .btn { flex:1 1 auto; min-height:44px; }
+  #assistant-panel code { width:100%; text-align:center; }
+}
+
+/* A full-height sidebar used to push account actions below the first mobile screen. */
+@media (max-width:767px) {
+  html.compact-account-nav .personal-sidebar {
+    display:flex; flex-wrap:nowrap; align-items:center; gap:4px; max-width:100%; padding:6px 12px;
+    overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; scrollbar-width:thin;
+  }
+  html.compact-account-nav .personal-sidebar .account-menu-group {
+    display:flex; flex-wrap:nowrap; width:max-content; margin:0; padding:0; border:0; flex:none; gap:4px;
+  }
+  html.compact-account-nav .personal-sidebar .account-menu-label { display:none; }
+  html.compact-account-nav .personal-sidebar .account-menu-link { flex:none; min-height:42px; white-space:nowrap; }
+}
