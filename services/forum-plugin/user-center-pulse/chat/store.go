@@ -65,6 +65,15 @@ func contact(ctx context.Context, q queryer, a, b string) error {
 }
 func room(ctx context.Context, tx *sql.Tx, user, id, lock string) (Room, error) {
 	var r Room
+	// active() was checked in this transaction. Only this exact room can be
+	// entered without an invitation; never fall back from a failed member lookup.
+	if id == LobbyID {
+		r.State, r.Since = "active", 1
+		err := tx.QueryRowContext(ctx, `SELECT id,kind,seq,version,updated_at FROM metar_chat_room
+			WHERE pair_key='site:lobby' AND kind='lobby' AND closed=0 `+lock).
+			Scan(&r.ID, &r.Kind, &r.Seq, &r.Version, &r.UpdatedAt)
+		return r, err
+	}
 	err := tx.QueryRowContext(ctx, `SELECT r.id,r.kind,r.title,r.owner_id,r.seq,r.closed,r.updated_at,r.version,m.state,m.since_seq,m.read_seq,m.unread_count FROM metar_chat_room r JOIN metar_chat_member m ON m.room_id=r.id WHERE r.id=? AND m.user_id=? `+lock, id, user).Scan(&r.ID, &r.Kind, &r.Title, &r.OwnerID, &r.Seq, &r.Closed, &r.UpdatedAt, &r.Version, &r.State, &r.Since, &r.Read, &r.Unread)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, ErrForbidden
@@ -89,6 +98,9 @@ func capacity(ctx context.Context, tx *sql.Tx, user string) error {
 	return nil
 }
 func (s *Store) Execute(ctx context.Context, user, key string, c Command) (Result, error) {
+	if c.RoomID == LobbyID && c.Op != "send" && c.Op != "recall" && c.Op != "report" {
+		return Result{}, ErrForbidden
+	}
 	if !keyPattern.MatchString(key) || !validID(user) {
 		return Result{}, ErrInvalid
 	}
@@ -252,14 +264,14 @@ func (s *Store) apply(ctx context.Context, tx *sql.Tx, user string, c Command, n
 		_, err := tx.ExecContext(ctx, `UPDATE metar_chat_report SET status=?,resolution=?,reviewer_id=?,reviewed_at=? WHERE id=?`, c.Body, c.Reason, user, now, c.ReportID)
 		return out, err
 	}
-	if !validID(c.RoomID) {
+	if c.RoomID != LobbyID && !validID(c.RoomID) {
 		return out, ErrInvalid
 	}
 	r, err := room(ctx, tx, user, c.RoomID, "FOR UPDATE")
 	if err != nil {
 		return out, err
 	}
-	out.RoomID = r.ID
+	out.RoomID = c.RoomID
 	if c.Op == "accept" || c.Op == "decline" {
 		if r.State != "invited" || r.Closed {
 			return out, ErrForbidden
@@ -293,6 +305,24 @@ func (s *Store) apply(ctx context.Context, tx *sql.Tx, user string, c Command, n
 		if r.Closed || !validText(c.Body, 4000) {
 			return out, ErrInvalid
 		}
+		if c.RoomID == LobbyID {
+			if !validText(c.Body, 500) {
+				return out, ErrInvalid
+			}
+			// The per-actor lock already covers this window. Replays returned
+			// earlier, and a failed insert rolls the timestamp back as well.
+			var last int64
+			err = tx.QueryRowContext(ctx, `SELECT last_sent FROM metar_chat_lobby_activity WHERE user_id=?`, user).Scan(&last)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return out, err
+			}
+			if err == nil && now-last < 2 {
+				return out, ErrSlowMode
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO metar_chat_lobby_activity(user_id,last_sent) VALUES(?,?) ON DUPLICATE KEY UPDATE last_sent=?`, user, now, now); err != nil {
+				return out, err
+			}
+		}
 		if r.Kind == "direct" {
 			var peer string
 			if err = tx.QueryRowContext(ctx, `SELECT user_id FROM metar_chat_member WHERE room_id=? AND user_id<>?`, r.ID, user).Scan(&peer); err != nil {
@@ -308,6 +338,9 @@ func (s *Store) apply(ctx context.Context, tx *sql.Tx, user string, c Command, n
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE metar_chat_room SET seq=?,updated_at=?,version=version+1 WHERE id=?`, out.Seq, now, r.ID); err != nil {
 			return out, err
+		}
+		if c.RoomID == LobbyID {
+			return out, nil // No membership fanout or private unread badge.
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE metar_chat_member SET unread_count=unread_count+1 WHERE room_id=? AND user_id<>? AND state='active'`, r.ID, user); err != nil {
 			return out, err

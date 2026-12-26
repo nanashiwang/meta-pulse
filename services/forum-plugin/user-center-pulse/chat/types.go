@@ -15,9 +15,13 @@ var (
 	ErrConflict    = errors.New("conflict")
 	ErrBlocked     = errors.New("contact_unavailable")
 	ErrLimit       = errors.New("rate_limited")
+	ErrSlowMode    = errors.New("lobby_slow_mode")
 )
 
 const MaxMembers = 50
+
+// LobbyID is a logical address, never a client-supplied database room number.
+const LobbyID = "lobby"
 
 var keyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{8,96}$`)
 
@@ -64,6 +68,7 @@ type Message struct {
 	Removed   bool   `json:"removed"`
 }
 type History struct {
+	Speakers int64     `json:"speakers,omitempty"`
 	Cursor   int64     `json:"cursor"`
 	Room     Room      `json:"room"`
 	Messages []Message `json:"messages"`

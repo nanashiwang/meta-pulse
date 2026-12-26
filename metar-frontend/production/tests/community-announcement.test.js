@@ -12,6 +12,28 @@ function load(name, context) {
 }
 
 const pinned = {id:'9', pin:2, title:'<b>维护通知</b>'};
+test('home waits for the active identity and leaves guests and stale views out of the room',async()=>{
+  for (const mode of ['guest','unactivated','changed','detached','active']) {
+    const node={isConnected:true,innerHTML:''};
+    let resolve, loads=0, mounted=0, recommendations=0;
+    const ctx={document:{querySelector:()=>node},disposeLobby(){},railMediaCleanup:null,
+      mountDiscussionRail(){recommendations++;},navigationSequence:1,identitySequence:1,
+      answer:{token:()=>mode},identityReady:new Promise(done=>{resolve=done;}),
+      refreshTagPanel(){},currentUserState:'ready',currentUser:mode==='guest'?null:{id:'2'},
+      isActiveUser:()=>mode!=='unactivated', getLanguage:()=> 'zh_CN', I:()=>'',esc:x=>x,t:x=>x,
+      config:{answerLoginPath:'/login'},external:x=>x, avatar(){},profileHref(){},questionHref(){},
+      lobbyDraft:{},loadFeatureScript:async()=>{loads++;}, window:{MetarLobby:{mount(){mounted++;}}}};
+    const job=load('mountLobby',ctx)();
+    if(mode==='changed')ctx.identitySequence++;
+    if(mode==='detached')node.isConnected=false;
+    resolve(); await job;
+    assert.equal(mounted,mode==='active'?1:0);
+    assert.equal(loads,mode==='active'?2:0);
+    assert.equal(recommendations,['guest','unactivated'].includes(mode)?1:0);
+    if (mode==='guest')assert.match(node.innerHTML,/login/);
+    if (mode==='unactivated')assert.match(node.innerHTML,/inactive/);
+  }
+});
 function setup(request, node = {hidden:true, isConnected:true, innerHTML:''}) {
   const context = {
     navigationSequence:1, session:'guest', document:{querySelector:() => node},
@@ -61,10 +83,11 @@ test('late notices cannot update a detached view or a later route or session', a
 
 test('renders one awards link before the feed and mounts notices on the unfiltered stream including legacy page links', async () => {
   let query = new URLSearchParams();
+  const requests = [];
   const questionsPage = load('questionsPage', {
     window:{MetarDiscussionStream:require('../src/discussion-stream.js')}, discussionList:()=>'<div class="discussion-list"></div>',
     loadTagDirectory:async () => {}, route:() => ({query}), questionOrders:() => ({active:'active',newest:'newest',unanswered:'unanswered'}),
-    answer:{listQuestions:async () => ({list:[],count:0})}, taxonomy:{scope:() => 'guest',askURL:() => '/questions/ask'},
+    answer:{listQuestions:async args => {requests.push(args);return {list:[],count:0};}}, taxonomy:{scope:() => 'guest',askURL:() => '/questions/ask'},
     navigationCatalogScope:'', config:{answerAskPath:'/questions/ask'}, t:x => x, esc:x => x, I:() => '',
     pageTitle:() => '', footer:() => '', external:() => '', empty:() => '', currentUser:null, tagPanelOpen:false,
     followedRailMarkup:() => '', tagPanelMarkup:() => '',
@@ -82,6 +105,15 @@ test('renders one awards link before the feed and mounts notices on the unfilter
     assert.ok(page.indexOf('class="community-award"') < page.indexOf('data-rail-disclosure'));
   }
   assert.doesNotMatch(filtered, /data-community-announcement/);
+  assert.doesNotMatch(filtered, /data-lobby|data-home-ad|order=featured/);
+  assert.match(home, /data-home-ad="side"[\s\S]*?<section data-lobby/);
+  assert.match(home, /\/latest\?order=featured/);
+  query = new URLSearchParams('order=featured');
+  const featured = await questionsPage();
+  assert.match(featured, /data-order="score" data-tag="feeds"/);
+  assert.match(featured, /data-lobby-home/);
+  await questionsPage('develop');
+  assert.deepEqual(requests.slice(-2).map(o=>[o.order,o.tag,o.pageSize]),[['score','feeds',50],['active','develop',50]]);
   assert.match(paginated, /data-community-announcement/);
   for (const html of [home,filtered,paginated]) assert.doesNotMatch(html, /prod-pager/);
 });

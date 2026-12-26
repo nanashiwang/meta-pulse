@@ -1,4 +1,4 @@
-// Package chat owns private community messages in the Answer database.
+// Package chat owns member-only community messages in the Answer database.
 package chat
 
 import (
@@ -16,6 +16,7 @@ type Store struct {
 func New(db *sql.DB) *Store { return &Store{DB: db, Now: time.Now} }
 
 var schema = []string{
+	`CREATE TABLE IF NOT EXISTS metar_chat_lobby_activity (user_id BIGINT UNSIGNED PRIMARY KEY, last_sent BIGINT NOT NULL, INDEX recent(last_sent)) ENGINE=InnoDB`,
 	`CREATE TABLE IF NOT EXISTS metar_chat_room (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, kind VARCHAR(8) NOT NULL, pair_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NULL UNIQUE, title VARCHAR(80) NOT NULL DEFAULT '', owner_id BIGINT UNSIGNED NOT NULL, seq BIGINT NOT NULL DEFAULT 0, version BIGINT NOT NULL DEFAULT 0, closed BOOLEAN NOT NULL DEFAULT 0, updated_at BIGINT NOT NULL, INDEX updated(updated_at,id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 	`CREATE TABLE IF NOT EXISTS metar_chat_member (room_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL, state VARCHAR(12) NOT NULL, since_seq BIGINT NOT NULL DEFAULT 1, read_seq BIGINT NOT NULL DEFAULT 0, unread_count BIGINT NOT NULL DEFAULT 0, invited_by BIGINT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY(room_id,user_id), INDEX inbox(user_id,state,room_id)) ENGINE=InnoDB`,
 	`CREATE TABLE IF NOT EXISTS metar_chat_message (room_id BIGINT UNSIGNED NOT NULL, seq BIGINT NOT NULL, sender_id BIGINT UNSIGNED NOT NULL, body TEXT NOT NULL, created_at BIGINT NOT NULL, removed BOOLEAN NOT NULL DEFAULT 0, version BIGINT NOT NULL, INDEX changes(room_id,version), PRIMARY KEY(room_id,seq)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
@@ -48,5 +49,9 @@ func (s *Store) Ensure(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	// A reserved, non-numeric key cannot collide with a pair of direct-message IDs.
+	// Initialization is serialized above; no existing room is ever promoted.
+	_, err = conn.ExecContext(ctx, `INSERT INTO metar_chat_room(kind,pair_key,title,owner_id,updated_at)
+		SELECT 'lobby','site:lobby','',0,0 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM metar_chat_room WHERE pair_key='site:lobby')`)
+	return err
 }

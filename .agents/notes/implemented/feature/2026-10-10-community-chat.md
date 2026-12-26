@@ -8,6 +8,8 @@ The global publish button duplicates the feed's new-topic action. Members need p
 
 ## Decision
 
+The [home lobby](2026-12-26-home-lobby.md) reuses these transactions but has its own fixed member-wide access boundary. Numeric private room IDs still require live membership.
+
 Replace the production header publish action with Chat. Extend the existing Answer plugin with a bounded MySQL-backed text messaging module, keeping account/status authority with Answer. Conversation membership, room-local message sequence, read cursors, invitations, blocks and reports live in plugin-owned tables in the Answer backup boundary. Writes use same-origin authenticated requests and stable actor/request keys; concurrent retries return one original result or conflict. All message reads recheck live account and membership, including after removal. No local persistent message/token copies or public SEO projection.
 
 Private rooms are unique per pair. Groups have an owner, explicit invitations, accept/decline, member removal, ownership transfer, leaving and closing. Newly joined/rejoined members see only messages from their join boundary; removed users lose access immediately. Blocked pairs cannot initiate private messages or invitations. Reports disclose only the reported message to live administrators and keep a moderation audit. Finite message, membership, room-creation and send-rate limits bound abuse and storage growth.

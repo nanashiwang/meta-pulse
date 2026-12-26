@@ -80,6 +80,11 @@ class ProductionBuildTest(unittest.TestCase):
             self.assertIn("/metar-assets/app.js", (output / "index.html").read_text(encoding="utf-8"))
             self.assertIn("/metar-assets/favicon.svg", (output / "index.html").read_text(encoding="utf-8"))
             self.assertTrue((output / "assets/favicon.svg").is_file())
+            self.assertTrue((output / "assets/lobby.js").is_file())
+            app = (output / "assets/app.js").read_text(encoding="utf-8")
+            self.assertNotIn("__LOBBY_VERSION__", app)
+            self.assertIn(".lobby-panel", (output / "assets/app.css").read_text(encoding="utf-8"))
+            self.assertNotIn("data-lobby-seq", (output / "index.html").read_text(encoding="utf-8"))
             # The browser icon and visible logo must contain the supplied artwork,
             # not an independently maintained drawing or an external SVG image URL.
             brand = (ROOT / "src/images/brand-logo.jpg").read_bytes()

@@ -99,7 +99,7 @@ func (s *Store) Changes(ctx context.Context, user, id string, version int64) (Hi
 }
 func (s *Store) history(ctx context.Context, user, id string, before, after, version int64) (History, error) {
 	out := History{Messages: []Message{}}
-	if !validID(id) || before < 0 || after < 0 || before > 0 && after > 0 {
+	if (id != LobbyID && !validID(id)) || before < 0 || after < 0 || before > 0 && after > 0 {
 		return out, ErrInvalid
 	}
 	tx, err := s.beginRead(ctx, user)
@@ -116,34 +116,44 @@ func (s *Store) history(ctx context.Context, user, id string, before, after, ver
 	}
 	out.Room = r
 	out.Cursor = r.Version
-	out.Room.Members = []Member{}
-	members, err := tx.QueryContext(ctx, "SELECT u.id,u.username,u.display_name,u.avatar,m.state FROM metar_chat_member m JOIN `user` u ON u.id=m.user_id WHERE m.room_id=? AND m.state IN ('active','invited') ORDER BY m.user_id", id)
-	if err != nil {
-		return out, err
-	}
-	for members.Next() {
-		var m Member
-		if err = members.Scan(&m.ID, &m.Username, &m.Name, &m.Avatar, &m.State); err != nil {
-			members.Close()
+	if id == LobbyID {
+		out.Room.ID = LobbyID
+		if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM metar_chat_lobby_activity WHERE last_sent>?`, s.Now().Unix()-600).Scan(&out.Speakers); err != nil {
 			return out, err
 		}
-		out.Room.Members = append(out.Room.Members, m)
-	}
-	err = members.Err()
-	members.Close()
-	if err != nil {
-		return out, err
-	}
-	if r.Kind == "direct" {
-		for _, m := range out.Room.Members {
-			if m.ID != user {
-				p := m.Person
-				out.Room.Peer = &p
+		if version == r.Version {
+			return out, tx.Commit()
+		}
+	} else {
+		out.Room.Members = []Member{}
+		members, err := tx.QueryContext(ctx, "SELECT u.id,u.username,u.display_name,u.avatar,m.state FROM metar_chat_member m JOIN `user` u ON u.id=m.user_id WHERE m.room_id=? AND m.state IN ('active','invited') ORDER BY m.user_id", id)
+		if err != nil {
+			return out, err
+		}
+		for members.Next() {
+			var m Member
+			if err = members.Scan(&m.ID, &m.Username, &m.Name, &m.Avatar, &m.State); err != nil {
+				members.Close()
+				return out, err
+			}
+			out.Room.Members = append(out.Room.Members, m)
+		}
+		err = members.Err()
+		members.Close()
+		if err != nil {
+			return out, err
+		}
+		if r.Kind == "direct" {
+			for _, m := range out.Room.Members {
+				if m.ID != user {
+					p := m.Person
+					out.Room.Peer = &p
+				}
 			}
 		}
 	}
 	query := "SELECT m.seq,u.id,u.username,u.display_name,u.avatar,m.body,m.created_at,m.removed,m.version FROM metar_chat_message m JOIN `user` u ON u.id=m.sender_id WHERE m.room_id=? AND m.seq>=?"
-	args := []any{id, r.Since}
+	args := []any{r.ID, r.Since}
 	if before > 0 {
 		query += " AND m.seq<?"
 		args = append(args, before)

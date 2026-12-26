@@ -211,4 +211,4 @@ METAR 管理员可在 `/admin/pulse` 配置额度换算、抽奖开关、影子�
 
 实现不得改变 `docs/ARCHITECTURE.md` 定义的系统边界、事实源和工程红线，以及 `docs/COMMUNITY.md` 定义的社区层边界。里程碑、出口标准和外部验收清单见 `docs/IMPLEMENTATION_PLAN.md`。
 
-社区现已支持 [私聊与群组](docs/COMMUNITY.md#社区私聊与群组v0252)：顶部聊天入口、群邀请、未读、撤回及举报，使用 Answer 社区账号，无需绑定 API。消息随 Answer 数据库备份；部署条件与首版范围见社区文档。
+全站列表首页提供[成员公共聊天室](docs/COMMUNITY.md#首页公共聊天室)，可边看帖边聊天。顶部的[私聊与群组](docs/COMMUNITY.md#社区私聊与群组v0252)仍按原会话成员隔离。聊天使用已激活的 Answer 社区账号，无需绑定 API。消息随 Answer 数据库备份。

@@ -194,6 +194,9 @@ func (uc *UserCenter) chatHandler(op string, session func(*gin.Context) (string,
 				status, code = 403, "forbidden"
 			case errors.Is(err, chat.ErrBlocked):
 				status, code = 403, "contact_unavailable"
+			case errors.Is(err, chat.ErrSlowMode):
+				status, code = 429, "lobby_slow_mode"
+				c.Header("Retry-After", "2")
 			case errors.Is(err, chat.ErrLimit):
 				status, code = 429, "rate_limited"
 				c.Header("Retry-After", "60")

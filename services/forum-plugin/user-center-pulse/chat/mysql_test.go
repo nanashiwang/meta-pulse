@@ -30,7 +30,7 @@ func fixture(t *testing.T) *Store {
 	}
 	t.Cleanup(func() { db.Close() })
 	db.SetMaxOpenConns(12)
-	for _, name := range []string{"metar_chat_room", "metar_chat_member", "metar_chat_message", "metar_chat_request", "metar_chat_limit", "metar_chat_block", "metar_chat_report", "user_role_rel", "user"} {
+	for _, name := range []string{"metar_chat_lobby_activity", "metar_chat_room", "metar_chat_member", "metar_chat_message", "metar_chat_request", "metar_chat_limit", "metar_chat_block", "metar_chat_report", "user_role_rel", "user"} {
 		if _, e = db.Exec("DROP TABLE IF EXISTS `" + name + "`"); e != nil {
 			t.Fatal(e)
 		}

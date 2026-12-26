@@ -45,7 +45,7 @@
         const timer = setTimeout(() => finish(true), 5000);
         script.onload = () => finish(!window[globalName]);
         script.onerror = () => finish(true);
-        script.src = `/metar-assets/${name}.js` + ({"home-ads":"?v=__HOME_ADS_VERSION__",awards:"?v=__AWARDS_VERSION__","assistant-binding":"?v=__ASSISTANT_VERSION__"}[name] || "");
+        script.src = `/metar-assets/${name}.js` + ({"home-ads":"?v=__HOME_ADS_VERSION__",awards:"?v=__AWARDS_VERSION__","assistant-binding":"?v=__ASSISTANT_VERSION__",lobby:"?v=__LOBBY_VERSION__"}[name] || "");
         document.head.appendChild(script);
       }).catch(error => { featureScripts.delete(name); throw error; });
       featureScripts.set(name, promise);
@@ -194,7 +194,7 @@
 
   function tagName(tag) { return tag?.display_name || tag?.slug_name || t("话题"); }
 
-  function questionRow(question) {
+  function questionRow(question, withLobby = false) {
     // Answer uses the string "0" when no answer has been accepted.
     // Keep decimal IDs as strings: real IDs can exceed JavaScript's safe integer range.
     const acceptedID = question.accepted_answer_id;
@@ -229,14 +229,15 @@
       </div>
       <div class="discussion-participants">
         ${participants.map(user => publicAuthor(user, `<span title="${esc(displayName(user))}">${avatar(user)}<span class="visually-hidden">${esc(displayName(user))}</span></span>`, 'discussion-avatar')).join('')}
+        ${withLobby === true ? `<button type="button" class="lobby-share" data-lobby-share aria-label="${t('分享到公共聊天室')}">${I('chat','sm')}${t('聊聊')}</button>` : ''}
       </div>
       <div class="discussion-view-count"><strong>${number(Math.max(0, Number(question.view_count) || 0))}</strong><span>${t('浏览')}</span></div>
       ${external(questionHref(question.id || question.question_id), `<strong>${number(replyCount)}</strong><span>${t('回答')}</span>`, 'discussion-reply-count')}
     </article>`;
   }
 
-  function discussionList(list) {
-    return `<div class="discussion-list">${list.map(questionRow).join('')}</div>`;
+  function discussionList(list, withLobby) {
+    return `<div class="discussion-list">${list.map(item => questionRow(item, withLobby)).join('')}</div>`;
   }
 
   function footer() {
@@ -621,7 +622,9 @@
     syncNavigation();
     enhanceTaxonomy();
     mountDiscussionStream(restore);
-    void mountDiscussionRail();
+    const homeRoom = document.querySelector('#view [data-lobby]');
+    if (homeRoom) void mountLobby(homeRoom);
+    else { disposeLobby(); void mountDiscussionRail(); }
     const topAd = document.querySelector('#view [data-home-ad="top"]');
     const sideAd = document.querySelector('#view [data-home-ad="side"]');
     if (topAd || sideAd) loadFeatureScript('home-ads','MetarAds').then(() => window.MetarAds.mountSlots([topAd,sideAd],answer)).catch(() => {});
@@ -781,8 +784,9 @@
     if (tagDirectory && tagDirectoryScope === scope) return tagDirectory;
     const [catalogResult, followingResult] = await Promise.allSettled([
       taxonomy.catalog(answer),
-      currentUser ? answer.request('/tags/following') : Promise.resolve([]),
+      currentUser || answer.token() ? answer.request('/tags/following') : Promise.resolve([]),
     ]);
+    if (scope !== taxonomy.scope(answer)) return;
     const catalog = catalogResult.status === 'fulfilled' ? catalogResult.value : {};
     const following = followingResult.status === 'fulfilled' && Array.isArray(followingResult.value) ? followingResult.value : [];
     tagDirectory = {
@@ -888,6 +892,45 @@
   }
 
   let railMediaCleanup = null;
+  let lobby = null, lobbyDraft = {};
+  function disposeLobby() {
+    lobby?.dispose();
+    lobby = null;
+  }
+  async function mountLobby(node = document.querySelector('#view [data-lobby]')) {
+    disposeLobby();
+    railMediaCleanup?.();
+    railMediaCleanup = null;
+    if (!node) return mountDiscussionRail();
+    const sequence = navigationSequence, identity = identitySequence, token = answer.token();
+    const current = () => node.isConnected && sequence === navigationSequence && identity === identitySequence && token === answer.token();
+    let loaded = false;
+    const recommendations = () => {
+      if (loaded || !current()) return;
+      loaded = true;
+      void mountDiscussionRail();
+    };
+    const notice = body => {
+      recommendations();
+      node.innerHTML = `<div class="lobby-gate">${I('chat')}<strong>${t('公共聊天室')}</strong>${body}</div>`;
+    };
+    try {
+      await identityReady;
+      if (!current()) return;
+      refreshTagPanel();
+      if (currentUserState === 'unavailable') throw new Error('identity unavailable');
+      if (!currentUser) return notice(external(config.answerLoginPath, t('登录后参与聊天'), 'textlink'));
+      if (!isActiveUser(currentUser)) return notice(external('/users/login?status=inactive',t('激活账号后参与聊天'),'textlink'));
+      await Promise.all([loadFeatureScript('chat','MetarChat'), loadFeatureScript('lobby','MetarLobby')]);
+      if (!current()) return;
+      lobby = window.MetarLobby.mount(node, {
+        chat:window.MetarChat, api:answer, user:String(currentUser.id), current, draft:lobbyDraft,
+        english:getLanguage()==='en_US', avatar, esc, profileHref, questionHref, icon:I, recommendations,
+      });
+    } catch (_) {
+      if (current()) notice(`<span>${t('聊天室暂时无法加载')}</span><button class="btn small" type="button" data-action="retry-lobby">${t('重试')}</button>`);
+    }
+  }
   async function mountDiscussionRail() {
     railMediaCleanup?.();
     railMediaCleanup = null;
@@ -927,7 +970,7 @@
     const restorePage = restore && saved?.key === key && saved.language === getLanguage() && Number.isSafeInteger(saved.nextPage) && saved.nextPage >= 6 ? saved.nextPage : 6;
     if (!restore) history.replaceState({...history.state, metarDiscussion:{key, language:getLanguage(), nextPage:Number(node.dataset.nextPage)}}, '', location.href);
     discussionStream = window.MetarDiscussionStream.mount(node, {
-      request: options => answer.listQuestions(options), row:questionRow, t, restorePage,
+      request: options => answer.listQuestions(options), row:item => questionRow(item, isHomePath()), t, restorePage,
       onProgress: (nextPage, restoring) => {
         history.replaceState({...history.state, metarDiscussion:{key, language:getLanguage(), nextPage}}, '', location.href);
         if (restoring && restore) window.scrollTo({top:restore.y, left:restore.x, behavior:'auto'});
@@ -942,8 +985,11 @@
     const { query } = route();
     const requested = query.get('order') || 'active';
     const orders = questionOrders();
+    if (!tag) orders.featured = t('精选');
     const order = Object.prototype.hasOwnProperty.call(orders, requested) ? requested : 'active';
-    const result = await answer.listQuestions({ page:1, pageSize:50, order, tag });
+    // Keep the first batch and the infinite stream on the same Answer filter.
+    const filter = order === 'featured' ? {order:'score',tag:'feeds'} : {order,tag};
+    const result = await answer.listQuestions({ page:1, pageSize:50, ...filter });
     const stream = window.MetarDiscussionStream.batch(result, 0, 50);
     const catalog = navigationCatalogScope === taxonomy.scope(answer) ? navigationCatalog : null;
     const list = stream.list;
@@ -951,8 +997,11 @@
     const title = tag || t("最新话题");
     const askPath = tag ? taxonomy.askURL(config.answerAskPath, tag) : config.answerAskPath;
     const tab = value => link(`${base}?order=${value}`, `<span${order === value ? ' aria-current="page"' : ''}>${esc(orders[value])}</span>`, `discussion-tab ${order === value ? 'active' : ''}`);
-    const tabs = ['active','newest','unanswered'].map(tab).join('') + `<details class="discussion-more"><summary>${esc(['hot','score'].includes(order) ? orders[order] : t('更多'))}</summary><div>${['hot','score'].map(tab).join('')}${link('/topics?view=tags',t('标签'))}</div></details>`;
-    return `<section class="community-discussions">
+    const following = `<details class="discussion-more home-following"><summary>${t('我的关注')}</summary><div>
+      <div data-rail-tags>${followedRailMarkup()}</div><button type="button" class="rail-edit" data-action="toggle-tags" aria-controls="tag-panel" aria-expanded="${tagPanelOpen}">${t('编辑')}</button>
+    </div></details>`;
+    const tabs = ['active','newest','unanswered'].map(tab).join('') + (!tag ? tab('featured') + following : '') + `<details class="discussion-more"><summary>${esc(['hot','score'].includes(order) ? orders[order] : t('更多'))}</summary><div>${['hot','score'].map(tab).join('')}${link('/topics?view=tags',t('标签'))}</div></details>`;
+    return `<section class="community-discussions"${tag ? '' : ' data-lobby-home'}>
       ${pageTitle(title)}
       <div data-tag-shortcuts><p class="muted">${t('正在加载…')}</p></div>
       ${!tag ? '<div data-community-announcement hidden></div><div data-home-ad="top" hidden></div>' : ''}
@@ -960,13 +1009,15 @@
         ${link('/awards', `<span class="community-award-icon">${I('trophy')}</span><span class="community-award-copy"><small>${t('社区活动')}</small><strong>${t('优秀内容评选')}</strong></span>${I('arrow', 'sm')}`, 'community-award')}
         <div class="community-feed">
           <div class="discussion-toolbar"><nav class="discussion-tabs" aria-label="${t('话题筛选')}">${tabs}</nav>${external(askPath, I('plus', 'sm') + t('新建话题'), 'btn primary')}</div>
-          <div data-discussion-stream data-next-page="6" data-done="${stream.done}" data-order="${esc(order)}" data-tag="${esc(tag)}">
-            ${discussionList(list)}
+          <div data-discussion-stream data-next-page="6" data-done="${stream.done}" data-order="${esc(filter.order)}" data-tag="${esc(filter.tag)}">
+            ${discussionList(list, !tag)}
             ${!list.length ? empty(order === 'unanswered' ? t("暂时没有待回答问题") : t("当前筛选没有内容"), t("可以调整筛选，或发起一个新问题。"), external(askPath, t("发起提问"), 'btn primary'), 'chat') : ''}
             <div class="discussion-stream-tail" data-stream-tail${!list.length ? ' hidden' : ''}><span role="status" aria-live="polite"></span><button type="button" class="btn small" hidden>${t('加载更多')}</button></div>
           </div>
         </div>
-        <aside class="community-rail" data-discussion-rail aria-label="${t('社区侧栏')}">${!tag ? '<div data-home-ad="side" hidden></div>' : ''}<details data-rail-disclosure open><summary class="rail-mobile-summary">${t('社区推荐')}</summary><div class="rail-disclosure-content">
+        <aside class="community-rail" data-discussion-rail aria-label="${t('社区侧栏')}">
+          ${!tag ? `<div data-home-ad="side" hidden></div><section data-lobby aria-label="${t('公共聊天室')}"><div class="lobby-gate">${I('chat')}<strong>${t('公共聊天室')}</strong><span>${t('正在加载…')}</span></div></section>` : ''}
+          <details data-rail-disclosure open><summary class="rail-mobile-summary">${t('社区推荐')}</summary><div class="rail-disclosure-content">
           <section class="rail-card"><div class="rail-head"><h2>${t('等你来回答')}</h2></div><div data-rail-content="unanswered" aria-live="polite"><p class="rail-content-state">${t('正在加载…')}</p></div></section>
           <details class="rail-card rail-curated"><summary>${t('精选阅读')}</summary><div data-rail-content="featured" aria-live="polite"><p class="rail-content-state">${t('正在加载…')}</p></div></details>
           <section class="rail-card" data-followed-card${currentUser && tagDirectory?.followed?.size ? '' : ' hidden'}>
@@ -974,8 +1025,8 @@
             <div data-rail-tags>${followedRailMarkup()}</div>
           </section>
           <p class="rail-guidelines">${link('/guidelines', t('《社区准则》'))} · ${link('/topics?view=tags',t('标签'))}</p>
-          <div class="tag-panel" id="tag-panel" data-tag-panel${tagPanelOpen ? '' : ' hidden'}>${tagPanelMarkup()}</div>
-        </div></details></aside>
+        </div></details>
+        <div class="tag-panel" id="tag-panel" data-tag-panel${tagPanelOpen ? '' : ' hidden'}>${tagPanelMarkup()}</div></aside>
       </div>
     </section>${footer()}`;
   }
@@ -2013,7 +2064,7 @@
     finally { chatUnreadBusy = false; if (!document.hidden) chatUnreadTimer = setTimeout(refreshChatUnread, 30000); }
   }
   document.addEventListener('visibilitychange', () => { clearTimeout(chatUnreadTimer); if (!document.hidden) refreshChatUnread(); });
-  window.addEventListener('pagehide', () => { clearTimeout(chatUnreadTimer); chatView?.dispose(); });
+  window.addEventListener('pagehide', () => { clearTimeout(chatUnreadTimer); chatView?.dispose(); disposeLobby(); });
 
   function closeMobileMenu() {
     window.MetarSidebar?.closeMobile();
@@ -2042,6 +2093,7 @@
     personalNativeView = null;
     personalLeaveApproved = false;
     chatView?.dispose();
+    disposeLobby();
     dropGift();
     memberView?.dispose();
     marketplaceView?.dispose();
@@ -2060,6 +2112,10 @@
       pendingListTransition = null;
       document.getElementById('view-refresh-message')?.remove();
       mountDiscussionStream(restore);
+      void mountLobby();
+      if (!tagDirectory) void loadTagDirectory().then(() => {
+        if (sequence === navigationSequence && session === answer.token()) refreshTagPanel();
+      });
       app.setAttribute('aria-busy', 'false');
       window.scrollTo({top:restore.y, left:restore.x, behavior:'auto'});
       return;
@@ -2101,6 +2157,7 @@
       if (sequence !== navigationSequence) return;
       clearTimeout(navigationNoticeTimer);
       if (retain && ![401, 403].includes(error?.status)) {
+        void mountLobby();
         app.setAttribute('aria-busy', 'false');
         refreshMessage(true, switchingLists);
       } else {
@@ -2129,6 +2186,9 @@
   }
 
   function initializeIdentity() {
+    disposeLobby();
+    lobbyDraft = {};
+    tagDirectory = null;
     closeTaxonomy(false);
     navigationCatalog = null; navigationCatalogScope = null;
     document.querySelectorAll('[data-taxonomy-inline]').forEach(node => updateTaxonomyInline(node, taxonomy.inlineItems(null, node.dataset.taxonomyInline)));
@@ -2212,11 +2272,18 @@
     if (!event.target.closest('.account-menu')) closeAccountMenu();
     else if (event.target.closest('a')) closeAccountMenu();
     if (!event.target.closest('.topnav-menu') || event.target.closest('.topnav-menu a')) closeToolsMenu();
+    if (!event.target.closest('.home-following')) document.querySelector('.home-following[open]')?.removeAttribute('open');
     const leaving = event.target.closest('a[href]');
     if (personalNativeView && leaving && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && !leaving.target && !leaving.hasAttribute('download') && !leaving.getAttribute('href').startsWith('#') && !personalNativeView.confirmLeave()) { event.preventDefault(); return; }
     if (router.follow(event)) { navigate(); return; }
     if (event.defaultPrevented) { closeMobileMenu(); return; }
     const growthButton = event.target.closest('[data-growth]');
+    const share = event.target.closest('[data-lobby-share]');
+    if (share && lobby) {
+      const row = share.closest('[data-question-id]');
+      lobby.share(row.dataset.questionId, row.querySelector('.discussion-title h3')?.textContent || '');
+      return;
+    }
     if (growthButton?.dataset.growth) { event.preventDefault(); growth?.click(growthButton, navigate); return; }
     const followButton = event.target.closest('[data-tag-follow]');
     if (followButton) { event.preventDefault(); toggleTagFollow(followButton); return; }
@@ -2251,6 +2318,7 @@
       document.getElementById(action)?.showModal();
     }
     if (action === 'retry-identity') { initializeIdentity(); refreshChrome(); navigate(); }
+    if (action === 'retry-lobby') { initializeIdentity(); refreshChrome(); navigate(); }
   });
 
   document.addEventListener('input', (event) => {
@@ -2267,6 +2335,7 @@
       search?.focus();
     }
     if (event.key === 'Escape' && taxonomyDrawer) return;
+    if (event.key === 'Escape') document.querySelector('.home-following[open]')?.removeAttribute('open');
     if (event.key === 'Escape') { closeMobileMenu(); closeAccountMenu(true); closeToolsMenu(true); }
   });
 

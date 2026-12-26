@@ -2,6 +2,15 @@
 'use strict';
 (() => {
   const EN = Object.freeze({
+    "公共聊天室": "Community chat",
+    "重试": "Retry",
+    "登录后参与聊天": "Sign in to chat",
+    "激活账号后参与聊天": "Activate your account to chat",
+    "聊天室暂时无法加载": "Chat is temporarily unavailable",
+    "聊聊": "Discuss",
+    "分享到公共聊天室": "Share in community chat",
+    "精选": "Featured",
+    "我的关注": "Following",
     "本次未获得抽奖券": "No draw tickets this time",
     "本轮奖励已领取": "This round’s reward has been claimed",
     "当前暂无可领取的赠礼": "No gift is available to claim",

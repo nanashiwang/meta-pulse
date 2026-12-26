@@ -82,6 +82,7 @@ def build(output: Path, config_path: Path) -> None:
         "growth-presentation": (ROOT.parents[1] / "services/forum-plugin/user-center-pulse/growth-presentation.js").read_text(encoding="utf-8"),
         "growth": (ROOT / "src/growth.js").read_text(encoding="utf-8"),
         "chat": (ROOT / "src/chat.js").read_text(encoding="utf-8"),
+        "lobby": (ROOT / "src/lobby.js").read_text(encoding="utf-8"),
         "member-pages": (ROOT / "src/member-pages.js").read_text(encoding="utf-8"),
         "drafts-store": (ROOT.parents[1] / "services/forum-plugin/user-center-pulse/drafts-store.js").read_text(encoding="utf-8"),
         "personal-workspace": (ROOT / "src/personal-workspace.js").read_text(encoding="utf-8"),
@@ -114,6 +115,7 @@ def build(output: Path, config_path: Path) -> None:
 
     base_css = (PROTOTYPE_ROOT / "src/styles.css").read_text(encoding="utf-8")
     production_css = (ROOT / "src/styles.css").read_text(encoding="utf-8")
+    production_css += "\n" + (ROOT / "src/lobby.css").read_text(encoding="utf-8")
     back_button_css = (ROOT.parents[1] / "services/forum-plugin/user-center-pulse/back-button.css").read_text(encoding="utf-8")
     tokens = (PROTOTYPE_ROOT / "shared/theme-tokens.css").read_text(encoding="utf-8")
     (assets / "app.css").write_text(f"{base_css}\n{tokens}\n{production_css}\n{back_button_css}\n", encoding="utf-8")
@@ -143,6 +145,7 @@ def build(output: Path, config_path: Path) -> None:
     (assets / "growth-presentation.js").write_text(sources["growth-presentation"], encoding="utf-8")
     (assets / "growth.js").write_text(sources["growth"], encoding="utf-8")
     (assets / "chat.js").write_text(sources["chat"], encoding="utf-8")
+    (assets / "lobby.js").write_text(sources["lobby"], encoding="utf-8")
     shutil.copyfile(ROOT / "src/limited-gifts.js", assets / "limited-gifts.js")
     (assets / "member-pages.js").write_text(sources["member-pages"], encoding="utf-8")
     (assets / "drafts-store.js").write_text(sources["drafts-store"], encoding="utf-8")
@@ -156,6 +159,7 @@ def build(output: Path, config_path: Path) -> None:
     assistant_version = hashlib.sha256(sources["assistant-binding"].encode()).hexdigest()[:16]
     app = sources["app"].replace("__HOME_ADS_VERSION__", ads_version).replace("__AWARDS_VERSION__", awards_version)
     app = app.replace("__ASSISTANT_VERSION__", assistant_version)
+    app = app.replace("__LOBBY_VERSION__", hashlib.sha256(sources["lobby"].encode()).hexdigest()[:16])
     (assets / "app.js").write_text(app, encoding="utf-8")
     (assets / "pulse-feed.js").write_text(sources["pulse-feed"], encoding="utf-8")
     (assets / "pulse-core.js").write_text(sources["pulse-core"], encoding="utf-8")
