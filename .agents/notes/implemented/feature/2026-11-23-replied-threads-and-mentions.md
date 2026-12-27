@@ -25,3 +25,7 @@ Status: implemented
 ## Consequences
 
 列表查询 Answer 的现有内容，不新增记录表。提及只限评论与回复，单条最多提醒五位，用户自身不发提醒。
+
+## [社区讨论联动](2026-12-27-linked-discussions.md)
+
+原生评论和提及仍由 Answer 负责，大厅的回复和提及另按关联话题处理。

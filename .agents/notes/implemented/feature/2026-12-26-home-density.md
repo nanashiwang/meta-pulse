@@ -26,3 +26,7 @@ Status: implemented
 ## Verification
 
 设置 `METAR_PLAYWRIGHT` 指向本地 Playwright 模块，在 `metar-frontend/production` 运行 `node --test tests/home-v2.test.js tests/lobby.test.js tests/tag-shortcuts.test.js tests/discussion-stream.test.js`。浏览器夹具使用真实模板和合成数据，拦截全部网络请求。含双广告位、公告与聊天室时，默认手机布局在 375×667 和 390×844 分别显示 2 和 4 条完整示例帖；另测长标题、长分类、大计数、明暗中英文、13 项菜单键盘末项和焦点恢复、分享与折叠、标签编辑、非法封面、追加及重挂载。结果不代表任意用户内容的固定条数或线上验收。
+
+## [社区讨论联动](2026-12-27-linked-discussions.md)
+
+两种密度均显示单独的评论计数；只在丰富模式显示最新一条公开评论摘要。

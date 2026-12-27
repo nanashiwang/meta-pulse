@@ -16,6 +16,11 @@ type Store struct {
 func New(db *sql.DB) *Store { return &Store{DB: db, Now: time.Now} }
 
 var schema = []string{
+	`CREATE TABLE IF NOT EXISTS metar_chat_topic (room_id BIGINT UNSIGNED NOT NULL, seq BIGINT NOT NULL, question_id BIGINT UNSIGNED NOT NULL, reply_to BIGINT NOT NULL DEFAULT 0, legacy BOOLEAN NOT NULL DEFAULT 0, PRIMARY KEY(room_id,seq), INDEX topic(question_id,room_id,seq)) ENGINE=InnoDB`,
+	`CREATE TABLE IF NOT EXISTS metar_chat_topic_import (room_id BIGINT UNSIGNED PRIMARY KEY, last_seq BIGINT NOT NULL, through_seq BIGINT NOT NULL) ENGINE=InnoDB`,
+	`CREATE TABLE IF NOT EXISTS metar_chat_topic_watch (user_id BIGINT UNSIGNED NOT NULL, question_id BIGINT UNSIGNED NOT NULL, since_seq BIGINT NOT NULL, PRIMARY KEY(user_id,question_id)) ENGINE=InnoDB`,
+	`CREATE TABLE IF NOT EXISTS metar_chat_topic_notice (user_id BIGINT UNSIGNED NOT NULL, room_id BIGINT UNSIGNED NOT NULL, seq BIGINT NOT NULL, kind VARCHAR(10) NOT NULL, PRIMARY KEY(user_id,room_id,seq)) ENGINE=InnoDB`,
+	`CREATE TABLE IF NOT EXISTS metar_chat_topic_read (user_id BIGINT UNSIGNED NOT NULL, question_id BIGINT UNSIGNED NOT NULL, read_seq BIGINT NOT NULL, PRIMARY KEY(user_id,question_id)) ENGINE=InnoDB`,
 	`CREATE TABLE IF NOT EXISTS metar_chat_lobby_activity (user_id BIGINT UNSIGNED PRIMARY KEY, last_sent BIGINT NOT NULL, INDEX recent(last_sent)) ENGINE=InnoDB`,
 	`CREATE TABLE IF NOT EXISTS metar_chat_room (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, kind VARCHAR(8) NOT NULL, pair_key VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin NULL UNIQUE, title VARCHAR(80) NOT NULL DEFAULT '', owner_id BIGINT UNSIGNED NOT NULL, seq BIGINT NOT NULL DEFAULT 0, version BIGINT NOT NULL DEFAULT 0, closed BOOLEAN NOT NULL DEFAULT 0, updated_at BIGINT NOT NULL, INDEX updated(updated_at,id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 	`CREATE TABLE IF NOT EXISTS metar_chat_member (room_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL, state VARCHAR(12) NOT NULL, since_seq BIGINT NOT NULL DEFAULT 1, read_seq BIGINT NOT NULL DEFAULT 0, unread_count BIGINT NOT NULL DEFAULT 0, invited_by BIGINT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY(room_id,user_id), INDEX inbox(user_id,state,room_id)) ENGINE=InnoDB`,
@@ -53,5 +58,10 @@ func (s *Store) Ensure(ctx context.Context) error {
 	// Initialization is serialized above; no existing room is ever promoted.
 	_, err = conn.ExecContext(ctx, `INSERT INTO metar_chat_room(kind,pair_key,title,owner_id,updated_at)
 		SELECT 'lobby','site:lobby','',0,0 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM metar_chat_room WHERE pair_key='site:lobby')`)
+	if err != nil {
+		return err
+	}
+	// Bound the legacy scan at first migration. Future plain text is never an association.
+	_, err = conn.ExecContext(ctx, `INSERT IGNORE INTO metar_chat_topic_import (room_id,last_seq,through_seq) SELECT id,0,seq FROM metar_chat_room WHERE kind='lobby' AND pair_key='site:lobby'`)
 	return err
 }

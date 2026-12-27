@@ -38,11 +38,11 @@ async function fixture(browser, {width = 375, height = 667, english = false, dar
   // Use the actual first-batch, native post, toolbar, header and bottom-nav markup.
   await page.addScriptTag({content:`
     ${shell.slice(shell.indexOf('  const ICONS ='),shell.indexOf('  function safeExternalUrl'))}
-    ${shell.slice(shell.indexOf('  const link = (path,'),shell.indexOf('  const time = (value)'))}
+    ${shell.slice(shell.indexOf('  const link = (path,'),shell.indexOf('  const { questionHref,'))}
     ${shell.slice(shell.indexOf('  const { questionHref,'),shell.indexOf('  function tagName('))}
     ${['questionRow','discussionList','tagName','questionsPage','announcementLink','topbar','languageControl','toolsMenu','accountMenu','mobileBottom'].map(template).join('\n')}
     const {t,getLanguage,locale} = MetarI18n, avatar = MetarAvatars.markup;
-    const questionOrders = () => ({active:t('最近活跃'),newest:t('最新发布'),hot:t('热门'),score:t('高赞'),unanswered:t('待回答')});
+    ${shell.match(/^  const questionOrders = .+$/m)[0]}
     const config = {siteName:'METAR',answerAskPath:'/questions/ask',answerLoginPath:'/login',answerRegisterPath:'/register'};
     const route = () => ({path:'/latest',query:new URLSearchParams()}), isHomePath=()=>true, TOOLS=[];
     const routeMatchesNavigation = (path,query,url) => path === url, isCommunityAdministrator=()=>false;
@@ -81,7 +81,7 @@ async function fixture(browser, {width = 375, height = 667, english = false, dar
     if (node && !guest) {
       const draft = {};
       const chat = {Client:class {
-        async get() { window.reads++; return {room:{kind:'lobby'},cursor:1,speakers:3,messages:[{seq:1,created_at:1,sender:{id:'1',username:'Lin'},body:'周末好！'}]}; }
+        async get(op,params) { window.reads++; return {room:{kind:'lobby'},topic:params?.question_id?{title:'Example',count:1,speakers:1}:undefined,cursor:1,speakers:3,messages:[{seq:1,created_at:1,sender:{id:'1',username:'Lin'},body:'周末好！'}]}; }
       },mergeMessages:(_,rows)=>rows};
       window.mountRoom = () => MetarLobby.mount(node,{chat,api:{},user:'7',draft,current:()=>true,english,avatar,esc,profileHref,questionHref,icon:I,recommendations(){}});
       window.room = mountRoom();

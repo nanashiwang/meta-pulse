@@ -178,6 +178,7 @@ def build(output: Path, config_path: Path, verify: bool = False) -> None:
     (assets / "growth-presentation.js").write_text(sources["growth-presentation"], encoding="utf-8")
     (assets / "growth.js").write_text(sources["growth"], encoding="utf-8")
     (assets / "chat.js").write_text(sources["chat"], encoding="utf-8")
+    shutil.copyfile(ROOT / 'src/notices.js', assets / 'notices.js')
     (assets / "lobby.js").write_text(sources["lobby"], encoding="utf-8")
     shutil.copyfile(ROOT / "src/limited-gifts.js", assets / "limited-gifts.js")
     (assets / "member-pages.js").write_text(sources["member-pages"], encoding="utf-8")

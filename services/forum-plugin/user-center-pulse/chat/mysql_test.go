@@ -30,12 +30,13 @@ func fixture(t *testing.T) *Store {
 	}
 	t.Cleanup(func() { db.Close() })
 	db.SetMaxOpenConns(12)
-	for _, name := range []string{"metar_chat_lobby_activity", "metar_chat_room", "metar_chat_member", "metar_chat_message", "metar_chat_request", "metar_chat_limit", "metar_chat_block", "metar_chat_report", "user_role_rel", "user"} {
+	for _, name := range []string{"metar_chat_topic_read", "metar_chat_topic_watch", "metar_chat_topic_notice", "metar_chat_topic_import", "metar_chat_topic", "question", "metar_chat_lobby_activity", "metar_chat_room", "metar_chat_member", "metar_chat_message", "metar_chat_request", "metar_chat_limit", "metar_chat_block", "metar_chat_report", "user_role_rel", "user"} {
 		if _, e = db.Exec("DROP TABLE IF EXISTS `" + name + "`"); e != nil {
 			t.Fatal(e)
 		}
 	}
 	for _, q := range []string{
+		"CREATE TABLE question(id BIGINT PRIMARY KEY, user_id BIGINT NOT NULL, title VARCHAR(255),status INT,`show` INT)",
 		"CREATE TABLE `user`(id BIGINT PRIMARY KEY,username VARCHAR(50),display_name VARCHAR(30),avatar VARCHAR(1024),status INT,mail_status INT) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
 		"CREATE TABLE user_role_rel(user_id BIGINT,role_id INT)",
 		"INSERT INTO `user` VALUES(1,'admin','管理员','',1,1),(2,'alice','甲','',1,1),(3,'bob','乙','',1,1),(4,'carol','丙','',1,1),(5,'inactive','未激活','',1,2),(6,'blocked','已封禁','',2,1)",

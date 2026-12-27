@@ -26,7 +26,7 @@
   }
   function href(slug, order = 'active', kind = '') {
     const base = slug ? '/topic/' + encodeURIComponent(slug) : '/latest';
-    const allowed = ['active','newest','hot','score','unanswered','help'];
+    const allowed = ['active','newest','recent','hot','score','unanswered','help'];
     if (!slug) allowed.push('featured');
     const params = new URLSearchParams({order:allowed.includes(order) ? order : 'active'});
     if (kind && order !== 'help' && order !== 'featured') params.set('kind',kind);

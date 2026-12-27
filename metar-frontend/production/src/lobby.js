@@ -60,6 +60,8 @@
     const pref = foldPreference(user);
     const events = new AbortController();
     const listen = (target, name, fn, options) => target.addEventListener(name, fn, {...options, signal:events.signal});
+    let view = 0;
+    const topicParams = () => draft.topic ? {question_id:draft.topic.id} : {};
     let folded = false, timer = 0, frame = 0, busy = false, refreshPending = false;
     let messages = [], cursor = null, more = false, delay = 3000, unseen = 0, sending = false, quiet = 0;
     let menu = 0, reporting = 0, loadingOlder = false, actionBusy = false;
@@ -70,12 +72,13 @@
         ${button('expand',t('在大窗口中打开聊天室','Open chat in a larger window'),icon('external','sm') + `<span>${t('大窗口','Enlarge')}</span>`)}
         ${button('fold',t('收起','Collapse'))}${button('close',t('返回首页','Back to feed'),icon('close'))}</div>
       <div class="lobby-content" id="home-lobby-content">
+        <div class="lobby-topic" hidden>${button('all',t('全部聊天','All chat'),'← '+t('全部聊天','All chat'))}<a></a>${button('watch',t('订阅','Subscribe'))}</div>
         <div class="lobby-status" role="status">${t('正在连接…','Connecting…')}</div>
         <div class="lobby-transcript" role="region" aria-label="${t('聊天记录','Messages')}" tabindex="0">
           ${button('older',t('加载更早的消息','Earlier messages'))}<div class="lobby-messages"></div>
         </div>
         ${button('latest',t('回到最新','Jump to latest'))}
-        <div class="lobby-tools" hidden><span></span>${button('reply',t('回复','Reply'))}${button('report',t('举报','Report'))}${button('recall',t('撤回','Recall'))}${button('cancel',t('取消','Cancel'),icon('close','sm'))}</div>
+        <div class="lobby-tools" hidden><span></span><a class="lobby-draft-link" hidden>${t('整理为回答','Draft answer')}</a>${button('reply',t('回复','Reply'))}${button('report',t('举报','Report'))}${button('recall',t('撤回','Recall'))}${button('cancel',t('取消','Cancel'),icon('close','sm'))}</div>
         <form class="lobby-report" hidden><input name="reason" required maxlength="500" placeholder="${t('请填写举报原因','Reason for reporting')}" aria-label="${t('举报原因','Reason')}"><button>${t('确认举报','Report')}</button>${button('cancel',t('取消','Cancel'),icon('close','sm'))}</form>
         <div class="lobby-feedback" role="status"></div>
         <form class="lobby-compose">
@@ -107,8 +110,23 @@
       form.querySelector('[type="submit"]').disabled = locked || cursor === null;
       action('emojis').disabled = locked;
       get('retry').hidden = !draft.pending || sending;
-      get('attachment').hidden = !draft.post;
-      get('attachment').querySelector('span').textContent = draft.post || '';
+      const topic = draft.topic;
+      const bar = get('topic');
+      bar.hidden = !topic;
+      if (topic) {
+        const link = bar.querySelector('a');
+        link.href = questionHref(topic.id);
+        link.textContent = link.title = topic.title || t('查看原帖','Open post');
+        const watch = action('watch');
+        watch.textContent = topic.watching ? t('已订阅','Subscribed') : t('订阅','Subscribe');
+        watch.title = topic.watching ? t('取消订阅','Unsubscribe') : t('接收本帖新聊天提醒','Notify me of new messages about this post');
+        watch.setAttribute('aria-label',watch.title);
+        watch.setAttribute('aria-pressed',String(!!topic.watching));
+        watch.disabled = cursor === null || actionBusy;
+      }
+      get('attachment').hidden = !topic;
+      get('attachment').querySelector('span').textContent = topic ? t('正在讨论：','Discussing: ') + (topic.title || '…') : '';
+      action('all').disabled = locked;
       action('detach').disabled = locked;
     }
     function measure() {
@@ -134,6 +152,7 @@
       const sender = m.sender, name = display(sender), mine = sender.id === user;
       const date = new Date(m.created_at*1000);
       const when = date.toLocaleTimeString(english?'en-US':'zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
+      const reference = m.question_id && !draft.topic ? `<div class="lobby-reference"><a class="lobby-post" href="${esc(questionHref(m.question_id))}">↗ ${esc(m.question_title)}</a><button type="button" data-lobby-action="related">${t('相关讨论','Thread')}</button></div>` : '';
       const color = [...String(sender.id)].reduce((sum,c)=>sum+c.charCodeAt(0),0)%5;
       return `<div class="lobby-message${mine?' is-mine':''}" data-lobby-seq="${m.seq}">
         <a class="lobby-person" href="${esc(profileHref(sender.username))}" title="${esc(name)}" aria-label="${esc(name)}">${avatar(avatarUser(sender))}</a>
@@ -144,14 +163,15 @@
             <time title="${esc(date.toLocaleString())}">${esc(when)}</time>
             ${m.removed?'':button('options',t('消息操作：','Message actions: ')+name,'···')}
           </div>
-          <div class="lobby-body">${m.removed?`<em>${t('已撤回或移除','Message removed')}</em>`:bodyHTML(m.body,esc,questionHref)}</div>
+          <div class="lobby-body">${m.removed?`<em>${t('已撤回或移除','Message removed')}</em>`:reference + (m.question_id ? esc(m.body || t('分享了这篇帖子','Shared this post')) : bodyHTML(m.body,esc,questionHref))}</div>
         </div>
       </div>`;
     }
     function paint(keepBottom, prepend = false) {
       const previous = scroll.scrollHeight, top = scroll.scrollTop;
       older.hidden = !more;
-      list.innerHTML = messages.length ? messages.map(row).join('') : `<p class="lobby-empty">${t('还没有消息，来聊聊吧。','Start the conversation.')}</p>`;
+      const visible = draft.topic ? messages.filter(m=>!m.removed) : messages;
+      list.innerHTML = visible.length ? visible.map(row).join('') : `<p class="lobby-empty">${t('还没有消息，来聊聊吧。','Start the conversation.')}</p>`;
       if (keepBottom) bottom();
       else scroll.scrollTop = top + (prepend ? scroll.scrollHeight - previous : 0);
       if ((menu || reporting) && !messages.some(m=>m.seq===(menu||reporting) && !m.removed)) resetTools();
@@ -178,14 +198,21 @@
       if (!active()) return;
       if (busy) { refreshPending = true; return; }
       busy = true;
+      const revision = view;
       clearTimeout(timer);
       try {
         const first = cursor === null;
-        const data = await client.get('messages', {room_id:room,...(first?{}:{version:cursor})});
-        if (!valid()) return;
-        if (data?.room?.kind !== 'lobby' || !Array.isArray(data.messages) || !Number.isSafeInteger(data.cursor)) throw Error('Unexpected room');
+        const data = await client.get('messages', {room_id:room,...topicParams(),...(first?{}:{version:cursor})});
+        if (!valid() || revision !== view) return;
+        if (data?.room?.kind !== 'lobby' || !Array.isArray(data.messages) || !Number.isSafeInteger(data.cursor) || (draft.topic && !data.topic)) throw Error('Unexpected room');
+        if (draft.topic && data.topic) {
+          Object.assign(draft.topic,{title:data.topic.title, owner:data.topic.owner});
+          if (!actionBusy) draft.topic.watching = data.topic.watching;
+          setCount(draft.topic.id, data.topic.count);
+          compose();
+        }
         const count = Number(data.speakers) || 0;
-        const label = t('全体成员可见','Members only') + (count ? t(` · 近 10 分钟 ${count} 人发言`,` · ${count} active in the last 10 min`) : '');
+        const label = data.topic ? t(`相关聊天 · ${data.topic.count} 条 · ${data.topic.speakers} 人参与`,`Related · ${data.topic.count} messages · ${data.topic.speakers} people`) : t('全体成员可见','Members only') + (count ? t(` · 近 10 分钟 ${count} 人发言`,` · ${count} active in the last 10 min`) : '');
         if (status.textContent !== label) status.textContent = label;
         status.classList.remove('offline');
         const pinned = first || atEnd();
@@ -196,6 +223,9 @@
           // Old redactions should update a loaded row, not create a gap before the oldest page.
           const incoming = data.messages.filter(m=>first || m.seq >= (messages[0]?.seq || 0));
           messages = chat.mergeMessages(messages,incoming);
+          if (incoming.some(m=>m.removed && m.seq===menu)) resetTools();
+          if (incoming.some(m=>m.removed && m.seq===draft.replyTo)) delete draft.replyTo;
+          if (!first && !draft.topic && incoming.some(m=>m.question_id || m.removed)) refreshCounts(true);
           if (pinned && messages.length > 300) { messages=messages.slice(-250); more=true; }
           if (!pinned) {
             unseen += incoming.filter(m=>m.seq>last && !m.removed).length;
@@ -210,7 +240,13 @@
         delay = pollDelay(quiet,engaged);
         if (!first && data.has_more) refreshPending = true;
       } catch(e) {
-        if (!valid() || denied(e)) return;
+        if (!valid() || revision !== view || denied(e)) return;
+        if (draft.topic && e.status===400) {
+          messages=[];cursor=null;more=false;resetTools();draft.topic.title='';paint(true);compose();
+          status.textContent=t('该帖当前不可用，请返回全部聊天。','Post unavailable. Return to all chat.');
+          delay=30000;
+          return;
+        }
         status.textContent=t('聊天连接中断，正在重连…','Disconnected. Reconnecting…');
         status.classList.add('offline');
         delay=Math.min(30000,delay*2);
@@ -222,36 +258,40 @@
     }
     async function earlier() {
       if (!more || !messages.length || loadingOlder) return;
+      const revision = view;
       loadingOlder=older.disabled=true;
       try {
-        const page=await client.get('messages',{room_id:room,before:messages[0].seq});
-        if (!valid() || page.room.kind!=='lobby') return;
+        const page=await client.get('messages',{room_id:room,...topicParams(),before:messages[0].seq});
+        if (!valid() || revision!==view || page.room.kind!=='lobby') return;
         messages=chat.mergeMessages(messages,page.messages);
         more=page.has_more;
         paint(false,true);
       } catch(e) {
-        if (valid() && !denied(e)) feedback.textContent=t('历史消息加载失败，请重试。','Could not load earlier messages.');
+        if (valid() && revision===view && !denied(e)) feedback.textContent=t('历史消息加载失败，请重试。','Could not load earlier messages.');
       } finally { loadingOlder=older.disabled=false; }
     }
     async function send() {
       if (!valid() || sending || cursor===null || folded) return;
-      const body=[input.value.trim(),draft.post].filter(Boolean).join('\n');
+      const body=input.value.trim() || (draft.topic && !draft.replyTo ? t('分享了这篇帖子','Shared this post') : '');
       if (!body || Array.from(body).length>maxLength) {
-        feedback.textContent=t('消息和帖子引用合计限 1–500 字。','Use 1–500 characters including the post.');
+        feedback.textContent=t('请输入 1–500 个字符。','Use 1–500 characters.');
         return;
       }
       // Ambiguous network errors keep the original payload and key, even across list tabs.
-      const pending=draft.pending ||= {body,key:crypto.randomUUID()};
+      const pending=draft.pending ||= {payload:{body,...topicParams(),...(draft.replyTo?{reply_to:draft.replyTo}:{})},key:crypto.randomUUID()};
       sending=true; showEmojis(false); feedback.textContent=''; compose();
       try {
-        await client.command(command('send',{body:pending.body}),pending.key);
+        await client.command(command('send',pending.payload),pending.key);
         if (!valid()) return;
-        if (draft.pending===pending) { delete draft.pending; delete draft.post; draft.text=''; }
+        if (draft.pending===pending) { delete draft.pending; delete draft.replyTo; draft.text=''; }
         input.value='';bottom();schedule(0);
       } catch(e) {
         if (!valid() || denied(e)) return;
         if (e.status>=400 && e.status<500) delete draft.pending;
-        feedback.textContent=failed(e);
+        if (e.status===400 && draft.replyTo) {
+          delete draft.replyTo;
+          feedback.textContent=t('原消息已失效，请确认后重新发送。','Original message unavailable. Review and resend.');
+        } else feedback.textContent=failed(e);
       } finally {
         sending=false;
         if (valid()) {
@@ -275,6 +315,9 @@
       tools.querySelector('span').textContent=display(m.sender);
       action('reply').hidden=action('report').hidden=mine;
       action('recall').hidden=!mine;
+      const link = get('draft-link');
+      link.hidden = !m.question_id || (!mine && !draft.topic?.owner);
+      if (!link.hidden) link.href=questionHref(m.question_id)+'?chatMessage='+m.seq+'&draftChat=1';
       if (mine && Date.now()/1000-m.created_at>121) {
         action('recall').hidden=true;
         feedback.textContent=t('发送后两分钟内可撤回。','Recall is available for two minutes.');
@@ -290,7 +333,7 @@
         if (op==='report') feedback.textContent=t('举报已提交。','Report submitted.');
         schedule(0);
       } catch(e) { if (valid()&&!denied(e)) feedback.textContent=failed(e); }
-      finally { actionBusy=false; }
+      finally { actionBusy=false; if (valid()) compose(); }
     }
     let returnFocus = null;
     function expand() {
@@ -341,13 +384,25 @@
         case 'cancel':resetTools();break;
         case 'recall':moderate('recall',menu);break;
         case 'report':reporting=menu;tools.hidden=true;report.hidden=false;report.elements.reason.focus();break;
+        case 'all': case 'detach': if (!draft.pending) selectTopic();break;
+        case 'watch': toggleWatch();break;
+        case 'related': {
+          const m=messages.find(row=>row.seq===Number(target.closest('[data-lobby-seq]').dataset.lobbySeq));
+          if (m?.question_id && !draft.pending) share(m.question_id,m.question_title);
+          break;
+        }
         case 'reply': {
           if (draft.pending) break;
-          const sender=messages.find(m=>m.seq===menu)?.sender;
-          if (sender) input.value=draft.text='@'+sender.username+' '+input.value;
+          const m=messages.find(row=>row.seq===menu && !row.removed);
+          if (m) {
+            if (m.question_id) {
+              if (!draft.topic) selectTopic(m.question_id,m.question_title);
+              draft.replyTo=m.seq;
+            }
+            input.value=draft.text='@'+m.sender.username+' '+input.value;
+          }
           resetTools();input.focus();break;
         }
-        case 'detach':delete draft.post;compose();break;
         case 'emojis':showEmojis(get('emojis').hidden);break;
         case 'emoji':
           if (!draft.pending) {
@@ -374,17 +429,69 @@
       if (!dialog.open && valid()) setFold(pref.read(mobile.matches));
     });
     function dispose() {
-      events.abort(); observer?.disconnect(); cancelAnimationFrame(frame); clearTimeout(timer);
+      events.abort(); countObserver?.disconnect(); observer?.disconnect(); cancelAnimationFrame(frame); clearTimeout(timer);
       if (dialog.open) dialog.close();
       layout.classList.remove('lobby-open','lobby-enabled');
       node.classList.remove('lobby-folded');node.replaceChildren();
+      home.querySelectorAll('[data-lobby-count]').forEach(label=>{label.textContent='';label.closest('button').setAttribute('aria-label',t('分享到公共聊天室','Share in community chat'));});
       messages=[];
     }
+    function selectTopic(id,title) {
+      if (draft.pending || sending) return;
+      view++; refreshPending=busy; resetTools(); delete draft.replyTo;
+      if (id) draft.topic={id:String(id),title}; else delete draft.topic;
+      messages=[]; more=false; cursor=null; quiet=0; delay=3000;
+      status.textContent=t('正在连接…','Connecting…');
+      paint(true);compose();schedule(0);
+    }
+    async function toggleWatch() {
+      if (!draft.topic || actionBusy) return;
+      const topic=draft.topic;
+      actionBusy=true;compose();
+      try {
+        await client.command(command(topic.watching?'unwatch':'watch',topicParams()));
+        if (valid() && topic===draft.topic) topic.watching=!topic.watching;
+      } catch(e) { if (valid() && !denied(e)) feedback.textContent=failed(e); }
+      finally { actionBusy=false; if (valid()) compose(); }
+    }
+    function setCount(id,count) {
+      if (!postID.test(id)) return;
+      const label = home.querySelector(`[data-question-id="${id}"] [data-lobby-count]`);
+      if (!label) return;
+      label.textContent = count>0 ? String(count) : '';
+      label.closest('button').setAttribute('aria-label', count>0 ? t(`${count} 条相关聊天`,`View ${count} related messages`) : t('分享到公共聊天室','Share in community chat'));
+    }
+    // Counts are member data: never mix them into the public feed cache.
+    const stream=home.querySelector('[data-discussion-stream]');
+    const counted=new WeakSet();
+    let countRequest=0;
+    async function refreshCounts(force=false) {
+      if (!stream || !valid() || !api.request) return;
+      const request=force ? ++countRequest : countRequest;
+      const ids=[];
+      for (const row of stream.querySelectorAll('[data-question-id]')) {
+        if ((!force && counted.has(row)) || !postID.test(row.dataset.questionId)) continue;
+        counted.add(row);ids.push(row.dataset.questionId);
+      }
+      while (ids.length && valid() && request===countRequest) {
+        const batch=ids.splice(0,50);
+        try {
+          const counts=await client.get('topics',{ids:batch.join(',')});
+          if (!valid() || request!==countRequest) return;
+          batch.forEach(id=>setCount(id,counts?.[id] || 0));
+        } catch(e) { if (valid()) denied(e); return; }
+      }
+    }
+    const countObserver = stream && new MutationObserver(records=>{
+      if (records.some(r=>Array.from(r.addedNodes).some(n=>n.nodeType===1))) refreshCounts();
+    });
+    countObserver?.observe(stream,{childList:true,subtree:true});
+    refreshCounts();
     function share(id,title) {
-      if (!valid()) return;
+      if (!valid() || !postID.test(id)) return;
       if (mobile.matches && canExpand) expand();
       else if (folded) setFold(false);
-      if (!draft.pending) draft.post=postLabel(id,title);
+      if (!draft.pending && draft.topic?.id!==String(id)) selectTopic(id,title);
       compose();input.focus();
     }
     layout.classList.add('lobby-enabled');

@@ -49,8 +49,8 @@ const fixture = `
   const wrap=({children})=><>{children}</>;
   export const Link=wrap, ImgViewer=wrap, Comment=wrap, CustomSidebar=none, Pagination=none,
     AnswerHead=none, Alert=none, ContentLoader=none, RelatedQuestions=none, InviteToAnswer=none,
-    WriteAnswer=none, LinkedQuestions=none, BaseUserCard=none, UserCard=none, FormatTime=none,
-    Actions=none, Tag=none, Icon=none, Operate=none, htmlRender=none, following=none, guard={},
+    Trans=none, TextArea=none, Modal=none, DRAFT_ANSWER_STORAGE_KEY="_a_da_", LinkedQuestions=none, BaseUserCard=none, UserCard=none, FormatTime=none,
+    Actions=none, Tag=none, Icon=none, Operate=none, htmlRender=none, following=none, guard={tryNormalLogged:()=>!!window.actor.id},
     formatCount=String, bgFadeOut=none, usePageTags=none, useRenderHtmlPlugin=none,
     usePromptWithUnload=none, useSkeletonControl=empty, useLocation=empty, useQueryRevisions=empty,
     usePageUsers=()=>({setUsers:none}), useCaptchaPlugin=none, handleFormError=none,
@@ -65,7 +65,7 @@ const fixture = `
     BlockQuote=none,Bold=none,Code=none,Heading=none,Help=none,Hr=none,Image=none,Indent=none,Italice=none,
     OL=none,Outdent=none,Table=none,UL=none,File=none,minimalSetup=[],languages=[];
   export class SaveDraft {
-    save=Object.assign(({params})=>{window.saved=params;storageExpires.set('_a_dq_',params)},{cancel:none});
+    save=Object.assign((v)=>{if(v.questionId){window.savedAnswer=v;return;}const {params}=v;window.saved=params;storageExpires.set('_a_dq_',params)},{cancel:none});
     remove(){window.saved=null;storageExpires.remove('_a_dq_');}
   }
   export async function questionDetail(id){return {id,metar_kind:window.kind,accepted_answer_id:window.accepted,
@@ -81,6 +81,13 @@ const fixture = `
   }
   export const modifyQuestion=saveQuestion;
   export const saveQuestionWithAnswer=async params=>({question:await saveQuestion(params)});
+  export const postAnswer=async params=>{window.writes.push(params);return params};
+  none.get=async path=>{
+    if (!path.includes('question_id=10010000000000001')) throw Error('Unexpected topic');
+    window.topicQueries=(window.topicQueries||0)+1;
+    return {cursor:6,topic:{count:4,speakers:2,owner:true},has_more:false,
+      messages:[1,2,3,4].map(seq=>({seq,body:'chat line '+seq,created_at:1710000000,sender:{username:seq===1?'writer':'member'}}))};
+  };
   export default none;
 `;
 async function bundle() {
@@ -123,6 +130,7 @@ async function bundle() {
             contents:
               name === 'detail'
                 ? `export * from '@fixture';
+          export {default as WriteAnswer} from './pages/Questions/Detail/components/WriteAnswer';
           export {default as Answer} from './pages/Questions/Detail/components/Answer';
           export {default as Question} from './pages/Questions/Detail/components/Question';`
                 : fixture,
@@ -375,6 +383,24 @@ async function main() {
     await page.setViewportSize({ width: 1024, height: 800 });
     await open('/questions/10010000000000001?kind=help');
     await page.getByText('待解决').waitFor();
+    await page.waitForSelector('.metar-related');
+    assert.equal(await page.locator('[data-chat-line]').count(),3);
+    await page.getByText('查看全部 4 条聊天').click();
+    await page.locator('[data-chat-line="1"] input').check();
+    await page.locator('[data-chat-line="4"] input').check();
+    await page.getByText('整理为回答').click();
+    assert.equal(await page.locator('#related-review').inputValue(),'chat line 1\n\nchat line 4');
+    await page.locator('#related-review').fill('Reviewed solution');
+    await page.getByText('确认，加入回答草稿').click();
+    await page.waitForFunction(()=>window.savedAnswer?.content.includes('Reviewed solution'));
+    await page.waitForFunction(()=>document.querySelector('#metar-answer-editor .cm-content')?.innerText.includes('Reviewed solution'));
+    assert.equal(await page.evaluate(()=>window.writes.length),0);
+    await page.locator('[data-chat-line="2"] input').check();
+    await page.getByText('整理为回答').click();
+    await page.locator('#related-review').fill('Additional context');
+    await page.getByText('确认，加入回答草稿').click();
+    await page.waitForFunction(()=>window.savedAnswer?.content.includes('Additional context'));
+    assert.match(await page.evaluate(()=>window.savedAnswer.content),/Reviewed solution[\s\S]+Additional context/);
     await page.locator('.answer-item button').first().click();
     await page.getByText('已解决').waitFor();
     const best = page.locator('.metar-intent-status a');
@@ -388,6 +414,7 @@ async function main() {
     assert.equal(await best.count(), 0);
     await open('/questions/10010000000000001?kind=help&guest&lang=en_US');
     await page.getByText('Unsolved').waitFor();
+    assert.equal(await page.evaluate(()=>window.topicQueries || 0),0);
     assert.equal(await page.locator('.answer-item button').count(), 0);
     await open('/questions/10010000000000001?notice&kind=discussion');
     await page.getByText('公告').waitFor();

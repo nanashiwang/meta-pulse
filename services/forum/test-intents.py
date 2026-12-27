@@ -41,10 +41,11 @@ def main():
         print(f'Applied {len(patches)} Answer patches in image order', flush=True)
         subprocess.run(['go', 'test', '-mod=readonly', './internal/migrations', './internal/schema',
                         './internal/service/content', './internal/service/question_common',
-                        './internal/repo/question', './internal/controller',
-                        '-run', '^TestMetar(Intent|AIContent|Announcement)', '-count=1', '-timeout=90s'],
+                        './internal/repo/question', './internal/repo/answer', './internal/repo/notification',
+                        './internal/service/notification', './internal/controller',
+                        '-run', '^TestMetar(Intent|AIContent|Announcement|Linked|CommentPreview|QuestionParticipants)', '-count=1', '-timeout=90s'],
                        cwd=work, check=True)
-        print('Native Answer intent, announcement and disclosure tests passed', flush=True)
+        print('Native Answer intent, discussion, notification, announcement and disclosure tests passed', flush=True)
         if os.environ.get('METAR_INTENTS_BROWSER') == '1':
             subprocess.run(['node', FORUM / 'test-intents.cjs', work], check=True)
             print('Offline browser checks passed', flush=True)

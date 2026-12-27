@@ -1,0 +1,828 @@
+--- a/internal/controller/notification_controller.go
++++ b/internal/controller/notification_controller.go
+@@ -56,7 +56,7 @@
+ // @Success 200 {object} handler.RespBody
+ // @Router /answer/api/v1/notification/status [get]
+ func (nc *NotificationController) GetRedDot(ctx *gin.Context) {
+-	req := &schema.GetRedDot{}
++	req := &schema.GetRedDot{ExactInbox: ctx.Query("unread") == "1"}
+ 	req.UserID = middleware.GetLoginUserIDFromContext(ctx)
+ 	canList, err := nc.rankService.CheckOperationPermissions(ctx, req.UserID, []string{
+ 		permission.QuestionAudit,
+--- /dev/null
++++ b/internal/repo/answer/metar_comments.go
+@@ -0,0 +1,47 @@
++package answer
++
++import (
++	"context"
++	"github.com/apache/answer/internal/schema"
++	"github.com/apache/answer/pkg/htmltext"
++	"github.com/apache/answer/pkg/uid"
++	"strings"
++)
++
++// Rank IDs only, then load at most one body per question on the current page.
++func (ar *answerRepo) GetQuestionComments(ctx context.Context, ids []string) (map[string]*schema.QuestionCommentSummary, error) {
++	result := make(map[string]*schema.QuestionCommentSummary)
++	if len(ids) == 0 {
++		return result, nil
++	}
++	keys := make(map[string]string)
++	args := make([]any, 0, len(ids))
++	for _, raw := range ids {
++		id := uid.DeShortID(raw)
++		keys[id] = raw
++		args = append(args, id)
++	}
++	sql := `SELECT ranked.question_id,ranked.total,ranked.comment_id,ranked.answer_id,
++ c.created_at,c.parsed_text AS body,COALESCE(NULLIF(u.display_name,''),u.username,'') AS author_name
++ FROM (SELECT c.question_id,c.id AS comment_id,a.id AS answer_id,
++ COUNT(*) OVER (PARTITION BY c.question_id) AS total,
++ ROW_NUMBER() OVER(PARTITION BY c.question_id ORDER BY c.created_at DESC,c.id DESC) AS pos
++ FROM comment c JOIN question q ON q.id=c.question_id AND q.status IN (1,2) AND ` + "q.`show`=1" + `
++ LEFT JOIN answer a ON a.id=c.object_id AND a.question_id=q.id AND a.status=1
++ WHERE c.status=1 AND (c.object_id=q.id OR a.id IS NOT NULL) AND c.question_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",") + `)) ranked
++ JOIN comment c ON c.id=ranked.comment_id LEFT JOIN ` + "`user`" + ` u ON u.id=c.user_id AND u.status=1 WHERE ranked.pos=1`
++	var rows []*schema.QuestionCommentSummary
++	if err := ar.data.DB.Context(ctx).SQL(sql, args...).Find(&rows); err != nil {
++		return nil, err
++	}
++	for _, r := range rows {
++		key := keys[r.QuestionID]
++		if r.AnswerID != "" && key != r.QuestionID {
++			r.AnswerID = uid.EnShortID(r.AnswerID)
++		}
++		r.At = r.CreatedAt.Unix()
++		r.Text = strings.Join(strings.Fields(htmltext.FetchExcerpt(r.Text, "…", 70)), " ")
++		result[key] = r
++	}
++	return result, nil
++}
+--- /dev/null
++++ b/internal/repo/answer/metar_comments_test.go
+@@ -0,0 +1,39 @@
++package answer
++
++import (
++	"context"
++	"github.com/apache/answer/internal/base/data"
++	"github.com/apache/answer/pkg/uid"
++	"testing"
++)
++
++func TestMetarLinkedCommentSummary(t *testing.T) {
++	db, err := data.NewDB(false, &data.Database{Driver: "sqlite", Connection: ":memory:"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer db.Close()
++	db.SetMaxOpenConns(1)
++	for _, q := range []string{
++		"CREATE TABLE `user`(id BIGINT, username TEXT,display_name TEXT,status INT)", "INSERT INTO `user` VALUES (1,'author','Amy',1)",
++		"CREATE TABLE question (id BIGINT, `show` INT, status INT)", "INSERT INTO question VALUES (10010000000000001,1,1),(10010000000000002,0,1)",
++		"CREATE TABLE answer(id BIGINT,question_id BIGINT,status INT)", "INSERT INTO answer VALUES (10020000000000001,10010000000000001,1),(10020000000000002,10010000000000001,10)",
++		"CREATE TABLE comment(id BIGINT,question_id BIGINT,object_id BIGINT,user_id BIGINT,status INT,parsed_text TEXT,created_at TIMESTAMP)",
++		`INSERT INTO comment VALUES (11,10010000000000001,10010000000000001,1,1,'first',CURRENT_TIMESTAMP), (12,10010000000000001,10020000000000001,1,1,'<p>latest</p>',CURRENT_TIMESTAMP), (13,10010000000000001,10020000000000002,1,1,'hidden answer',CURRENT_TIMESTAMP), (14,10010000000000001,10010000000000001,1,10,'deleted',CURRENT_TIMESTAMP), (15,10010000000000002,10010000000000002,1,1,'hidden',CURRENT_TIMESTAMP)`,
++	} {
++		if _, err = db.Exec(q); err != nil {
++			t.Fatal(err)
++		}
++	}
++	repo := &answerRepo{data: &data.Data{DB: db}}
++	for _, id := range []string{"10010000000000001", uid.EnShortID("10010000000000001")} {
++		m, err := repo.GetQuestionComments(context.Background(), []string{id, "10010000000000002"})
++		if err != nil {
++			t.Fatal(err)
++		}
++		row := m[id]
++		if len(m) != 1 || row == nil || row.Count != 2 || row.Name != "Amy" || row.CommentID != "12" || row.Text != "latest" || row.At <= 0 || uid.DeShortID(row.AnswerID) != "10020000000000001" {
++			t.Fatalf("%s: %+v", id, row)
++		}
++	}
++}
+--- /dev/null
++++ b/internal/repo/notification/metar_linked_test.go
+@@ -0,0 +1,36 @@
++package notification
++
++import (
++	"context"
++	"github.com/apache/answer/internal/base/data"
++	"github.com/apache/answer/internal/entity"
++	"github.com/apache/answer/internal/schema"
++	"testing"
++)
++
++func TestMetarLinkedInboxFilters(t *testing.T) {
++	db, err := data.NewDB(false, &data.Database{Driver: "sqlite", Connection: ":memory:"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer db.Close()
++	db.SetMaxOpenConns(1)
++	if err = db.Sync2(new(entity.Notification)); err != nil {
++		t.Fatal(err)
++	}
++	for _, owner := range []string{"1", "2"} {
++		for _, action := range []string{"mention_you", "up_voted_question", "reply_to_you", "comment_answer", "answer_the_question"} {
++			row := &entity.Notification{UserID: owner, Type: schema.NotificationTypeInbox, Status: 1, IsRead: 1, Content: `{"notification_action":"notification.action.` + action + `"}`}
++			if _, err = db.Insert(row); err != nil {
++				t.Fatal(err)
++			}
++		}
++	}
++	repo := &notificationRepo{data: &data.Data{DB: db}}
++	for filter, want := range map[string]int64{"replies": 3, "mentions": 1, "likes": 1, "all": 5} {
++		rows, total, err := repo.GetNotificationPage(context.Background(), &schema.NotificationSearch{UserID: "1", Type: schema.NotificationTypeInbox, InboxTypeStr: filter, Page: 1, PageSize: 1})
++		if err != nil || total != want || len(rows) != 1 || rows[0].UserID != "1" {
++			t.Fatalf("%s: %v total=%d %v", filter, rows, total, err)
++		}
++	}
++}
+--- a/internal/repo/notification/notification_repo.go
++++ b/internal/repo/notification/notification_repo.go
+@@ -122,6 +122,12 @@
+ 				`%"notification_action":"notification.action.comment_answer"%`,
+ 				`%"notification_action":"notification.action.reply_to_you"%`,
+ 				`%"notification_action":"notification.action.mention_you"%`, `%"object_type":"comment"%`)
++		} else if searchCond.InboxTypeStr == "mentions" {
++			session = session.And(`content LIKE ?`, `%"notification_action":"notification.action.mention_you"%`)
++		} else if searchCond.InboxTypeStr == "replies" {
++			session = session.And(`(content LIKE ? OR content LIKE ? OR content LIKE ? OR content LIKE ?)`,
++				`%"notification_action":"notification.action.comment_question"%`, `%"notification_action":"notification.action.comment_answer"%`,
++				`%"notification_action":"notification.action.reply_to_you"%`, `%"notification_action":"notification.action.answer_the_question"%`)
+ 		} else if searchCond.InboxTypeStr == "answers" {
+ 			session = session.And(`content LIKE ?`, `%"notification_action":"notification.action.answer_the_question"%`)
+ 		} else if searchCond.InboxTypeStr == "likes" {
+--- /dev/null
++++ b/internal/repo/question/metar_recent_test.go
+@@ -0,0 +1,35 @@
++package question
++
++import (
++	"context"
++	"github.com/apache/answer/internal/base/data"
++	"testing"
++	"time"
++)
++
++func TestMetarLinkedActivityBeforePagination(t *testing.T) {
++	db := noticeFixture(t)
++	for _, q := range []string{"DELETE FROM question", "CREATE TABLE answer(id BIGINT,question_id BIGINT,status INT,created_at TIMESTAMP)", "CREATE TABLE comment(id BIGINT,question_id BIGINT,object_id BIGINT,status INT,created_at TIMESTAMP)"} {
++		if _, err := db.Exec(q); err != nil {
++			t.Fatal(err)
++		}
++	}
++	now := time.Now().Add(-time.Hour)
++	for n := 0; n < 3; n++ {
++		if _, err := db.Exec("INSERT INTO question VALUES(?,?,?,?,?,?,?,?,?)", firstNotice+int64(n), 1, now, now, now, 1, 1, 0, 0); err != nil {
++			t.Fatal(err)
++		}
++	}
++	for _, q := range []string{"INSERT INTO answer VALUES (7,10010000000000101,1,'2030-01-01 00:00:00'),(8,10010000000000103,10,'2035-01-01 00:00:00')", "INSERT INTO comment VALUES(1,10010000000000102,10010000000000102,1,'2031-01-01 00:00:00'),(2,10010000000000103,8,1,'2036-01-01 00:00:00')"} {
++		if _, err := db.Exec(q); err != nil {
++			t.Fatal(err)
++		}
++	}
++	repo := &questionRepo{data: &data.Data{DB: db}}
++	for k, id := range []string{"10010000000000102", "10010000000000101", "10010000000000103"} {
++		rows, total, err := repo.GetQuestionPage(context.Background(), k+1, 1, nil, "", "recent", 0, false, false)
++		if err != nil || total != 3 || len(rows) != 1 || rows[0].ID != id {
++			t.Fatalf("page %d: %v total %d err %+v", k, rows, total, err)
++		}
++	}
++}
+--- a/internal/repo/question/question_repo.go
++++ b/internal/repo/question/question_repo.go
+@@ -443,7 +443,7 @@
+ 	}
+ 
+ 	home := userID == "" && len(tagIDs) == 0 && inDays == 0 && !showPending && !showHidden && intent.MetarKind == ""
+-	if home && (orderCond == "newest" || orderCond == "active") {
++	if home && (orderCond == "newest" || orderCond == "active" || orderCond == "recent") {
+ 		// Rank the official pin before other pins without mutating their priority.
+ 		session.OrderBy("CASE WHEN " + announcement.Pinned + " THEN 1 ELSE 0 END DESC")
+ 	}
+@@ -451,6 +451,16 @@
+ 	switch orderCond {
+ 	case "newest":
+ 		session.OrderBy("question.pin desc,question.created_at DESC,question.id DESC")
++	case "recent":
++		// Opt-in only. Aggregate before joining tags, counting or paginating. Do not
++		// mutate the canonical activity timestamp on a comment or a lobby message.
++		session.Join("LEFT", `(SELECT events.question_id,MAX(events.created_at) AS last_event FROM (
++    SELECT question_id,created_at FROM answer WHERE status=1
++    UNION ALL SELECT c.question_id,c.created_at FROM comment c
++    LEFT JOIN answer a ON a.id=c.object_id AND a.question_id=c.question_id AND a.status=1
++    WHERE c.status=1 AND (c.object_id=c.question_id OR a.id IS NOT NULL)
++  ) events GROUP BY events.question_id) activity`, "activity.question_id=question.id")
++		session.OrderBy("question.pin DESC,COALESCE(MAX(activity.last_event),question.created_at) DESC,question.id DESC")
+ 	case "active":
+ 		now := time.Now()
+ 		if home {
+--- a/internal/schema/notification_schema.go
++++ b/internal/schema/notification_schema.go
+@@ -52,6 +52,7 @@
+ }
+ 
+ type NotificationContent struct {
++	Kind               string         `json:"notification_kind,omitempty"`
+ 	ID                 string         `json:"id"`
+ 	TriggerUserID      string         `json:"-"` // show userid
+ 	ReceiverUserID     string         `json:"-"` // receiver userid
+@@ -65,6 +66,7 @@
+ }
+ 
+ type GetRedDot struct {
++	ExactInbox        bool   `json:"-"`
+ 	CanReviewQuestion bool   `json:"-"`
+ 	CanReviewAnswer   bool   `json:"-"`
+ 	CanReviewTag      bool   `json:"-"`
+--- a/internal/schema/question_schema.go
++++ b/internal/schema/question_schema.go
+@@ -395,7 +395,7 @@
+ 	QuestionIntentFilter
+ 	Page      int    `validate:"omitempty,min=1" form:"page"`
+ 	PageSize  int    `validate:"omitempty,min=1" form:"page_size"`
+-	OrderCond string `validate:"omitempty,oneof=newest active hot score unanswered recommend frequent" form:"order"`
++	OrderCond string `validate:"omitempty,oneof=newest active recent hot score unanswered recommend frequent" form:"order"`
+ 	Tag       string `validate:"omitempty,gt=0,lte=100" form:"tag"`
+ 	Username  string `validate:"omitempty,gt=0,lte=100" form:"username"`
+ 	InDays    int    `validate:"omitempty,min=1" form:"in_days"`
+@@ -419,9 +419,21 @@
+ 	CreatedAt int64          `json:"created_at"`
+ }
+ 
++type QuestionCommentSummary struct {
++	QuestionID string    `json:"-" xorm:"question_id"`
++	Count      int       `json:"count" xorm:"total"`
++	CommentID  string    `json:"comment_id" xorm:"comment_id"`
++	AnswerID   string    `json:"answer_id,omitempty" xorm:"answer_id"`
++	Name       string    `json:"name" xorm:"author_name"`
++	Text       string    `json:"text" xorm:"body"`
++	At         int64     `json:"at" xorm:"-"`
++	CreatedAt  time.Time `json:"-" xorm:"created_at"`
++}
++
+ type QuestionPageResp struct {
+-	MetarKind      string `json:"metar_kind"`
+-	MetarThumbnail string `json:"metar_thumbnail,omitempty"`
++	Comments       *QuestionCommentSummary `json:"comments,omitempty"`
++	MetarKind      string                  `json:"metar_kind"`
++	MetarThumbnail string                  `json:"metar_thumbnail,omitempty"`
+ 
+ 	Participants []*UserBasicInfo   `json:"participants,omitempty"`
+ 	UserID       string             `json:"-"`
+--- a/internal/service/answer_common/answer.go
++++ b/internal/service/answer_common/answer.go
+@@ -30,6 +30,7 @@
+ )
+ 
+ type AnswerRepo interface {
++	GetQuestionComments(ctx context.Context, ids []string) (map[string]*schema.QuestionCommentSummary, error)
+ 	GetQuestionParticipants(ctx context.Context, questionIDs []string) ([]*entity.Answer, error)
+ 	AddAnswer(ctx context.Context, answer *entity.Answer) (err error)
+ 	RemoveAnswer(ctx context.Context, id string) (err error)
+--- a/internal/service/notification/notification_service.go
++++ b/internal/service/notification/notification_service.go
+@@ -83,6 +83,13 @@
+ 
+ 	redBot := &schema.RedDot{}
+ 	redBot.Inbox, _, _ = ns.data.Cache.GetInt64(ctx, inboxKey)
++	// The legacy red dot can be cleared by opening the inbox. Numeric badges
++	// represent unread rows even after that operation, not cache increments.
++	if req.ExactInbox && req.UserID != "" {
++		if n, err := ns.data.DB.Context(ctx).Where("user_id=? AND type=? AND is_read=? AND status=?", req.UserID, schema.NotificationTypeInbox, schema.NotificationNotRead, schema.NotificationStatusNormal).Count(&entity.Notification{}); err == nil {
++			redBot.Inbox = n
++		}
++	}
+ 	redBot.Achievement, _, _ = ns.data.Cache.GetInt64(ctx, achievementKey)
+ 
+ 	// get review amount
+@@ -279,6 +286,7 @@
+ 		}
+ 
+ 		ns.addInboxPreview(ctx, item)
++		item.Kind = item.NotificationAction
+ 		item.ID = notificationInfo.ID
+ 		item.NotificationAction = translator.Tr(lang, item.NotificationAction)
+ 		item.UpdateTime = notificationInfo.UpdatedAt.Unix()
+--- a/internal/service/question_common/question.go
++++ b/internal/service/question_common/question.go
+@@ -449,6 +449,7 @@
+ 	if err != nil {
+ 		return formattedQuestions, err
+ 	}
++	comments, commentErr := qs.answerRepo.GetQuestionComments(ctx, questionIDs)
+ 	participantIDs := make(map[string][]string)
+ 	// A failed auxiliary projection must not hide the discussion list.
+ 	if participants, participantErr := qs.answerRepo.GetQuestionParticipants(ctx, questionIDs); participantErr == nil {
+@@ -463,6 +464,12 @@
+ 	}
+ 
+ 	for _, item := range formattedQuestions {
++		if commentErr == nil {
++			item.Comments = comments[item.ID]
++			if item.Comments == nil {
++				item.Comments = &schema.QuestionCommentSummary{}
++			}
++		}
+ 		// Author and last reply identities are independent of the activity operator.
+ 		item.UserInfo = userInfoMap[item.UserID]
+ 		if item.UserInfo != nil {
+--- a/ui/src/components/Header/components/NavItems/index.tsx
++++ b/ui/src/components/Header/components/NavItems/index.tsx
+@@ -57,7 +57,8 @@
+           className="icon-link nav-link d-flex align-items-center justify-content-center p-0 me-2 position-relative">
+           <Icon name="bell-fill" className="fs-4" />
+           {(redDot?.inbox || 0) > 0 && (
+-            <div className="unread-dot bg-danger">
++            <div className="unread-dot bg-danger rounded-pill text-white text-center" style={{ width:'auto', minWidth:17, height:17, padding:'0 4px', fontSize:11, lineHeight:'17px', top:-4, right:-6 }}>
++              {Number(redDot?.inbox) > 99 ? '99+' : redDot?.inbox}
+               <span className="visually-hidden">
+                 {t('new_alerts', { keyPrefix: 'notifications' })}
+               </span>
+--- a/ui/src/pages/Questions/Detail/components/WriteAnswer/index.tsx
++++ b/ui/src/pages/Questions/Detail/components/WriteAnswer/index.tsx
+@@ -17,7 +17,7 @@
+  * under the License.
+  */
+ 
+-import { memo, useState, FC, useEffect } from 'react';
++import { memo, useState, FC, useEffect, useRef } from 'react';
+ import { Form, Button, Alert } from 'react-bootstrap';
+ import { useTranslation, Trans } from 'react-i18next';
+ import { Link } from 'react-router-dom';
+@@ -36,6 +36,7 @@
+ import { writeSettingStore } from '@/stores';
+ 
+ interface Props {
++  prepareAnswer?: { current: ((text: string) => boolean) | null };
+   visible?: boolean;
+   data: {
+     /** question  id */
+@@ -49,7 +50,7 @@
+ 
+ const saveDraft = new SaveDraft({ type: 'answer' });
+ 
+-const Index: FC<Props> = ({ visible = false, data, callback }) => {
++const Index: FC<Props> = ({ visible = false, data, callback, prepareAnswer }) => {
+   const { t } = useTranslation('translation', {
+     keyPrefix: 'question_detail.write_answer',
+   });
+@@ -68,11 +69,31 @@
+   const [showTips, setShowTips] = useState(data.loggedUserRank < 100);
+   const aCaptcha = useCaptchaPlugin('answer');
+   const writeInfo = writeSettingStore((state) => state.write);
++  // CodeMirror emits an initial empty change before it receives a controlled
++  // value. Ignore exactly that event when opening on a reviewed selection.
++  const inserting = useRef(false);
+   const [editorCanSave, setEditorCanSave] = useState(false);
+ 
+   usePromptWithUnload({
+     when: Boolean(formData.content.value),
+   });
++
++  useEffect(() => {
++    if (!prepareAnswer) return undefined;
++    prepareAnswer.current = (text) => {
++      if (data.answered || !guard.tryNormalLogged(true)) return false;
++      inserting.current = !showEditor;
++      setFormData(prev => ({ ...prev, content: {
++        value: [prev.content.value, text].filter(Boolean).join('\n\n'),
++        isInvalid: false, errorMsg: '',
++      } }));
++      setShowEditor(true);
++      setEditorFocusState(true);
++      requestAnimationFrame(() => document.getElementById('metar-answer-editor')?.scrollIntoView({ block: 'center' }));
++      return true;
++    };
++    return () => { prepareAnswer.current = null; };
++  }, [prepareAnswer, data.answered, data.qid, showEditor]);
+ 
+   const removeDraft = () => {
+     // immediately remove debounced save
+@@ -247,7 +268,7 @@
+   };
+ 
+   return (
+-    <Form noValidate className="mt-4">
++    <Form id="metar-answer-editor" noValidate className="mt-4">
+       {(!data.answered || showEditor) && (
+         <Form.Group className="mb-3">
+           <Form.Label>
+@@ -278,6 +299,10 @@
+                 value={formData.content.value}
+                 autoFocus={editorFocusState}
+                 onChange={(val) => {
++                  if (inserting.current) {
++                    inserting.current = false;
++                    if (!val) return;
++                  }
+                   if (editorCanSave) {
+                     setFormData({
+                       content: {
+--- a/ui/src/pages/Questions/Detail/index.scss
++++ b/ui/src/pages/Questions/Detail/index.scss
+@@ -78,4 +78,12 @@
+       font-size: calc(1.275rem + 0.3vw) !important;
+     }
+   }
+-}
+\ No newline at end of file
++}
++.metar-related {
++  border-inline-start: 3px solid var(--bs-primary) !important;
++  overflow-wrap: anywhere;
++  .metar-related-lines { max-height: 25rem; overflow-y: auto; }
++  .metar-related-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
++  .metar-related-hit { animation: related-focus 3s both; }
++}
++@keyframes related-focus { from { background: rgba(255,195,40,.33); } to { background: transparent; } }
+--- a/ui/src/pages/Questions/Detail/index.tsx
++++ b/ui/src/pages/Questions/Detail/index.tsx
+@@ -17,7 +17,7 @@
+  * under the License.
+  */
+ 
+-import { useEffect, useState } from 'react';
++import { useEffect, useRef, useState } from 'react';
+ import { Row, Col } from 'react-bootstrap';
+ import {
+   useParams,
+@@ -50,6 +50,7 @@
+   LinkedQuestions,
+ } from './components';
+ 
++import RelatedChat from './RelatedChat';
+ import './index.scss';
+ 
+ const Index = () => {
+@@ -67,6 +68,7 @@
+   const [urlSearch] = useSearchParams();
+   const page = Number(urlSearch.get('page') || 0);
+   const order = urlSearch.get('order') || '';
++  const prepareAnswer = useRef<((text: string) => boolean) | null>(null);
+   const [question, setQuestion] = useState<QuestionDetailRes | null>(null);
+   const [isLoading, setIsLoading] = useState<boolean>(true);
+   const { isSkeletonShow } = useSkeletonControl(isLoading);
+@@ -264,6 +266,15 @@
+               )?.id
+             }
+             isLogged={isLogged}
++          />
++        )}
++        {!isLoading && question?.id && isLogged && userInfo?.mail_status === 1 && (
++          <RelatedChat
++            key={`${question.id}:${userInfo.id}`}
++            qid={question.id}
++            username={userInfo.username}
++            canWrite={Number(question.status) === 1 && !question.operation?.type && !question.answered}
++            prepare={text => prepareAnswer.current?.(text) || false}
+           />
+         )}
+         {!isLoading && answers.count > 0 && (
+@@ -303,6 +314,7 @@
+           Number(question?.status) !== 2 &&
+           !question?.operation?.type && (
+             <WriteAnswer
++              prepareAnswer={prepareAnswer}
+               data={{
+                 qid,
+                 answered: question?.answered,
+--- /dev/null
++++ b/ui/src/pages/Questions/Detail/RelatedChat.tsx
+@@ -0,0 +1,314 @@
++import { useEffect, useRef, useState } from 'react';
++import { useTranslation } from 'react-i18next';
++
++import request from '@/utils/request';
++
++type Line = {
++  seq: number;
++  body: string;
++  sender: { username: string; display_name: string };
++  created_at: number;
++  removed?: boolean;
++};
++type Page = {
++  messages: Line[];
++  topic: { count: number; speakers: number; owner: boolean };
++  has_more: boolean;
++  cursor: number;
++};
++type Props = {
++  qid: string;
++  username: string;
++  canWrite: boolean;
++  prepare: (text: string) => boolean;
++};
++
++// No browser storage, no copying a transcript to a public answer on load.
++// Only an explicitly reviewed draft is handed to the normal Answer composer.
++export default function RelatedChat({ qid, username, canWrite, prepare }: Props) {
++  const { i18n } = useTranslation();
++  const tr = (zh: string, en: string) => (i18n.language.startsWith('zh') ? zh : en);
++  const [page, setPage] = useState<Page>();
++  const [pinned, setPinned] = useState<Line>();
++  const [open, setOpen] = useState(false);
++  const [selected, setSelected] = useState<number[]>([]);
++  const [review, setReview] = useState<string>();
++  const [error, setError] = useState(false);
++  const [busy, setBusy] = useState(false);
++  const section = useRef<HTMLElement>(null);
++  const url = `/answer/api/v1/metar/chat/messages?room_id=lobby&question_id=${encodeURIComponent(qid)}`;
++  const link = `/latest?chatPost=${encodeURIComponent(qid)}`;
++  const focus = Number(new URLSearchParams(window.location.search).get('chatMessage'));
++
++  useEffect(() => {
++    let active = true;
++    let timer: ReturnType<typeof setTimeout>;
++    let cursor: number | undefined;
++    let loading = false;
++    let located = false;
++    const load = async () => {
++      if (loading || !active || document.hidden) return;
++      loading = true;
++      clearTimeout(timer);
++      try {
++        const data = await request.get<Page>(
++          url + (cursor === undefined ? '' : `&version=${cursor}`),
++          { ignoreError: '50X' },
++        );
++        if (!active) return;
++        const first = cursor === undefined;
++        // An older notification may be outside the latest page. Fetch its
++        // exact target without walking every intervening page or mixing cursors.
++        let target = data.messages.find((m) => m.seq === focus && !m.removed);
++        if (
++          first &&
++          !target &&
++          Number.isSafeInteger(focus) &&
++          focus > 0 &&
++          data.has_more &&
++          data.messages[0]?.seq > focus
++        ) {
++          const nearby = await request.get<Page>(`${url}&before=${focus + 1}`, {
++            ignoreError: '50X',
++          });
++          if (!active) return;
++          target = nearby.messages.find((m) => m.seq === focus && !m.removed);
++          setPinned(target);
++        }
++        cursor = data.cursor;
++        setError(false);
++        setPage((prev) => {
++          const map = new Map((first ? [] : prev?.messages || []).map((m) => [m.seq, m]));
++          data.messages.forEach((m) => {
++            if (m.removed) map.delete(m.seq);
++            else map.set(m.seq, m);
++          });
++          const messages = [...map.values()].sort((a, b) => a.seq - b.seq);
++          return { ...data, messages, has_more: first ? data.has_more : !!prev?.has_more };
++        });
++        if (data.messages.some((m) => m.removed)) {
++          setSelected((ids) =>
++            ids.filter((id) => !data.messages.some((m) => m.removed && m.seq === id)),
++          );
++          if (data.messages.some((m) => m.removed && m.seq === focus)) setPinned(undefined);
++          setReview(undefined);
++        }
++        if (focus > 0 && !located) {
++          located = true;
++          setOpen(true);
++          const line = target;
++          if (
++            line &&
++            (data.topic.owner || line.sender.username === username) &&
++            new URLSearchParams(window.location.search).get('draftChat') === '1'
++          ) {
++            setSelected([focus]);
++            setReview(line.body);
++          }
++          requestAnimationFrame(() => {
++            const row = section.current?.querySelector(`[data-chat-line="${focus}"]`);
++            (row || section.current)?.scrollIntoView({ block: 'center' });
++            row?.classList.add('metar-related-hit');
++          });
++        }
++        if (!first && data.has_more) timer = setTimeout(load, 0);
++        else timer = setTimeout(load, 20000);
++      } catch {
++        if (!active) return;
++        cursor = undefined;
++        setPinned(undefined);
++        setPage(undefined);
++        setReview(undefined);
++        setSelected([]);
++        setError(true);
++      } finally {
++        loading = false;
++      }
++    };
++    const refresh = () => {
++      if (!document.hidden) void load();
++    };
++    void load();
++    document.addEventListener('visibilitychange', refresh);
++    return () => {
++      active = false;
++      clearTimeout(timer);
++      document.removeEventListener('visibilitychange', refresh);
++    };
++  }, [url, focus, username]);
++
++  if (!page?.topic?.count)
++    return (
++      <div className="my-2 small">
++        <a href={link}>{tr('聊聊', 'Discuss in chat')}</a>
++        {error && (
++          <span className="ms-2 text-secondary">{tr('相关聊天暂不可用', 'Chat unavailable')}</span>
++        )}
++      </div>
++    );
++  const { topic, messages } = page;
++  const lines =
++    pinned && !messages.some((m) => m.seq === pinned.seq) ? [pinned, ...messages] : messages;
++  const chosen = lines.filter((m) => selected.includes(m.seq));
++  const older = async () => {
++    setBusy(true);
++    try {
++      const earlier = await request.get<Page>(`${url}&before=${messages[0].seq}`, {
++        ignoreError: '50X',
++      });
++      // Do not merge an old page across a redaction during the request.
++      setPage((prev) =>
++        !prev || prev.cursor > earlier.cursor
++          ? prev
++          : {
++              ...prev,
++              has_more: earlier.has_more,
++              messages: [...earlier.messages, ...prev.messages],
++            },
++      );
++      setError(false);
++    } catch {
++      setError(true);
++    } finally {
++      setBusy(false);
++    }
++  };
++  const insert = () => {
++    if (!review?.trim()) return;
++    // Treat selections as plain text, not Markdown copied from another member.
++    const text = review.trim().replace(/([\\`*_{}[\]()<>!#|~@&])/g, '\\$1');
++    const source = tr('整理自相关聊天 · 查看讨论过程', 'From the related chat · View discussion');
++    if (prepare(`${text}\n\n[${source}](${link})`)) {
++      setReview(undefined);
++      setSelected([]);
++    }
++  };
++  return (
++    <section
++      ref={section}
++      className="metar-related my-3 p-3 rounded-3 border"
++      aria-label={tr('相关聊天', 'Related chat')}
++    >
++      <div className="d-flex align-items-center gap-2 flex-wrap mb-2">
++        <strong>{tr('相关聊天', 'Related chat')}</strong>
++        <small className="text-secondary">
++          {tr(
++            `${topic.count} 条 · ${topic.speakers} 人参与`,
++            `${topic.count} messages · ${topic.speakers} people`,
++          )}
++        </small>
++        <a className="ms-auto small" href={link}>
++          {tr('继续聊聊 →', 'Continue →')}
++        </a>
++      </div>
++      {open && page.has_more && messages.length > 0 && (
++        <button type="button" className="btn btn-link btn-sm" disabled={busy} onClick={older}>
++          {tr('加载更早的消息', 'Earlier messages')}
++        </button>
++      )}
++      {error && <small role="status">{tr('加载失败，请重试', 'Load failed. Try again.')}</small>}
++      <div className="metar-related-lines">
++        {(open ? lines : messages.slice(-3)).map((m) => (
++          <div key={m.seq} className="py-1 small" data-chat-line={m.seq}>
++            <div className="d-flex align-items-center gap-2">
++              <strong className="text-truncate">
++                {m.sender.display_name || m.sender.username}
++              </strong>
++              <time
++                className="text-secondary text-nowrap"
++                title={new Date(m.created_at * 1000).toLocaleString()}
++              >
++                {new Date(m.created_at * 1000).toLocaleString(undefined, {
++                  month: 'numeric',
++                  day: 'numeric',
++                  hour: '2-digit',
++                  minute: '2-digit',
++                })}
++              </time>
++              {canWrite && m.body && (topic.owner || username === m.sender.username) && (
++                <label className="ms-auto text-nowrap">
++                  <input
++                    type="checkbox"
++                    checked={selected.includes(m.seq)}
++                    disabled={
++                      review !== undefined || (!selected.includes(m.seq) && selected.length >= 10)
++                    }
++                    onChange={(e) =>
++                      setSelected(
++                        e.target.checked
++                          ? [...selected, m.seq]
++                          : selected.filter((id) => id !== m.seq),
++                      )
++                    }
++                  />{' '}
++                  {tr('选入回答', 'Select')}
++                </label>
++              )}
++            </div>
++            <div className={open || topic.count <= 3 ? '' : 'metar-related-clamp'}>
++              {m.body || tr('分享了这篇帖子', 'Shared this post')}
++            </div>
++          </div>
++        ))}
++      </div>
++      <div className="d-flex flex-wrap align-items-center gap-2 mt-2">
++        {topic.count > 3 && (
++          <button type="button" className="btn btn-sm btn-link p-0" onClick={() => setOpen(!open)}>
++            {open
++              ? tr('收起', 'Collapse')
++              : tr(`查看全部 ${topic.count} 条聊天`, `View all ${topic.count} messages`)}
++          </button>
++        )}
++        {canWrite && chosen.length > 0 && review === undefined && (
++          <button
++            type="button"
++            className="btn btn-sm btn-outline-primary ms-auto"
++            onClick={() => setReview(chosen.map((m) => m.body).join('\n\n'))}
++          >
++            {tr('整理为回答', 'Draft answer')} ({chosen.length})
++          </button>
++        )}
++      </div>
++      {canWrite && review !== undefined && (
++        <div className="mt-2">
++          <label htmlFor="related-review" className="form-label small">
++            {tr(
++              '回答将公开。请用自己的话总结，删除隐私内容，引用他人前请先征得同意。',
++              'Answers are public. Summarize in your own words, remove private details and obtain permission before quoting others.',
++            )}
++          </label>
++          <textarea
++            id="related-review"
++            className="form-control"
++            rows={5}
++            value={review}
++            onChange={(e) => setReview(e.target.value)}
++          />
++          <small className="text-secondary">
++            {tr(
++              '将附上讨论链接，追加到回答草稿，不会自动发布。',
++              'A discussion link will be appended to your draft. Nothing is published yet.',
++            )}
++          </small>
++          <div className="mt-2">
++            <button
++              type="button"
++              className="btn btn-sm btn-primary"
++              disabled={!review.trim()}
++              onClick={insert}
++            >
++              {tr('确认，加入回答草稿', 'Add to answer draft')}
++            </button>
++            <button
++              type="button"
++              className="btn btn-sm btn-link"
++              onClick={() => setReview(undefined)}
++            >
++              {tr('取消', 'Cancel')}
++            </button>
++          </div>
++        </div>
++      )}
++    </section>
++  );
++}
+--- a/ui/src/services/client/notification.ts
++++ b/ui/src/services/client/notification.ts
+@@ -49,13 +49,13 @@
+ };
+ 
+ export const useQueryNotificationStatus = () => {
+-  const apiUrl = '/answer/api/v1/notification/status';
++  const apiUrl = '/answer/api/v1/notification/status?unread=1';
+ 
+   return useSWR<Type.NotificationStatus>(
+     tryLoggedAndActivated().ok ? apiUrl : null,
+     (url) => request.get(url, { ignoreError: '50X' }),
+     {
+-      refreshInterval: 3000,
++      refreshInterval: 15000,
+     },
+   );
+ };

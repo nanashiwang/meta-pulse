@@ -169,7 +169,7 @@ chromiumTest('rich covers for initial and appended posts, validation failures, c
     assert.equal(await toggle.getAttribute('aria-pressed'),'true');
     await page.evaluate(()=>{unmount();unmount()});
     assert.equal(await page.locator('.home-density,.home-cover,.home-orders,.home-mobile-route').count(),0);
-    assert.equal(await page.locator('.discussion-tabs > a').count(),4);
+    assert.deepEqual(await page.locator('.discussion-tabs > a').evaluateAll(links=>links.map(a=>new URL(a.href).searchParams.get('order'))),['active','newest','recent','help','featured']);
   });
 });
 

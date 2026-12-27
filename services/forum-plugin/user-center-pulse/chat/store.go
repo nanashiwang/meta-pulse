@@ -98,7 +98,14 @@ func capacity(ctx context.Context, tx *sql.Tx, user string) error {
 	return nil
 }
 func (s *Store) Execute(ctx context.Context, user, key string, c Command) (Result, error) {
-	if c.RoomID == LobbyID && c.Op != "send" && c.Op != "recall" && c.Op != "report" {
+	topicAction := c.Op == "watch" || c.Op == "unwatch" || c.Op == "read_topic"
+	if (topicAction || c.QuestionID != "" || c.ReplyTo != 0) && (c.RoomID != LobbyID || (!topicAction && c.Op != "send")) {
+		return Result{}, ErrInvalid
+	}
+	if c.ReplyTo < 0 || (c.ReplyTo != 0 && c.Op != "send") {
+		return Result{}, ErrInvalid
+	}
+	if c.RoomID == LobbyID && !topicAction && c.Op != "send" && c.Op != "recall" && c.Op != "report" {
 		return Result{}, ErrForbidden
 	}
 	if !keyPattern.MatchString(key) || !validID(user) {
@@ -290,6 +297,8 @@ func (s *Store) apply(ctx context.Context, tx *sql.Tx, user string, c Command, n
 		return out, ErrForbidden
 	}
 	switch c.Op {
+	case "watch", "unwatch", "read_topic":
+		return out, topicAction(ctx, tx, user, r, c)
 	case "read":
 		if c.Seq < 0 || c.Seq > r.Seq {
 			return out, ErrInvalid
@@ -340,7 +349,7 @@ func (s *Store) apply(ctx context.Context, tx *sql.Tx, user string, c Command, n
 			return out, err
 		}
 		if c.RoomID == LobbyID {
-			return out, nil // No membership fanout or private unread badge.
+			return out, linkTopic(ctx, tx, user, r.ID, out.Seq, c) // No private unread or room-wide fanout.
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE metar_chat_member SET unread_count=unread_count+1 WHERE room_id=? AND user_id<>? AND state='active'`, r.ID, user); err != nil {
 			return out, err

@@ -154,6 +154,8 @@ def question(i):
         tags=[labels[n if n < 9 and (i == 0 or n) else 1]],
         pin=2 if i == 0 else 1,
         answer_count=i % 6,
+        comments=dict(count=(i * 7) % 13, name="青叶", text=["谢谢，已收藏。", "写好进度后，再打开就能继续上次的工作了。", "能按创建时间筛选笔记吗？", "补充一下：别忘了把测试数据也存下来。", "刚试过这个方法，问题解决了。", "我更习惯用终端，切换项目很方便。"][i % 6],
+                      comment_id="k3", answer_id="a2", at=int(time.time())-120),
         accepted_answer_id="0",
         view_count=400 - i,
         created_at=int(time.time()) - 3600 * (i + 1),
@@ -284,14 +286,33 @@ async def run(build, shots):
                 data = [labels[1]]
             elif path.endswith("/metar/ads"):
                 data = []
+            elif path.endswith("/metar/chat/topics"):
+                assert len(query["ids"].split(",")) <= 50
+                data = {"102": 3} if "102" in query["ids"].split(",") else {}
+            elif path.endswith("/notification/status"):
+                data = {"inbox": 2}
+            elif path.endswith("/notification/page"):
+                data = {"list": [{"id": "1", "notification_kind": "notification.action.reply_to_you",
+                    "notification_action": "回复了你的评论", "user_info": users[2], "update_time": int(time.time())-62,
+                    "object_info": {"object_type": "comment", "title": TITLE[1], "object_map": {
+                        "question":"102", "answer":"a2", "comment":"k3", "comment_preview":"新对话里读一下项目笔记就可以。"}}}]}
+            elif path.endswith("/metar/chat/topic-notices"):
+                data = {"count":1,"items":[{"kind":"mention","question_id":"102","seq":2,
+                    "created_at":int(time.time())-220,"sender":"小满","title":TITLE[1]}]}
             elif path.endswith("/metar/chat/messages"):
                 data = {
                     "room": {"kind": "lobby"},
                     "speakers": 2,
                     "messages": [],
-                    "cursor": 1,
+                    "cursor": 3,
                     "has_more": False,
                 }
+                if "version" not in query:
+                    data["messages"] = [dict(seq=n+1, body=body, version=n+1, created_at=int(time.time())-300+n*45,
+                        sender=users[n], question_id="102", question_title=TITLE[1]) for n,body in enumerate([
+                        "换了一个窗口，之前的工作要怎么接着做？", "我一般把进度写到项目笔记里，每次新对话先读一下。", "试过了，确实可以，谢谢！"])]
+                if query.get("question_id") == "102":
+                    data["topic"] = dict(id="102", title=TITLE[1], count=3, speakers=3)
             elif path.endswith(("/creators/profile", "/creators/studio")):
                 data = profile
             elif path.endswith(("/spotlight/profile", "/spotlight/studio")):
@@ -371,7 +392,19 @@ async def run(build, shots):
             await page.wait_for_selector(
                 '.home-following [data-rail-tags] a[href*="develop"]', state="attached"
             )
+            await page.wait_for_selector('[data-question-id="102"] [data-lobby-count]:not(:empty)')
             await shot("home-desktop")
+            assert await page.locator('[data-question-id="102"] .discussion-comment-count').get_attribute("href") == "/questions/102/a2?commentId=k3"
+            await page.locator('.account-notifications').click()
+            await page.wait_for_selector('.notice-row')
+            await shot('notice-preview')
+            assert await page.locator('.notice-row').first.get_attribute('href') == '/questions/102/a2?commentId=k3'
+            await page.keyboard.press('Escape')
+            await page.locator('[data-question-id="102"] [data-lobby-share]').click()
+            await page.wait_for_selector('.lobby-topic a[href="/questions/102"]')
+            await shot('related-chat')
+            await page.locator('[data-lobby-action="all"]').click()
+            print('PASS public comment and private chat projections, inbox preview')
             assert await page.locator(".discussion-row").count() == 50
             await page.locator(".discussion-row").last.scroll_into_view_if_needed()
             await page.wait_for_function(
@@ -520,6 +553,8 @@ async def run(build, shots):
                 await page.set_viewport_size({"width": 375, "height": 667})
                 await shot(name + "-narrow")
                 await page.set_viewport_size({"width": 1440, "height": 900})
+            await visit('/latest?chatPost=102', '.lobby-topic a[href="/questions/102"]')
+            assert await page.locator('.lobby-message').count() == 3
             flags["member"] = False
             await visit("/latest?order=following", ".prod-login-card")
             await page.set_viewport_size({"width": 390, "height": 844})

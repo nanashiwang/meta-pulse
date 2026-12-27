@@ -60,14 +60,18 @@ type Room struct {
 	Members   []Member `json:"members,omitempty"`
 }
 type Message struct {
-	Version   int64  `json:"version"`
-	Seq       int64  `json:"seq"`
-	Sender    Person `json:"sender"`
-	Body      string `json:"body"`
-	CreatedAt int64  `json:"created_at"`
-	Removed   bool   `json:"removed"`
+	QuestionID    string `json:"question_id,omitempty"`
+	QuestionTitle string `json:"question_title,omitempty"`
+	ReplyTo       int64  `json:"reply_to,omitempty"`
+	Version       int64  `json:"version"`
+	Seq           int64  `json:"seq"`
+	Sender        Person `json:"sender"`
+	Body          string `json:"body"`
+	CreatedAt     int64  `json:"created_at"`
+	Removed       bool   `json:"removed"`
 }
 type History struct {
+	Topic    *Topic    `json:"topic,omitempty"`
 	Speakers int64     `json:"speakers,omitempty"`
 	Cursor   int64     `json:"cursor"`
 	Room     Room      `json:"room"`
@@ -81,15 +85,17 @@ type Inbox struct {
 	Invites int64  `json:"invites"`
 }
 type Command struct {
-	Op       string   `json:"op"`
-	RoomID   string   `json:"room_id,omitempty"`
-	Target   string   `json:"target,omitempty"`
-	Title    string   `json:"title,omitempty"`
-	Body     string   `json:"body,omitempty"`
-	Seq      int64    `json:"seq,omitempty"`
-	Members  []string `json:"members,omitempty"`
-	ReportID string   `json:"report_id,omitempty"`
-	Reason   string   `json:"reason,omitempty"`
+	QuestionID string   `json:"question_id,omitempty"`
+	ReplyTo    int64    `json:"reply_to,omitempty"`
+	Op         string   `json:"op"`
+	RoomID     string   `json:"room_id,omitempty"`
+	Target     string   `json:"target,omitempty"`
+	Title      string   `json:"title,omitempty"`
+	Body       string   `json:"body,omitempty"`
+	Seq        int64    `json:"seq,omitempty"`
+	Members    []string `json:"members,omitempty"`
+	ReportID   string   `json:"report_id,omitempty"`
+	Reason     string   `json:"reason,omitempty"`
 }
 type Result struct {
 	RoomID string `json:"room_id,omitempty"`

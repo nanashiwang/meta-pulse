@@ -89,15 +89,15 @@ func (s *Store) Inbox(ctx context.Context, user, before string) (Inbox, error) {
 	return out, tx.Commit()
 }
 func (s *Store) History(ctx context.Context, user, id string, before, after int64) (History, error) {
-	return s.history(ctx, user, id, before, after, -1)
+	return s.history(ctx, user, id, before, after, -1, "")
 }
 func (s *Store) Changes(ctx context.Context, user, id string, version int64) (History, error) {
 	if version < 0 {
 		return History{}, ErrInvalid
 	}
-	return s.history(ctx, user, id, 0, 0, version)
+	return s.history(ctx, user, id, 0, 0, version, "")
 }
-func (s *Store) history(ctx context.Context, user, id string, before, after, version int64) (History, error) {
+func (s *Store) history(ctx context.Context, user, id string, before, after, version int64, topic string) (History, error) {
 	out := History{Messages: []Message{}}
 	if (id != LobbyID && !validID(id)) || before < 0 || after < 0 || before > 0 && after > 0 {
 		return out, ErrInvalid
@@ -118,6 +118,12 @@ func (s *Store) history(ctx context.Context, user, id string, before, after, ver
 	out.Cursor = r.Version
 	if id == LobbyID {
 		out.Room.ID = LobbyID
+		if topic != "" {
+			out.Topic, err = loadTopic(ctx, tx, user, topic, r.ID)
+			if err != nil {
+				return out, err
+			}
+		}
 		if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM metar_chat_lobby_activity WHERE last_sent>?`, s.Now().Unix()-600).Scan(&out.Speakers); err != nil {
 			return out, err
 		}
@@ -154,6 +160,14 @@ func (s *Store) history(ctx context.Context, user, id string, before, after, ver
 	}
 	query := "SELECT m.seq,u.id,u.username,u.display_name,u.avatar,m.body,m.created_at,m.removed,m.version FROM metar_chat_message m JOIN `user` u ON u.id=m.sender_id WHERE m.room_id=? AND m.seq>=?"
 	args := []any{r.ID, r.Since}
+	if topic != "" {
+		query += " AND EXISTS (SELECT 1 FROM metar_chat_topic t WHERE t.room_id=m.room_id AND t.seq=m.seq AND t.question_id=?)"
+		args = append(args, topic)
+		// Keep redactions in the incremental stream to invalidate loaded rows.
+		if version < 0 {
+			query += " AND m.removed=0"
+		}
+	}
 	if before > 0 {
 		query += " AND m.seq<?"
 		args = append(args, before)
@@ -194,6 +208,11 @@ func (s *Store) history(ctx context.Context, user, id string, before, after, ver
 		out.Messages = out.Messages[:50]
 		if version >= 0 {
 			out.Cursor = out.Messages[49].Version
+		}
+	}
+	if id == LobbyID && len(out.Messages) > 0 {
+		if err = attachTopics(ctx, tx, r.ID, out.Messages); err != nil {
+			return out, err
 		}
 	}
 	if after == 0 && version < 0 {

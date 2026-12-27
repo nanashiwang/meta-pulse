@@ -769,6 +769,8 @@
     "社区最新动态": "Latest activity",
     "热门话题": "Popular topics",
     "近期热门": "Trending questions",
+    "综合": "Overview",
+    "评论": "Comments",
     "最近活跃": "Active",
     "最新发布": "Newest",
     "热门": "Trending",

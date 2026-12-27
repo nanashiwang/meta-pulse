@@ -159,3 +159,12 @@ html:has(.lobby-dialog[open]) {overflow:hidden}
   .lobby-dialog .lobby-tools button,.lobby-dialog .lobby-report button {min-height:36px}
   .lobby-panel input {font-size:16px}
 }
+
+.lobby-topic:not([hidden]),.lobby-reference {display:flex;align-items:center;gap:6px;padding:4px 7px;background:var(--tint);font-size:12px;min-width:0}
+.lobby-topic a,.lobby-reference a.lobby-post {flex:1;min-width:0;color:var(--lobby-accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:550;margin:0;padding:0}
+.lobby-topic button,.lobby-reference button {flex:none}
+.lobby-reference {border-left:2px solid var(--lobby-accent);margin-bottom:4px;border-radius:4px;line-height:1.4}
+.lobby-topic [aria-pressed=true],.lobby-tools .lobby-draft-link {color:var(--lobby-accent)}
+.lobby-tools {flex-wrap:wrap}
+.lobby-share [data-lobby-count]:empty {display:none}
+.lobby-share [data-lobby-count] {font-weight:650;font-variant-numeric:tabular-nums;color:var(--community-selected)}

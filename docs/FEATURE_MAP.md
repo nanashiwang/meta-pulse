@@ -244,6 +244,10 @@ AI 内容自报：`services/forum/answer-ai-content-disclosure.patch` 为原生�
 
 Pulse 抽奖卡显示对应闪电奖品的实际附加经验；已确认结果可同步附加经验到账状态，不重播开奖。
 
+## 社区讨论联动
+
+首页「聊聊」与原帖正文下方「相关聊天」共用[大厅客户端](../metar-frontend/production/src/lobby.js)、[关联索引](../services/forum-plugin/user-center-pulse/chat/topics.go)和[按帖提醒](../services/forum-plugin/user-center-pulse/chat/topic_notices.go)。仅已激活成员读取；普通公开评论统计、最近活跃、通知分类、详情预览与回答编辑器见 [Answer 补丁](../services/forum/answer-linked-discussions.patch)。[铃铛及手机消息](../metar-frontend/production/src/notices.js)沿用收件箱和原生定位。验证：[数据库回归](../services/forum-plugin/user-center-pulse/chat/topics_test.go)、[浏览器回归](../metar-frontend/production/tests/linked-discussions.test.js)、[补丁栈](../services/forum/test-intents.py)。[使用说明](COMMUNITY_V2.md#聊聊评论和消息) · [取舍](../.agents/notes/implemented/feature/2026-12-27-linked-discussions.md)。
+
 ## 个人回复列表与评论提及
 
 个人空间的「我回过的帖」按本人最近一次可见回答或评论合并主题，支持标题查询和直接定位。评论和回复用原生编辑器选取参与者或搜索用户，复用通知中心；同一评论的回复、提及和作者提醒按接收人去重。只从公开已发布的评论提及发通知，不处理 AI 请求。

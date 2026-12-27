@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -67,7 +68,7 @@ func (uc *UserCenter) registerChat(r *gin.RouterGroup, session func(*gin.Context
 		r.POST("/metar/chat/reports", uc.chatHandler("command", session, true, siteURL))
 		return
 	}
-	for _, op := range []string{"summary", "inbox", "messages", "people", "blocks"} {
+	for _, op := range []string{"summary", "inbox", "messages", "people", "blocks", "topics", "topic-notices"} {
 		r.GET("/metar/chat/"+op, uc.chatHandler(op, session, false, siteURL))
 	}
 	r.POST("/metar/chat/command", uc.chatHandler("command", session, false, siteURL))
@@ -108,7 +109,10 @@ func (uc *UserCenter) chatHandler(op string, session func(*gin.Context) (string,
 		switch op {
 		case "inbox", "reports":
 			allowed["before"] = true
+		case "topics":
+			allowed["ids"] = true
 		case "messages":
+			allowed["question_id"] = true
 			allowed["room_id"] = true
 			allowed["before"] = true
 			allowed["after"] = true
@@ -135,6 +139,10 @@ func (uc *UserCenter) chatHandler(op string, session func(*gin.Context) (string,
 		}
 		var result any
 		switch op {
+		case "topics":
+			result, err = store.TopicCounts(ctx, user, strings.Split(q.Get("ids"), ","))
+		case "topic-notices":
+			result, err = store.TopicNotices(ctx, user)
 		case "summary":
 			result, err = store.Summary(ctx, user)
 		case "inbox":
@@ -157,16 +165,27 @@ func (uc *UserCenter) chatHandler(op string, session func(*gin.Context) (string,
 					*dst = n
 				}
 			}
+			if q.Has("question_id") && (q.Get("room_id") != chat.LobbyID || q.Get("question_id") == "") {
+				err = chat.ErrInvalid
+			}
 			if err == nil {
 				if q.Has("version") {
 					version, e := strconv.ParseInt(q.Get("version"), 10, 64)
 					if e != nil || version < 0 || strconv.FormatInt(version, 10) != q.Get("version") || before != 0 || after != 0 {
 						err = chat.ErrInvalid
 					} else {
-						result, err = store.Changes(ctx, user, q.Get("room_id"), version)
+						if q.Has("question_id") {
+							result, err = store.TopicHistory(ctx, user, q.Get("question_id"), 0, 0, version)
+						} else {
+							result, err = store.Changes(ctx, user, q.Get("room_id"), version)
+						}
 					}
 				} else {
-					result, err = store.History(ctx, user, q.Get("room_id"), before, after)
+					if q.Has("question_id") {
+						result, err = store.TopicHistory(ctx, user, q.Get("question_id"), before, after, -1)
+					} else {
+						result, err = store.History(ctx, user, q.Get("room_id"), before, after)
+					}
 				}
 			}
 		case "command":

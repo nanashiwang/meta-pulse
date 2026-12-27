@@ -252,6 +252,14 @@
     const characters = Array.from(description);
     const excerpt = characters.length > 28 ? characters.slice(0, 28).join('') + '…' : description;
     const replyCount = Math.max(0, Number(question.answer_count) || 0);
+    const summary = question.comments;
+    const count = Math.max(0, Number(summary?.count) || 0);
+    const post = questionHref(question.id || question.question_id);
+    const target = post + (summary?.answer_id ? '/' + encodeURIComponent(summary.answer_id) : '')
+      + (summary?.comment_id ? '?commentId=' + encodeURIComponent(summary.comment_id) : '');
+    const preview = count && summary.text ? external(target,
+      `<span><b>${esc(summary.name || t('评论'))}</b> · ${esc(summary.text)}</span>${summary.at ? `<time>${esc(time(summary.at))}</time>` : ''}`, 'discussion-comment-preview') : '';
+    const counter = `<strong>${number(count)}</strong><span>${t('评论')}</span>`;
     const seen = new Set();
     const participants = [author, ...(Array.isArray(question.participants) ? question.participants : [question.last_reply?.user_info])]
       .filter(user => {
@@ -274,13 +282,15 @@
           ${hasAcceptedAnswer ? badge(I('check', 'sm') + t(kind === 'help' ? '已解决' : '已采纳'), 'green') : ''}
         </div>
         ${excerpt ? `<p class="discussion-excerpt">${esc(excerpt)}</p>` : ''}
+        ${preview}
       </div>
       <div class="discussion-participants">
         ${participants.map(user => publicAuthor(user, `<span title="${esc(displayName(user))}">${avatar(user)}<span class="visually-hidden">${esc(displayName(user))}</span></span>`, 'discussion-avatar')).join('')}
-        ${withLobby === true ? `<button type="button" class="lobby-share" data-lobby-share aria-label="${t('分享到公共聊天室')}">${I('chat','sm')}${t('聊聊')}</button>` : ''}
+        ${withLobby === true ? `<button type="button" class="lobby-share" data-lobby-share aria-label="${t('分享到公共聊天室')}">${I('chat','sm')}${t('聊聊')}<span data-lobby-count></span></button>` : ''}
       </div>
       <div class="discussion-view-count"><strong>${number(Math.max(0, Number(question.view_count) || 0))}</strong><span>${t('浏览')}</span></div>
       ${external(questionHref(question.id || question.question_id), `<strong>${number(replyCount)}</strong><span>${t('回答')}</span>`, 'discussion-reply-count')}
+      ${!summary ? '' : count ? external(target, counter, 'discussion-comment-count') : `<div class="discussion-comment-count">${counter}</div>`}
     </article>`;
   }
 
@@ -591,7 +601,7 @@
 
   function mobileBottom() {
     const { path, query } = route();
-    const entry = (url,label,icon) => link(url, I(icon) + esc(label), routeMatchesNavigation(path, query.toString(), url) ? 'active' : '');
+    const entry = (url,label,icon) => link(url, I(icon) + esc(label) + (icon==='bell' ? '<span class="account-unread-dot" data-account-unread hidden></span>' : ''), routeMatchesNavigation(path, query.toString(), url) ? 'active' : '');
     return `<nav class="mobile-bottom" aria-label="${t('移动端主导航')}">${entry('/latest',t('首页'),'chat')}${entry('/knowledge',t('发现'),'search')}${external(config.answerAskPath,I('plus')+t('发布'),'mobile-compose')}${entry('/me/notifications',t('消息'),'bell')}${entry('/me',t('我的'),'user')}</nav>`;
   }
 
@@ -673,6 +683,7 @@
     const view = document.getElementById('view');
     if (view) view.innerHTML = html;
     mountCommunityView(view);
+    noticeCenter?.chatList();
     fitFooter();
     document.title = `${currentTitle()} · ${config.siteName}`;
     syncNavigation();
@@ -762,7 +773,7 @@
     try{await loadFeatureScript('search-suggestions','MetarSearchSuggestions');window.MetarSearchSuggestions.install(window,{navigate:value=>{if(personalNativeView&&!personalNativeView.confirmLeave())return;if(/^\/questions\/[a-zA-Z0-9]+$/.test(value)){window.location.assign(value);return;}if(router.go(value))navigate();}});}catch(_){}
   }
 
-  const questionOrders = () => ({ active: t("最近活跃"), newest: t("最新发布"), hot: t("热门"), score: t("高赞"), unanswered: t("待回答") });
+  const questionOrders = () => ({ active: t("综合"), recent: t("最近活跃"), newest: t("最新发布"), hot: t("热门"), score: t("高赞"), unanswered: t("待回答") });
 
   function enhanceTaxonomy() {
     const node = document.querySelector('[data-taxonomy-filter]');
@@ -1007,6 +1018,8 @@
         chat:window.MetarChat, api:answer, user:String(currentUser.id), current, draft:lobbyDraft,
         english:getLanguage()==='en_US', avatar, esc, profileHref, questionHref, icon:I, recommendations,
       });
+      const requested = lobby && route().query.get('chatPost');
+      if (requested && /^[A-Za-z0-9]{1,19}$/.test(requested)) lobby.share(requested,'');
     } catch (_) {
       if (current()) notice(`<span>${t('聊天室暂时无法加载')}</span><button class="btn small" type="button" data-action="retry-lobby">${t('重试')}</button>`);
     }
@@ -1086,7 +1099,7 @@
     const stream = window.MetarDiscussionStream.batch(result, 0, 50);
     const list = stream.list;
     // The flag and banner must reflect one response, even during a pin rotation.
-    const fromFeed = !tag && !kind && (order === 'active' || order === 'newest');
+    const fromFeed = !tag && !kind && (order === 'active' || order === 'recent' || order === 'newest');
     const notice = fromFeed ? announcementLink(list.find(item => item.pin === 2 &&
       Array.isArray(item.tags) && item.tags.some(label => label?.slug_name === 'announcement'))) : '';
     const base = tag ? `/topic/${encodeURIComponent(tag)}` : '/latest';
@@ -1102,7 +1115,7 @@
     </div></details>`;
     const kindLinks = (intents?.kinds || []).map(value => link(`${base}?kind=${value}`, esc(intents.label(value,getLanguage()==='en_US')), kind===value?'active':'')).join('');
     const moreLabel = kind ? intents.label(kind,getLanguage()==='en_US') : ['hot','score','unanswered'].includes(order) ? orders[order] : t('更多');
-    const tabs = ['active','newest','help'].map(tab).join('') + (!tag ? tab('featured') + following : '') + `<details class="discussion-more"><summary>${esc(moreLabel)}</summary><div>${['hot','score','unanswered'].map(tab).join('')}${kind ? link(base,t('全部类型')):''}${kindLinks}${link('/topics?view=tags',t('标签'))}</div></details>`;
+    const tabs = ['active','newest','recent','help'].filter(value=>orders[value]).map(tab).join('') + (!tag ? tab('featured') + following : '') + `<details class="discussion-more"><summary>${esc(moreLabel)}</summary><div>${['hot','score','unanswered'].map(tab).join('')}${kind ? link(base,t('全部类型')):''}${kindLinks}${link('/topics?view=tags',t('标签'))}</div></details>`;
     return `<section class="community-discussions"${tag ? '' : ' data-lobby-home'}>
       ${pageTitle(title)}
       <div data-tag-shortcuts><p class="muted">${t('正在加载…')}</p></div>
@@ -1138,7 +1151,8 @@
     if (currentUserState === 'unavailable') return identityUnavailable(title);
     if (!currentUser) return loginRequired(title, t('请先登录社区账号。'));
     if (!isActiveUser(currentUser)) return accountUnavailable(title);
-    return pageTitle(title) + '<section class="personal-native" data-personal-native><p data-native-status role="status">' + t('正在加载…') + '</p><iframe title="' + esc(title) + '" hidden></iframe><p class="prod-page-note"><a data-native-original class="textlink" target="_blank" rel="noopener">' + t('在独立页面打开') + '</a></p></section>' + footer();
+    const topics = route().path==='/me/notifications' && !route().query.get('filter') && route().query.get('view')!=='achievement' ? '<section class="card card-pad topic-notices" data-topic-notices hidden></section>' : '';
+    return pageTitle(title) + topics + '<section class="personal-native" data-personal-native><p data-native-status role="status">' + t('正在加载…') + '</p><iframe title="' + esc(title) + '" hidden></iframe><p class="prod-page-note"><a data-native-original class="textlink" target="_blank" rel="noopener">' + t('在独立页面打开') + '</a></p></section>' + footer();
   }
   async function mountPersonalNative() {
     const root = document.querySelector('[data-personal-native]');
@@ -2143,6 +2157,11 @@
     if (restoreFocus) menu.querySelector('summary')?.focus();
   }
 
+  let noticeCenter;
+  function stopNotices() {
+    noticeCenter?.dispose();
+    noticeCenter=undefined;
+  }
   async function refreshAccountExtras() {
     const user = currentUser;
     if (!user || currentUserState !== 'ready' || Date.now() - extrasUpdatedAt < 30000) return;
@@ -2155,7 +2174,12 @@
       }).catch(() => {});
     }
     const unreadNode = document.querySelector('[data-account-unread]');
-    if (unreadNode && isActiveUser(user)) {
+    if (unreadNode && isActiveUser(user) && window.MetarNotices) {
+      stopNotices();
+      const session=answer.token();
+      noticeCenter=window.MetarNotices.mount({api:answer,user:user.id,english:getLanguage()==='en_US',esc,time,
+        current:()=>currentUser===user && answer.token()===session});
+    } else if (unreadNode && isActiveUser(user)) {
       answer.request('/notification/status').then((status) => {
         if (!unreadNode.isConnected || currentUser !== user) return;
         unreadNode.hidden = !(Number(status?.inbox) > 0);
@@ -2180,7 +2204,7 @@
     finally { chatUnreadBusy = false; if (!document.hidden) chatUnreadTimer = setTimeout(refreshChatUnread, 30000); }
   }
   document.addEventListener('visibilitychange', () => { clearTimeout(chatUnreadTimer); if (!document.hidden) refreshChatUnread(); });
-  window.addEventListener('pagehide', () => { clearTimeout(chatUnreadTimer); chatView?.dispose(); disposeLobby(); });
+  window.addEventListener('pagehide', () => { stopNotices(); clearTimeout(chatUnreadTimer); chatView?.dispose(); disposeLobby(); });
 
   function closeMobileMenu() {
     window.MetarSidebar?.closeMobile();
@@ -2336,6 +2360,7 @@
   }
 
   function initializeIdentity() {
+    stopNotices();
     window.MetarSearchV2?.clear();
     disposeLobby();
     lobbyDraft = {};

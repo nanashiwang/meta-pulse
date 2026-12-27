@@ -290,3 +290,33 @@ html.community-wide .page-inner:has(.home-v2) {max-width:1360px}
 @media(forced-colors:active) {
   .home-density [aria-pressed=true],.home-v2 .tag-shortcut[aria-current=page] {outline:2px solid Highlight;outline-offset:-3px}
 }
+
+/* Only rows from a server with the complete public projection get a column. */
+.discussion-row:has(.discussion-comment-count) {grid-template-columns:minmax(0,1fr) auto 52px 50px 54px}
+.discussion-comment-count {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:12px;line-height:1.35;color:var(--muted);overflow-wrap:anywhere;min-width:0;text-align:center}
+.discussion-comment-count strong {font-size:13px;font-weight:550;color:var(--text)}
+a.discussion-comment-count:hover,a.discussion-comment-count:hover strong {color:var(--green)}
+.discussion-comment-preview {display:none}
+.home-v2[data-feed-mode=rich] .discussion-comment-preview {display:flex;align-items:baseline;gap:8px;min-width:0;max-width:100%;font-size:12px;color:var(--home-quiet);line-height:1.55;margin-top:2px}
+.discussion-comment-preview span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0;border-inline-start:2px solid var(--border);padding-inline-start:8px}
+.discussion-comment-preview b {color:var(--community-selected);font-weight:550}
+.discussion-comment-preview time {flex:none;font-size:11px}
+.discussion-comment-preview:hover span {color:var(--green);border-color:var(--green)}
+@container home-feed (max-width:800px) {
+  .home-v2 .discussion-row:has(.discussion-comment-count) {grid-template-columns:minmax(0,1fr) repeat(3,fit-content(22%));gap:6px 9px}
+  .home-v2 .discussion-row:has(.discussion-comment-count) .discussion-main {grid-column:1/-1}
+  .home-v2 .discussion-row:has(.discussion-comment-count) .discussion-participants {grid-column:1;grid-row:2;flex-wrap:wrap}
+  .home-v2 .discussion-comment-count {flex-direction:row;flex-wrap:wrap;gap:0 4px;min-height:32px;color:var(--home-quiet)}
+}
+@container home-feed (max-width:450px) {
+  .home-v2 .discussion-row:has(.discussion-comment-count) .discussion-avatar:nth-child(n+3) {display:none}
+  .home-v2 .discussion-row:has(.discussion-comment-count) :is(.discussion-comment-count,.discussion-reply-count,.discussion-view-count) {flex-direction:column;font-size:11px;min-width:0;width:auto;max-width:57px}
+}
+@container home-feed (max-width:330px) {
+  .home-v2 .discussion-row:has(.discussion-comment-count) .discussion-avatar:not(:first-child) {display:none}
+  .home-v2 .discussion-row:has(.discussion-comment-count) .lobby-share {margin:0;padding-inline:1px}
+  .home-v2 .discussion-row:has(.discussion-comment-count) .lobby-share .ico {display:none}
+}
+@media(max-width:680px) {
+  .discussion-row:has(.discussion-comment-count) {grid-template-columns:minmax(0,1fr) 40px 40px 52px}
+}
