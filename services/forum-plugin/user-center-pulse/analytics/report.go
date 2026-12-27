@@ -3,7 +3,10 @@ package analytics
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -31,28 +34,43 @@ type Cohort struct {
 	D30                 *Ratio `json:"d30"`
 	WorkdaysKnown       bool   `json:"workdays_known"`
 	WorkdaysMature      bool   `json:"workdays_mature"`
+	MissingCalendarYear int    `json:"missing_calendar_year,omitempty"`
+	WorkdayEnd          string `json:"workday_end,omitempty"`
 	WorkdayUsers        int    `json:"workday_users"`
 	WorkdayActiveDays   int    `json:"workday_active_days"`
 	WorkdayDistribution [8]int `json:"workday_distribution"`
 }
-type Summary struct {
-	Registered       int    `json:"registered"`
-	Available        int    `json:"available"`
-	Activated        int    `json:"activated"`
-	New7             int    `json:"new7"`
-	DAU              *int   `json:"dau"`
-	WAU              *int   `json:"wau"`
-	MAU              *int   `json:"mau"`
-	EffectiveDAU     *int   `json:"effective_dau"`
-	EffectiveWAU     *int   `json:"effective_wau"`
-	EffectiveMAU     *int   `json:"effective_mau"`
-	Authors7         int    `json:"authors7"`
-	Answerers7       int    `json:"answerers7"`
-	Posts7           int    `json:"posts7"`
-	Answers7         int    `json:"answers7"`
-	Unanswered       int    `json:"unanswered"`
+
+// HelpHealth is absent until Answer has usable intent data. An empty mature
+// cohort, unlike an unavailable projection, still has a known denominator of 0.
+type HelpHealth struct {
+	Unsolved         int    `json:"unsolved"`
 	Reply24h         Ratio  `json:"reply24h"`
 	FirstReplyMedian *int64 `json:"first_reply_median_seconds"`
+}
+
+type Summary struct {
+	Registered       int         `json:"registered"`
+	Available        int         `json:"available"`
+	Activated        int         `json:"activated"`
+	New7             int         `json:"new7"`
+	DAU              *int        `json:"dau"`
+	WAU              *int        `json:"wau"`
+	MAU              *int        `json:"mau"`
+	EffectiveDAU     *int        `json:"effective_dau"`
+	EffectiveWAU     *int        `json:"effective_wau"`
+	EffectiveMAU     *int        `json:"effective_mau"`
+	Authors7         int         `json:"authors7"`
+	FirstAuthors7    int         `json:"first_authors7"`
+	RepeatAuthors7   int         `json:"repeat_authors7"`
+	Top3PostShare7   Ratio       `json:"top3_post_share7"`
+	Answerers7       int         `json:"answerers7"`
+	Posts7           int         `json:"posts7"`
+	Answers7         int         `json:"answers7"`
+	Unanswered       int         `json:"unanswered"`
+	Help             *HelpHealth `json:"help"`
+	Reply24h         Ratio       `json:"reply24h"`
+	FirstReplyMedian *int64      `json:"first_reply_median_seconds"`
 }
 type Conversion struct {
 	WindowDays int    `json:"window_days"`
@@ -78,6 +96,9 @@ type registration struct {
 }
 type activity struct{ User, Day, Kind string }
 
+const validQuestion = "q.status IN(1,2)"
+const publicHelp = "q.metar_kind='help' AND q.`show`=1"
+
 func eligible(alias string) string {
 	return "NOT EXISTS(SELECT 1 FROM user_role_rel r WHERE r.user_id=" + alias + ".id AND r.role_id=2) AND NOT EXISTS(SELECT 1 FROM metar_ops_label l WHERE l.user_id=" + alias + ".id AND l.label='内部测试')"
 }
@@ -91,7 +112,7 @@ func quantile(v []int64, p int) *int64 {
 	return &x
 }
 func (s *Store) Report(ctx context.Context, admin string, days int) (Report, error) {
-	out := Report{Daily: []Daily{}, Cohorts: []Cohort{}, CalendarYears: []int{2026}, Conversion: Conversion{WindowDays: 7}}
+	out := Report{Daily: []Daily{}, Cohorts: []Cohort{}, CalendarYears: calendarYears(), Conversion: Conversion{WindowDays: 7}}
 	if e := s.CheckAdmin(ctx, admin); e != nil {
 		return out, e
 	}
@@ -142,8 +163,8 @@ func (s *Store) Report(ctx context.Context, admin string, days int) (Report, err
 	// Content facts are read from Answer; current moderation state determines validity.
 	queries := []string{
 		"SELECT d.user_id,d.day,IF(d.effective,'read','visit') FROM metar_ops_day d JOIN `user` u ON u.id=d.user_id WHERE d.day>=? AND d.day<? AND " + eligible("u"),
-		"SELECT q.user_id,DATE_FORMAT(CONVERT_TZ(q.created_at,'+00:00','+08:00'),'%Y-%m-%d'),'question' FROM question q JOIN `user` u ON u.id=q.user_id WHERE q.status IN(1,2) AND q.created_at>=FROM_UNIXTIME(?) AND q.created_at<FROM_UNIXTIME(?) AND " + eligible("u"),
-		"SELECT a.user_id,DATE_FORMAT(CONVERT_TZ(a.created_at,'+00:00','+08:00'),'%Y-%m-%d'),'answer' FROM answer a JOIN question q ON q.id=a.question_id JOIN `user` u ON u.id=a.user_id WHERE a.status=1 AND q.status IN(1,2) AND a.created_at>=FROM_UNIXTIME(?) AND a.created_at<FROM_UNIXTIME(?) AND " + eligible("u"),
+		"SELECT q.user_id,DATE_FORMAT(CONVERT_TZ(q.created_at,'+00:00','+08:00'),'%Y-%m-%d'),'question' FROM question q JOIN `user` u ON u.id=q.user_id WHERE " + validQuestion + " AND q.created_at>=FROM_UNIXTIME(?) AND q.created_at<FROM_UNIXTIME(?) AND " + eligible("u"),
+		"SELECT a.user_id,DATE_FORMAT(CONVERT_TZ(a.created_at,'+00:00','+08:00'),'%Y-%m-%d'),'answer' FROM answer a JOIN question q ON q.id=a.question_id JOIN `user` u ON u.id=a.user_id WHERE a.status=1 AND " + validQuestion + " AND a.created_at>=FROM_UNIXTIME(?) AND a.created_at<FROM_UNIXTIME(?) AND " + eligible("u"),
 	}
 	for i, query := range queries {
 		var args []any
@@ -208,23 +229,13 @@ func (s *Store) Report(ctx context.Context, admin string, days int) (Report, err
 	out.Summary.EffectiveDAU = distinct(effective, 1)
 	out.Summary.EffectiveWAU = distinct(effective, 7)
 	out.Summary.EffectiveMAU = distinct(effective, 30)
-	authors, answerers := map[string]bool{}, map[string]bool{}
-	week := Day(today.AddDate(0, 0, -7))
-	for _, a := range acts {
-		if a.Day < week {
-			continue
-		}
-		if a.Kind == "question" {
-			authors[a.User] = true
-			out.Summary.Posts7++
-		}
-		if a.Kind == "answer" {
-			answerers[a.User] = true
-			out.Summary.Answers7++
-		}
+	weekStart := today.AddDate(0, 0, -7)
+	week := Day(weekStart)
+	authors := out.Summary.weeklySupply(acts, week, Day(today))
+	out.Summary.FirstAuthors7, e = s.firstAuthors(ctx, authors, weekStart)
+	if e != nil {
+		return out, e
 	}
-	out.Summary.Authors7 = len(authors)
-	out.Summary.Answerers7 = len(answerers)
 	for _, u := range users {
 		if Day(time.Unix(u.At, 0)) >= week {
 			out.Summary.New7++
@@ -258,8 +269,63 @@ func (s *Store) Report(ctx context.Context, admin string, days int) (Report, err
 	if e = s.conversion(ctx, &out, start, today); e != nil {
 		return out, e
 	}
+	// Last and optional: an older Answer schema must not break site-wide metrics.
+	out.Summary.Help = s.helpHealth(ctx, today)
 	return out, nil
 }
+
+// weeklySupply uses the same moderated, eligible activity rows as daily trends.
+// Return only the IDs needed for the historical first-post check, never a ranking.
+func (s *Summary) weeklySupply(acts []activity, from, until string) []string {
+	posts, answerers := map[string]int{}, map[string]bool{}
+	for _, a := range acts {
+		if a.Day < from || a.Day >= until {
+			continue
+		}
+		switch a.Kind {
+		case "question":
+			posts[a.User]++
+			s.Posts7++
+		case "answer":
+			answerers[a.User] = true
+			s.Answers7++
+		}
+	}
+	s.Authors7, s.Answerers7 = len(posts), len(answerers)
+	for _, n := range posts {
+		if n >= 2 {
+			s.RepeatAuthors7++
+		}
+	}
+	counts := slices.Sorted(maps.Values(posts))
+	s.Top3PostShare7.Denominator = s.Posts7
+	for _, n := range counts[max(0, len(counts)-3):] {
+		s.Top3PostShare7.Numerator += n
+	}
+	return slices.Collect(maps.Keys(posts))
+}
+
+// The report lookback is not an author's lifetime. Restrict history to this
+// week's eligible authors and batch by Answer's indexed question.user_id.
+func (s *Store) firstAuthors(ctx context.Context, authors []string, week time.Time) (int, error) {
+	first := 0
+	for batch := range slices.Chunk(authors, 500) {
+		args := make([]any, 0, len(batch)+1)
+		for _, id := range batch {
+			args = append(args, id)
+		}
+		args = append(args, week.Unix())
+		q := "SELECT COUNT(*) FROM `user` u WHERE u.id IN (?" + strings.Repeat(",?", len(batch)-1) + ") AND " + eligible("u") +
+			" AND NOT EXISTS(SELECT 1 FROM question q WHERE q.user_id=u.id AND " + validQuestion + " AND q.created_at<FROM_UNIXTIME(?))"
+		var n int
+		if err := s.DB.QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
+			return 0, err
+		}
+		first += n
+	}
+	return first, nil
+}
+
 func aggregate(users []registration, acts []activity, start, today, first time.Time) ([]Daily, []Cohort) {
 	active, effective, authors, answerers := map[string]map[string]bool{}, map[string]map[string]bool{}, map[string]map[string]bool{}, map[string]map[string]bool{}
 	posts, answers, newusers := map[string]int{}, map[string]int{}, map[string][]registration{}
@@ -309,9 +375,13 @@ func aggregate(users []registration, acts []activity, start, today, first time.T
 		c.D1 = retention(1)
 		c.D7 = retention(7)
 		c.D30 = retention(30)
-		workdays, known := FirstWorkdays(d)
-		c.WorkdaysKnown = known
-		c.WorkdaysMature = known && !d.Before(first) && workdays[6] < Day(today)
+		workdays, missingYear := workdayWindow(d)
+		c.MissingCalendarYear = missingYear
+		c.WorkdaysKnown = workdays != nil
+		if c.WorkdaysKnown {
+			c.WorkdayEnd = workdays[len(workdays)-1]
+			c.WorkdaysMature = !d.Before(first) && c.WorkdayEnd < Day(today)
+		}
 		if c.WorkdaysMature {
 			c.WorkdayUsers = len(members)
 			for _, u := range members {
@@ -330,38 +400,84 @@ func aggregate(users []registration, acts []activity, start, today, first time.T
 	return daily, cohorts
 }
 func (s *Store) contentHealth(ctx context.Context, out *Report, today time.Time) error {
-	q := "SELECT COUNT(*) FROM question q JOIN `user` u ON u.id=q.user_id WHERE q.status IN(1,2) AND " + eligible("u") + " AND NOT EXISTS(SELECT 1 FROM answer a WHERE a.question_id=q.id AND a.status=1 AND a.user_id<>q.user_id)"
+	q := "SELECT COUNT(*) FROM question q JOIN `user` u ON u.id=q.user_id WHERE " + validQuestion + " AND " + eligible("u") + " AND NOT EXISTS(SELECT 1 FROM answer a WHERE a.question_id=q.id AND a.status=1 AND a.user_id<>q.user_id)"
 	if e := s.DB.QueryRowContext(ctx, q).Scan(&out.Summary.Unanswered); e != nil {
 		return e
 	}
-	// Use a seven-day publication cohort with a full 24-hour response opportunity.
-	rows, e := s.DB.QueryContext(ctx, "SELECT UNIX_TIMESTAMP(q.created_at),MIN(UNIX_TIMESTAMP(a.created_at)) FROM question q JOIN `user` u ON u.id=q.user_id LEFT JOIN answer a ON a.question_id=q.id AND a.status=1 AND a.user_id<>q.user_id AND a.created_at>=q.created_at AND a.created_at<FROM_UNIXTIME(?) WHERE q.status IN(1,2) AND q.created_at>=FROM_UNIXTIME(?) AND q.created_at<FROM_UNIXTIME(?) AND "+eligible("u")+" GROUP BY q.id,q.created_at LIMIT 50001", today.Unix(), today.AddDate(0, 0, -8).Unix(), today.AddDate(0, 0, -1).Unix())
-	if e != nil {
-		return e
+	var err error
+	out.Summary.Reply24h, out.Summary.FirstReplyMedian, err = s.replyStats(ctx, today, false)
+	return err
+}
+
+func (s *Store) helpHealth(ctx context.Context, today time.Time) *HelpHealth {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var h HelpHealth
+	// Mirror Answer's unsolved filter: existing replies do not imply acceptance.
+	q := "SELECT COUNT(*) FROM question q JOIN `user` u ON u.id=q.user_id WHERE " + publicHelp +
+		" AND q.status=1 AND q.accepted_answer_id=0 AND " + eligible("u")
+	if err := s.DB.QueryRowContext(ctx, q).Scan(&h.Unsolved); err != nil {
+		return nil
+	}
+	if h.Unsolved == 0 {
+		// A newly added column with only unclassified legacy posts is not evidence
+		// of a zero backlog. Look for actual public, classified content first.
+		q = "SELECT EXISTS(SELECT 1 FROM question q JOIN `user` u ON u.id=q.user_id WHERE " + validQuestion +
+			" AND q.`show`=1 AND q.metar_kind<>'' AND " + eligible("u") + ")"
+		var covered bool
+		if err := s.DB.QueryRowContext(ctx, q).Scan(&covered); err != nil || !covered {
+			return nil
+		}
+	}
+	var err error
+	h.Reply24h, h.FirstReplyMedian, err = s.replyStats(ctx, today, true)
+	if err != nil {
+		return nil
+	}
+	return &h
+}
+
+// Both series use the same seven mature publication days. Do not remove
+// resolved or closed questions from the denominator after a successful reply.
+func (s *Store) replyStats(ctx context.Context, today time.Time, helpOnly bool) (Ratio, *int64, error) {
+	filter := validQuestion + " AND " + eligible("u")
+	if helpOnly {
+		filter += " AND " + publicHelp
+	}
+	q := "SELECT UNIX_TIMESTAMP(q.created_at),MIN(UNIX_TIMESTAMP(a.created_at)) FROM question q JOIN `user` u ON u.id=q.user_id " +
+		"LEFT JOIN answer a ON a.question_id=q.id AND a.status=1 AND a.user_id<>q.user_id AND a.created_at>=q.created_at AND a.created_at<FROM_UNIXTIME(?) " +
+		"WHERE q.created_at>=FROM_UNIXTIME(?) AND q.created_at<FROM_UNIXTIME(?) AND " + filter + " GROUP BY q.id,q.created_at LIMIT 50001"
+	rows, err := s.DB.QueryContext(ctx, q, today.Unix(), today.AddDate(0, 0, -8).Unix(), today.AddDate(0, 0, -1).Unix())
+	if err != nil {
+		return Ratio{}, nil, err
 	}
 	defer rows.Close()
-	delays := []int64{}
+	var rate Ratio
+	var delays []int64
 	for rows.Next() {
 		var created int64
 		var reply *int64
-		if e = rows.Scan(&created, &reply); e != nil {
-			return e
+		if err = rows.Scan(&created, &reply); err != nil {
+			return Ratio{}, nil, err
 		}
-		out.Summary.Reply24h.Denominator++
+		rate.Denominator++
+		if rate.Denominator > 50000 {
+			return Ratio{}, nil, ErrLimit
+		}
 		if reply != nil {
 			delta := *reply - created
 			delays = append(delays, delta)
 			if delta <= 86400 {
-				out.Summary.Reply24h.Numerator++
+				rate.Numerator++
 			}
 		}
 	}
-	if out.Summary.Reply24h.Denominator > 50000 {
-		return ErrLimit
+	if err := rows.Err(); err != nil {
+		return Ratio{}, nil, err
 	}
-	out.Summary.FirstReplyMedian = quantile(delays, 50)
-	return rows.Err()
+	return rate, quantile(delays, 50), nil
 }
+
 func (s *Store) conversion(ctx context.Context, out *Report, start, today time.Time) error {
 	// Fixed seven-day cohort conversion, excluding cohorts that cannot yet mature.
 	lower := start.Unix()

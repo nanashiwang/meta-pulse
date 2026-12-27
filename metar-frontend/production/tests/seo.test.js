@@ -28,3 +28,9 @@ test('both home entries and list aliases have the same canonical URL', () => {
     assert.equal(policy(path, '?order=hot&page=2').canonical, 'https://metarhub.com/?page=2');
   }
 });
+
+test('personal follows and knowledge queries do not share public feed metadata',()=>{
+  for(const [path,query] of [['/','?order=following'],['/latest','?order=following'],['/knowledge','?q=API']]) {
+    assert.deepEqual(policy(path,query),{canonical:'',robots:'noindex, nofollow'});
+  }
+});

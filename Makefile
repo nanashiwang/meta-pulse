@@ -36,7 +36,8 @@ verify-notes:
 vet:
 	go vet $(GO_MODULES)
 
-test: test-forum-badge-dismiss test-operator-publishing test-forum-frontend-assets test-forum-mail-errors deploy-test test-community test-forum-session test-forum-optional-email test-forum-admin-user-list test-forum-captcha
+test: test-forum-intents test-forum-badge-dismiss test-operator-publishing test-forum-frontend-assets test-forum-mail-errors deploy-test test-community test-forum-session test-forum-optional-email test-forum-admin-user-list test-forum-captcha
+	python3 -B services/forum/test_require_go_tests.py
 	go test $(GO_MODULES)
 
 deploy-test:
@@ -161,7 +162,7 @@ test-account-switch-integration:
 .PHONY: test-marketplace-integration
 test-marketplace-integration:
 	@test -n "$$MARKET_INTEGRATION_DSN" || { echo "请设置以 _market_test 结尾的专用集市测试库" >&2; exit 1; }
-	go test -count=1 -race ./services/forum-plugin/user-center-pulse/marketplace -run TestMySQL -timeout 5m
+	python3 services/forum/require_go_tests.py marketplace -count=1 -race ./services/forum-plugin/user-center-pulse/marketplace -run TestMySQL -timeout 5m
 
 .PHONY: test-forum-session
 test-forum-session:
@@ -196,3 +197,7 @@ test-operator-publishing:
 .PHONY: test-forum-badge-dismiss
 test-forum-badge-dismiss:
 	bash services/forum/test-badge-dismiss.sh
+
+.PHONY: test-forum-intents
+test-forum-intents:
+	bash services/forum/test-intents.sh

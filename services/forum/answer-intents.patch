@@ -1,0 +1,1602 @@
+diff --git a/internal/entity/question_entity.go b/internal/entity/question_entity.go
+--- a/internal/entity/question_entity.go
++++ b/internal/entity/question_entity.go
+@@ -75,6 +75,9 @@
+ 	RevisionID       string    `xorm:"not null default 0 BIGINT(20) revision_id"`
+ 	LinkedCount      int       `xorm:"not null default 0 INT(11) linked_count"`
+ 
++	// Empty means the author/editor never supplied a kind, including pre-upgrade rows.
++	MetarKind string `xorm:"not null default '' VARCHAR(16) INDEX metar_kind" json:"metar_kind"`
++
+ 	ContainsAIGenerated bool `xorm:"'contains_ai_generated' notnull default 0" json:"contains_ai_generated"`
+ }
+ 
+diff --git a/internal/migrations/metar_intents_test.go b/internal/migrations/metar_intents_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/migrations/metar_intents_test.go
+@@ -0,0 +1,38 @@
++package migrations
++
++import (
++	"context"
++	"testing"
++
++	"github.com/apache/answer/internal/base/data"
++	"github.com/apache/answer/internal/entity"
++)
++
++func TestMetarIntentMigration(t *testing.T) {
++	db, err := data.NewDB(false, &data.Database{Driver: "sqlite", Connection: ":memory:"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer db.Close()
++	db.SetMaxOpenConns(1)
++	if err = db.Sync(new(entity.Question)); err != nil {
++		t.Fatal(err)
++	}
++	for _, stmt := range []string{
++		"DROP INDEX IDX_question_metar_kind", "ALTER TABLE question DROP COLUMN metar_kind",
++		`INSERT INTO question (id,original_text,parsed_text,title,accepted_answer_id,contains_ai_generated) VALUES (123,'help','poll','help',23,1)`,
++	} {
++		if _, err = db.Exec(stmt); err != nil {
++			t.Fatal(err)
++		}
++	}
++	for i := 0; i < 2; i++ {
++		if err = addMetarIntents(context.Background(), db); err != nil {
++			t.Fatal(err)
++		}
++	}
++	var q entity.Question
++	if ok, err := db.ID(123).Get(&q); err != nil || !ok || q.MetarKind != "" || q.AcceptedAnswerID != "23" || !q.ContainsAIGenerated || q.Title != "help" {
++		t.Fatalf("legacy row changed: %+v %v", q, err)
++	}
++}
+diff --git a/internal/migrations/migrations.go b/internal/migrations/migrations.go
+--- a/internal/migrations/migrations.go
++++ b/internal/migrations/migrations.go
+@@ -107,6 +107,11 @@
+ 	NewMigration("v1.7.0", "add optional tags", addOptionalTags, true),
+ 	NewMigration("v1.7.1-metar-ai-disclosure", "add AI content disclosure", addAIContentDisclosure, true),
+ 	NewMigration("v1.7.1-metar-announcement", "pin the latest official community announcement", announcement.Backfill, false),
++	NewMigration("v1.7.1-metar-intents", "add optional post intent", addMetarIntents, true),
++}
++
++func addMetarIntents(ctx context.Context, db *xorm.Engine) error {
++	return db.Context(ctx).Sync(new(entity.Question))
+ }
+ 
+ func GetMigrations() []Migration {
+diff --git a/internal/repo/question/question_repo.go b/internal/repo/question/question_repo.go
+--- a/internal/repo/question/question_repo.go
++++ b/internal/repo/question/question_repo.go
+@@ -394,12 +394,30 @@
+ 
+ // GetQuestionPage query question page
+ func (qr *questionRepo) GetQuestionPage(ctx context.Context, page, pageSize int,
+-	tagIDs []string, userID, orderCond string, inDays int, showHidden, showPending bool) (
++	tagIDs []string, userID, orderCond string, inDays int, showHidden, showPending bool, filters ...schema.QuestionIntentFilter) (
+ 	questionList []*entity.Question, total int64, err error) {
+ 	questionList = make([]*entity.Question, 0)
+ 	session := qr.data.DB.Context(ctx)
++	// Apply intent before grouping, counting and pagination, including tag pages.
++	// Existing internal callers (e.g. the hot-score job) supply no filter.
++	var intent schema.QuestionIntentFilter
++	if len(filters) > 0 {
++		intent = filters[0]
++	}
++	waiting := intent.Unsolved == "1"
++	if waiting {
++		// Replies are welcome on an open request until one of them is accepted.
++		if intent.MetarKind != "" && intent.MetarKind != "help" {
++			return questionList, 0, nil
++		}
++		intent.MetarKind = "help"
++		session.And("question.accepted_answer_id = 0")
++	}
++	if intent.MetarKind != "" {
++		session.And("question.metar_kind = ?", intent.MetarKind)
++	}
+ 	status := []int{entity.QuestionStatusAvailable}
+-	if orderCond != "unanswered" {
++	if orderCond != "unanswered" && !waiting {
+ 		status = append(status, entity.QuestionStatusClosed)
+ 	}
+ 	if showPending {
+@@ -424,7 +442,7 @@
+ 		session.And("question.created_at > ?", time.Now().AddDate(0, 0, -inDays))
+ 	}
+ 
+-	home := userID == "" && len(tagIDs) == 0 && inDays == 0 && !showPending && !showHidden
++	home := userID == "" && len(tagIDs) == 0 && inDays == 0 && !showPending && !showHidden && intent.MetarKind == ""
+ 	if home && (orderCond == "newest" || orderCond == "active") {
+ 		// Rank the official pin before other pins without mutating their priority.
+ 		session.OrderBy("CASE WHEN " + announcement.Pinned + " THEN 1 ELSE 0 END DESC")
+@@ -437,7 +455,7 @@
+ 		now := time.Now()
+ 		if home {
+ 			session.And("((question.created_at > ? AND question.post_update_time > ?) OR "+announcement.Pinned+")", now.AddDate(0, 0, -180), now.AddDate(0, 0, -90))
+-		} else {
++		} else if !waiting {
+ 			if inDays == 0 {
+ 				session.And("question.created_at > ?", now.AddDate(0, 0, -180))
+ 			}
+@@ -453,6 +471,9 @@
+ 		session.OrderBy("question.pin desc,question.created_at DESC")
+ 	case "frequent":
+ 		session.OrderBy("question.pin DESC, question.linked_count DESC, question.updated_at DESC")
++	}
++	if intent.MetarKind != "" && orderCond != "newest" {
++		session.Desc("question.id")
+ 	}
+ 
+ 	session.GroupBy("question.id")
+diff --git a/internal/schema/metar_intents_test.go b/internal/schema/metar_intents_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/schema/metar_intents_test.go
+@@ -0,0 +1,37 @@
++package schema
++
++import (
++	"net/http/httptest"
++	"testing"
++
++	"github.com/apache/answer/internal/base/validator"
++	"github.com/gin-gonic/gin"
++	"github.com/jinzhu/copier"
++)
++
++func TestMetarIntentRequests(t *testing.T) {
++	v := validator.GetValidatorByLang("").Validate
++	for _, kind := range []string{"", "discussion", "help", "tutorial", "resource", "project", "poll", "announcement", "Help", " help", "constructor"} {
++		valid := kind != "announcement" && kind != "Help" && kind != " help" && kind != "constructor"
++		both := QuestionAddByAnswer{MetarKind: kind, Title: "How to start", Content: "post body", AnswerContent: "reply body"}
++		var add QuestionAdd
++		if err := copier.Copy(&add, &both); err != nil || add.MetarKind != kind {
++			t.Fatal("joint post lost kind", err)
++		}
++		for _, req := range []any{&both, &add, &QuestionUpdate{ID: "123", Title: both.Title, Content: both.Content, MetarKind: kind}, &QuestionPageReq{QuestionIntentFilter: QuestionIntentFilter{MetarKind: kind}}} {
++			if err := v.Struct(req); (err == nil) != valid {
++				t.Errorf("%T kind=%q: %v", req, kind, err)
++			}
++		}
++	}
++	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
++	ctx.Request = httptest.NewRequest("GET", "/?metar_kind=help&unsolved=1&order=active&tag=abc&page=3&ShowPending=true", nil)
++	var req QuestionPageReq
++	if err := ctx.ShouldBind(&req); err != nil || req.MetarKind != "help" || req.Unsolved != "1" || req.Tag != "abc" || req.Page != 3 || req.ShowPending || req.OrderCond != "active" {
++		t.Fatal("query binding", err, req)
++	}
++	req.Unsolved = "other"
++	if v.Struct(&req) == nil {
++		t.Fatal("malformed waiting filter accepted")
++	}
++}
+diff --git a/internal/schema/question_schema.go b/internal/schema/question_schema.go
+--- a/internal/schema/question_schema.go
++++ b/internal/schema/question_schema.go
+@@ -76,6 +76,8 @@
+ }
+ 
+ type QuestionAdd struct {
++	MetarKind string `validate:"omitempty,oneof=discussion help tutorial resource project poll" json:"metar_kind,omitempty"`
++
+ 	// question title
+ 	Title string `validate:"required,notblank,gte=6,lte=150" json:"title"`
+ 	// content
+@@ -106,6 +108,8 @@
+ }
+ 
+ type QuestionAddByAnswer struct {
++	MetarKind string `validate:"omitempty,oneof=discussion help tutorial resource project poll" json:"metar_kind,omitempty"`
++
+ 	// question title
+ 	Title string `validate:"required,notblank,gte=6,lte=150" json:"title"`
+ 	// content
+@@ -181,6 +185,8 @@
+ }
+ 
+ type QuestionUpdate struct {
++	MetarKind string `validate:"omitempty,oneof=discussion help tutorial resource project poll" json:"metar_kind,omitempty"`
++
+ 	// question id
+ 	ID string `validate:"required" json:"id"`
+ 	// question title
+@@ -236,6 +242,9 @@
+ }
+ 
+ type QuestionInfoResp struct {
++	MetarKind      string `json:"metar_kind"`
++	MetarThumbnail string `json:"metar_thumbnail,omitempty"`
++
+ 	ID                   string         `json:"id" `
+ 	Title                string         `json:"title"`
+ 	UrlTitle             string         `json:"url_title"`
+@@ -346,6 +355,9 @@
+ }
+ 
+ type UserQuestionInfo struct {
++	MetarKind      string `json:"metar_kind"`
++	MetarThumbnail string `json:"metar_thumbnail,omitempty"`
++
+ 	ID               string `json:"question_id"`
+ 	Title            string `json:"title"`
+ 	UrlTitle         string `json:"url_title"`
+@@ -372,8 +384,15 @@
+ 	HotInDays = 90
+ )
+ 
++// QuestionIntentFilter narrows the native feed without redefining its orders.
++type QuestionIntentFilter struct {
++	MetarKind string `validate:"omitempty,oneof=discussion help tutorial resource project poll" form:"metar_kind"`
++	Unsolved  string `validate:"omitempty,oneof=0 1" form:"unsolved"`
++}
++
+ // QuestionPageReq query questions page
+ type QuestionPageReq struct {
++	QuestionIntentFilter
+ 	Page      int    `validate:"omitempty,min=1" form:"page"`
+ 	PageSize  int    `validate:"omitempty,min=1" form:"page_size"`
+ 	OrderCond string `validate:"omitempty,oneof=newest active hot score unanswered recommend frequent" form:"order"`
+@@ -381,10 +400,11 @@
+ 	Username  string `validate:"omitempty,gt=0,lte=100" form:"username"`
+ 	InDays    int    `validate:"omitempty,min=1" form:"in_days"`
+ 
+-	LoginUserID      string `json:"-"`
+-	UserIDBeSearched string `json:"-"`
+-	TagID            string `json:"-"`
+-	ShowPending      bool   `json:"-"`
++	// These are resolved by Answer, never by the public list query.
++	LoginUserID      string `json:"-" form:"-"`
++	UserIDBeSearched string `json:"-" form:"-"`
++	TagID            string `json:"-" form:"-"`
++	ShowPending      bool   `json:"-" form:"-"`
+ }
+ 
+ const (
+@@ -400,6 +420,9 @@
+ }
+ 
+ type QuestionPageResp struct {
++	MetarKind      string `json:"metar_kind"`
++	MetarThumbnail string `json:"metar_thumbnail,omitempty"`
++
+ 	Participants []*UserBasicInfo   `json:"participants,omitempty"`
+ 	UserID       string             `json:"-"`
+ 	UserInfo     *UserBasicInfo     `json:"user_info"`
+diff --git a/internal/schema/simple_obj_info_schema.go b/internal/schema/simple_obj_info_schema.go
+--- a/internal/schema/simple_obj_info_schema.go
++++ b/internal/schema/simple_obj_info_schema.go
+@@ -63,6 +63,7 @@
+ }
+ 
+ type UnreviewedRevisionInfoInfo struct {
++	MetarKind           string     `json:"metar_kind,omitempty"`
+ 	CreatedAt           int64      `json:"created_at"`
+ 	ObjectID            string     `json:"object_id"`
+ 	QuestionID          string     `json:"question_id"`
+diff --git a/internal/service/content/metar_intents_test.go b/internal/service/content/metar_intents_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/service/content/metar_intents_test.go
+@@ -0,0 +1,339 @@
++package content_test
++
++import (
++	"context"
++	"encoding/json"
++	"net"
++	"os"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/apache/answer/internal/base/data"
++	"github.com/apache/answer/internal/entity"
++	"github.com/apache/answer/internal/repo/answer"
++	"github.com/apache/answer/internal/repo/collection"
++	"github.com/apache/answer/internal/repo/question"
++	"github.com/apache/answer/internal/repo/revision"
++	roles "github.com/apache/answer/internal/repo/role"
++	"github.com/apache/answer/internal/repo/tag"
++	tags "github.com/apache/answer/internal/repo/tag_common"
++	"github.com/apache/answer/internal/repo/unique"
++	"github.com/apache/answer/internal/repo/user"
++	"github.com/apache/answer/internal/schema"
++	"github.com/apache/answer/internal/service/activity"
++	"github.com/apache/answer/internal/service/activity_common"
++	"github.com/apache/answer/internal/service/activity_queue"
++	"github.com/apache/answer/internal/service/answer_common"
++	"github.com/apache/answer/internal/service/collection_common"
++	"github.com/apache/answer/internal/service/config"
++	"github.com/apache/answer/internal/service/content"
++	"github.com/apache/answer/internal/service/event_queue"
++	"github.com/apache/answer/internal/service/notice_queue"
++	"github.com/apache/answer/internal/service/question_common"
++	"github.com/apache/answer/internal/service/review"
++	"github.com/apache/answer/internal/service/revision_common"
++	"github.com/apache/answer/internal/service/role"
++	"github.com/apache/answer/internal/service/siteinfo_common"
++	"github.com/apache/answer/internal/service/tag_common"
++	"github.com/apache/answer/internal/service/user_common"
++	"github.com/go-sql-driver/mysql"
++)
++
++// Use Answer's real repositories, revision service, page formatter and SQL.
++// Stub unrelated site settings, social state and review side effects only.
++type intentSite struct {
++	siteinfo_common.SiteInfoCommonService
++}
++
++func (intentSite) GetSiteGeneral(context.Context) (*schema.SiteGeneralResp, error) {
++	return &schema.SiteGeneralResp{SiteUrl: "https://forum.test"}, nil
++}
++func (intentSite) GetSiteWrite(context.Context) (*schema.SiteWriteResp, error) {
++	return &schema.SiteWriteResp{}, nil
++}
++func (intentSite) GetSiteInterface(context.Context) (*schema.SiteInterfaceResp, error) {
++	return &schema.SiteInterfaceResp{}, nil
++}
++func (intentSite) FormatAvatar(context.Context, string, string, int) *schema.AvatarInfo {
++	return &schema.AvatarInfo{}
++}
++func (intentSite) FormatListAvatar(_ context.Context, users []*entity.User) map[string]*schema.AvatarInfo {
++	m := map[string]*schema.AvatarInfo{}
++	for _, u := range users {
++		m[u.ID] = &schema.AvatarInfo{}
++	}
++	return m
++}
++
++type intentSocial struct {
++	config.ConfigRepo
++	activity_common.VoteRepo
++	activity_common.FollowRepo
++}
++
++func (intentSocial) GetVoteStatus(context.Context, string, string) string     { return "" }
++func (intentSocial) IsFollowed(context.Context, string, string) (bool, error) { return false, nil }
++func (intentSocial) Review(context.Context, *schema.PassReviewActivity) error { return nil }
++
++func (intentSocial) GetConfigByKey(context.Context, string) (*entity.Config, error) {
++	return &entity.Config{Value: "0"}, nil
++}
++func (intentSocial) SaveAcceptAnswerActivity(context.Context, *schema.AcceptAnswerOperationInfo) error {
++	return nil
++}
++func (intentSocial) SaveCancelAcceptAnswerActivity(context.Context, *schema.AcceptAnswerOperationInfo) error {
++	return nil
++}
++
++func TestMetarIntentLifecycle(t *testing.T) {
++	t.Run("sqlite", func(t *testing.T) { testIntentFlow(t, &data.Database{Driver: "sqlite", Connection: ":memory:"}) })
++	if dsn := os.Getenv("METAR_INTENTS_TEST_DSN"); dsn != "" {
++		t.Run("mysql", func(t *testing.T) {
++			c, err := mysql.ParseDSN(dsn)
++			if err != nil {
++				t.Fatal("invalid isolated database config")
++			}
++			host, _, err := net.SplitHostPort(c.Addr)
++			if err != nil || c.Net != "tcp" || host != "127.0.0.1" || !strings.HasPrefix(c.DBName, "metar_intents_test_") {
++				t.Fatal("use a fresh local metar_intents_test_ database")
++			}
++			testIntentFlow(t, &data.Database{Driver: "mysql", Connection: dsn})
++		})
++	}
++}
++
++func testIntentFlow(t *testing.T, dbConfig *data.Database) {
++	ctx := context.Background()
++	db, err := data.NewDB(false, dbConfig)
++	if err != nil {
++		t.Fatal("cannot open isolated database")
++	}
++	defer db.Close()
++	db.SetMaxOpenConns(1)
++	if tables, err := db.DBMetas(); err != nil || len(tables) > 0 {
++		t.Fatal("test database must be empty")
++	}
++	must := func(err error) {
++		t.Helper()
++		if err != nil {
++			t.Fatal(err)
++		}
++	}
++	exec := func(stmt string, args ...any) {
++		t.Helper()
++		_, err := db.Exec(append([]any{stmt}, args...)...)
++		must(err)
++	}
++	must(db.Sync(new(entity.Question), new(entity.Answer), new(entity.QuestionLink), new(entity.Tag),
++		new(entity.TagRel), new(entity.User), new(entity.UserRoleRel), new(entity.Uniqid),
++		new(entity.Revision), new(entity.Collection)))
++	const author = "10040000000000001"
++	const editor = "10040000000000002"
++	_, err = db.Insert(&entity.User{ID: author, Username: "writer", DisplayName: "Writer", Status: 1, MailStatus: 1})
++	must(err)
++	d := &data.Data{DB: db}
++	ids := unique.NewUniqueIDRepo(d)
++	site := intentSite{}
++	social := intentSocial{}
++	qr := question.NewQuestionRepo(d, ids)
++	ar := answer.NewAnswerRepo(d, ids, nil, nil)
++	ur := user.NewUserRepo(d)
++	rr := revision.NewRevisionRepo(d, ids)
++	rs := revision_common.NewRevisionService(rr, ur)
++	activities := activity_queue.NewActivityQueueService()
++	notes := notice_queue.NewNotificationQueueService()
++	external := notice_queue.NewNewQuestionNotificationQueueService()
++	tc := tag_common.NewTagCommonService(tags.NewTagCommonRepo(d, ids), tag.NewTagRelRepo(d, ids), tag.NewTagRepo(d, ids), rs, site, activities)
++	roleService := role.NewUserRoleRelService(roles.NewUserRoleRelRepo(d), nil)
++	users := usercommon.NewUserCommon(ur, roleService, nil, site)
++	qc := questioncommon.NewQuestionCommon(qr, ar, social, social, tc, users,
++		collectioncommon.NewCollectionCommon(collection.NewCollectionRepo(d, ids)),
++		answercommon.NewAnswerCommon(ar), nil, nil, activities, rr, site, d)
++	reviews := review.NewReviewService(nil, nil, users, ur, qr, ar, roleService, external, tc, qc, notes, site, nil)
++	service := content.NewQuestionService(nil, qr, ar, tc, nil, qc, users, ur, roleService, rs, nil, nil,
++		nil, nil, notes, external, activities, site, nil, reviews, nil, event_queue.NewEventQueueService(), nil)
++	audit := content.NewRevisionService(rr, users, qc, nil, nil, qr, ar, nil, tc, notes, activities, nil, reviews, social)
++	answers := content.NewAnswerService(ar, qr, qc, users, nil, ur, rs,
++		activity.NewAnswerActivityService(social, config.NewConfigService(social)), answercommon.NewAnswerCommon(ar),
++		social, nil, roleService, notes, external, activities, reviews, event_queue.NewEventQueueService())
++
++	const image = "/uploads/post/img_1.jpg"
++	create := func(kind string) string {
++		t.Helper()
++		req := &schema.QuestionAdd{Title: "Post about help", Content: "![sample](https://forum.test" + image + ")", UserID: author, MetarKind: kind}
++		_, err := req.Check()
++		must(err)
++		out, err := service.AddQuestion(ctx, req)
++		must(err)
++		info := out.(*schema.QuestionInfoResp)
++		if info.MetarKind != kind || info.MetarThumbnail != image || info.Status != entity.QuestionStatusAvailable {
++			t.Fatalf("wrong post projection: %q, %q, %d", info.MetarKind, info.MetarThumbnail, info.Status)
++		}
++		return info.ID
++	}
++	page := func(kind, waiting, order, tagName string, p, size int, want int64) []*schema.QuestionPageResp {
++		t.Helper()
++		rows, total, err := service.GetQuestionPage(ctx, &schema.QuestionPageReq{
++			QuestionIntentFilter: schema.QuestionIntentFilter{MetarKind: kind, Unsolved: waiting},
++			OrderCond:            order, Page: p, PageSize: size, Tag: tagName,
++		})
++		must(err)
++		if total != want || len(rows) > size || (total > 0 && len(rows) == 0) {
++			t.Fatalf("%q %q %q total=%d, expected %d, rows=%d", kind, waiting, order, total, want, len(rows))
++		}
++		for _, row := range rows {
++			if (kind != "" && row.MetarKind != kind) || (waiting == "1" && (row.MetarKind != "help" || row.AcceptedAnswerID != "0")) {
++				t.Fatal("wrong type/status", row.ID)
++			}
++		}
++		return rows
++	}
++	all := map[string]string{}
++	for _, kind := range []string{"", "discussion", "tutorial", "resource", "project", "poll", "help"} {
++		all[kind] = create(kind)
++		rows := page(kind, "", "newest", "", 1, 20, 1)
++		if rows[0].ID != all[kind] || rows[0].MetarThumbnail != image {
++			t.Fatal("wrong list projection", kind)
++		}
++	}
++	help := all["help"]
++	var answerIDs []string
++	for _, body := range []string{"First reply", "Second reply"} {
++		answerReq := &schema.AnswerAddReq{QuestionID: help, UserID: author, Content: body}
++		_, err = answerReq.Check()
++		must(err)
++		id, err := answers.Insert(ctx, answerReq)
++		must(err)
++		answerIDs = append(answerIDs, id)
++	}
++	accept := func(id string) {
++		t.Helper()
++		must(answers.AcceptAnswer(ctx, &schema.AcceptAnswerReq{QuestionID: help, AnswerID: id, UserID: author}))
++		q, err := service.GetQuestion(ctx, help, "", schema.QuestionPermission{})
++		must(err)
++		if q.AcceptedAnswerID != id || q.AnswerCount != 2 {
++			t.Fatal("wrong native solution state", q.AcceptedAnswerID, q.AnswerCount)
++		}
++		rows, _, err := answers.SearchList(ctx, &schema.AnswerListReq{QuestionID: help, Page: 1, PageSize: 10})
++		must(err)
++		if len(rows) != 2 {
++			t.Fatal("missing answers")
++		}
++		for _, row := range rows {
++			if (row.Accepted == schema.AnswerAcceptedEnable) != (row.ID == id) {
++				t.Fatal("wrong best answer", row.ID)
++			}
++		}
++	}
++	wait := func(n int64) { t.Helper(); page("help", "1", "active", "", 1, 20, n) }
++	wait(1)
++	page("", "1", "newest", "", 1, 20, 1)
++	page("", "", "unanswered", "", 1, 20, 6)
++	page("project", "1", "newest", "", 1, 20, 0)
++	accept(answerIDs[0])
++	wait(0)
++	accept(answerIDs[1])
++	wait(0)
++	page("help", "", "newest", "", 1, 20, 1)
++	accept("0")
++	wait(1)
++	for _, status := range []int{entity.QuestionStatusPending, entity.QuestionStatusClosed, entity.QuestionStatusDeleted} {
++		must(qr.UpdateQuestionStatus(ctx, help, status))
++		wait(0)
++		if status == entity.QuestionStatusPending || status == entity.QuestionStatusDeleted {
++			if _, e := service.GetQuestion(ctx, help, "", schema.QuestionPermission{}); e == nil {
++				t.Fatal("non-public detail")
++			}
++		}
++	}
++	must(qr.UpdateQuestionStatus(ctx, help, entity.QuestionStatusAvailable))
++	wait(1)
++	exec("UPDATE question SET `show`=2 WHERE id=?", help)
++	wait(0)
++	exec("UPDATE question SET `show`=1, created_at=?,post_update_time=? WHERE id=?", time.Now().AddDate(-1, 0, 0), time.Now().AddDate(-1, 0, 0), help)
++	wait(1)
++	second := create("help")
++	a := page("help", "1", "active", "", 1, 1, 2)
++	b := page("help", "1", "active", "", 2, 1, 2)
++	if a[0].ID != second || b[0].ID != help {
++		t.Fatal("wrong page boundary")
++	}
++	_, err = db.Insert(&entity.Tag{ID: "10030000000000077", SlugName: "demo", Status: 1, RevisionID: "0", UserID: author})
++	must(err)
++	_, err = db.Insert(&entity.TagRel{TagID: "10030000000000077", ObjectID: second, Status: 1})
++	must(err)
++	page("help", "1", "active", "demo", 1, 20, 1)
++	page("tutorial", "", "newest", "demo", 1, 20, 0)
++	check := func(kind string) {
++		t.Helper()
++		q, err := service.GetQuestion(ctx, help, "", schema.QuestionPermission{})
++		must(err)
++		if q.MetarKind != kind {
++			t.Fatalf("expected %q, got %q", kind, q.MetarKind)
++		}
++	}
++	edit := func(id, kind string, direct bool) error {
++		t.Helper()
++		q, _, err := qr.GetQuestion(ctx, id)
++		must(err)
++		req := &schema.QuestionUpdate{ID: id, Title: q.Title, Content: q.OriginalText, MetarKind: kind, UserID: editor, NoNeedReview: direct}
++		if direct {
++			req.UserID = author
++		}
++		if kind == "" {
++			req.Content = "edited without an image"
++		}
++		_, err = req.Check()
++		must(err)
++		_, err = service.UpdateQuestion(ctx, req)
++		return err
++	}
++	must(edit(help, "tutorial", true))
++	check("tutorial")
++	wait(1)
++	must(edit(help, "", true))
++	check("tutorial")
++	if info, err := service.GetQuestion(ctx, help, "", schema.QuestionPermission{}); err != nil || info.MetarThumbnail != "" {
++		t.Fatal("stale thumbnail")
++	}
++	for _, op := range []string{schema.RevisionAuditReject, schema.RevisionAuditApprove} {
++		must(edit(help, "help", false))
++		check("tutorial")
++		wait(1)
++		rev, ok, err := rr.ExistUnreviewedByObjectID(ctx, help)
++		must(err)
++		if !ok {
++			t.Fatal("missing proposed revision")
++		}
++		var snapshot entity.QuestionWithTagsRevision
++		must(json.Unmarshal([]byte(rev.Content), &snapshot))
++		if snapshot.MetarKind != "help" {
++			t.Fatal("revision lost kind")
++		}
++		action := &schema.RevisionAuditReq{ID: rev.ID, UserID: author, Operation: op}
++		if op == schema.RevisionAuditApprove && audit.RevisionAudit(ctx, action) == nil {
++			t.Fatal("approval ignored permission")
++		}
++		action.CanReviewQuestion = true
++		must(audit.RevisionAudit(ctx, action))
++		if op == schema.RevisionAuditReject {
++			check("tutorial")
++		} else {
++			check("help")
++			wait(2)
++		}
++	}
++	// A revision saved by a pre-upgrade client has no intent at all.
++	legacy, err := rs.AddRevision(ctx, &schema.AddRevisionDTO{ObjectID: help, UserID: editor, Status: entity.RevisionUnreviewedStatus,
++		Content: `{"ID":"` + help + `","UserID":"` + author + `","Title":"Legacy revision","OriginalText":"Body text","ParsedText":"Body text","UpdatedAt":"2026-01-01T10:00:00Z","LastAnswerID":"0"}`}, true)
++	must(err)
++	must(audit.RevisionAudit(ctx, &schema.RevisionAuditReq{ID: legacy, UserID: author, Operation: schema.RevisionAuditApprove, CanReviewQuestion: true}))
++	check("help")
++	if info, err := service.GetQuestion(ctx, help, "", schema.QuestionPermission{}); err != nil || info.Title != "Legacy revision" {
++		t.Fatal("legacy edit was not applied")
++	}
++	if edit(help, "poll", true) == nil || edit(all["poll"], "help", true) == nil {
++		t.Fatal("editing changed poll attachment")
++	}
++}
+diff --git a/internal/service/content/question_service.go b/internal/service/content/question_service.go
+--- a/internal/service/content/question_service.go
++++ b/internal/service/content/question_service.go
+@@ -368,6 +368,7 @@
+ 	question := &entity.Question{}
+ 	now := time.Now()
+ 	question.UserID = req.UserID
++	question.MetarKind = req.MetarKind
+ 	question.ContainsAIGenerated = req.ContainsAIGenerated
+ 	question.Title = req.Title
+ 	question.OriginalText = req.Content
+@@ -928,6 +929,16 @@
+ 	question.UpdatedAt = now
+ 	question.PostUpdateTime = now
+ 	question.UserID = dbinfo.UserID
++	// Include intent in the same snapshot as the text, even for suggested edits.
++	question.MetarKind = dbinfo.MetarKind
++	if req.MetarKind != "" && req.MetarKind != dbinfo.MetarKind {
++		// The poll composer only attaches a poll on creation. An edit cannot
++		// create a poll or detach an existing one from its ballot history.
++		if req.MetarKind == "poll" || dbinfo.MetarKind == "poll" {
++			return nil, errors.BadRequest(reason.QuestionCannotUpdate)
++		}
++		question.MetarKind = req.MetarKind
++	}
+ 	question.ContainsAIGenerated = dbinfo.ContainsAIGenerated
+ 	declareAI := req.ContainsAIGenerated != nil && req.UserID == dbinfo.UserID
+ 	if declareAI {
+@@ -967,7 +978,8 @@
+ 	isChange := qs.tagCommon.CheckTagsIsChange(ctx, tagNameList, oldtagNameList)
+ 
+ 	// If the content is the same, ignore it
+-	if dbinfo.Title == req.Title && dbinfo.OriginalText == req.Content && !isChange && question.ContainsAIGenerated == dbinfo.ContainsAIGenerated {
++	if dbinfo.Title == req.Title && dbinfo.OriginalText == req.Content && !isChange &&
++		question.ContainsAIGenerated == dbinfo.ContainsAIGenerated && question.MetarKind == dbinfo.MetarKind {
+ 		return
+ 	}
+ 
+@@ -1043,6 +1055,9 @@
+ 			return questionInfo, err
+ 		}
+ 		cols := []string{"title", "original_text", "parsed_text", "updated_at", "post_update_time", "last_edit_user_id"}
++		if question.MetarKind != dbinfo.MetarKind {
++			cols = append(cols, "metar_kind")
++		}
+ 		if declareAI {
+ 			cols = append(cols, "contains_ai_generated")
+ 		}
+@@ -1514,7 +1529,7 @@
+ 	}
+ 
+ 	questionList, total, err := qs.questionRepo.GetQuestionPage(ctx, req.Page, req.PageSize,
+-		tagIDs, req.UserIDBeSearched, req.OrderCond, req.InDays, showHidden, req.ShowPending)
++		tagIDs, req.UserIDBeSearched, req.OrderCond, req.InDays, showHidden, req.ShowPending, req.QuestionIntentFilter)
+ 	if err != nil {
+ 		return nil, 0, err
+ 	}
+diff --git a/internal/service/content/revision_service.go b/internal/service/content/revision_service.go
+--- a/internal/service/content/revision_service.go
++++ b/internal/service/content/revision_service.go
+@@ -200,7 +200,13 @@
+ 		question.UpdatedAt = time.Unix(questioninfo.UpdateTime, 0)
+ 		question.PostUpdateTime = PostUpdateTime
+ 		question.LastEditUserID = revisionitem.UserID
+-		saveerr := rs.questionRepo.UpdateQuestion(ctx, question, []string{"title", "original_text", "parsed_text", "updated_at", "post_update_time", "last_edit_user_id"})
++		cols := []string{"title", "original_text", "parsed_text", "updated_at", "post_update_time", "last_edit_user_id"}
++		// Legacy revisions lack this field. Approval must never erase a later classification.
++		if questioninfo.MetarKind != "" && questioninfo.MetarKind != dbquestion.MetarKind {
++			question.MetarKind = questioninfo.MetarKind
++			cols = append(cols, "metar_kind")
++		}
++		saveerr := rs.questionRepo.UpdateQuestion(ctx, question, cols)
+ 		if saveerr != nil {
+ 			return saveerr
+ 		}
+diff --git a/internal/service/object_info/object_info.go b/internal/service/object_info/object_info.go
+--- a/internal/service/object_info/object_info.go
++++ b/internal/service/object_info/object_info.go
+@@ -83,6 +83,7 @@
+ 			return nil, err
+ 		}
+ 		objInfo = &schema.UnreviewedRevisionInfoInfo{
++			MetarKind:           questionInfo.MetarKind,
+ 			CreatedAt:           questionInfo.CreatedAt.Unix(),
+ 			ObjectID:            questionInfo.ID,
+ 			QuestionID:          questionInfo.ID,
+diff --git a/internal/service/question_common/metar_intents.go b/internal/service/question_common/metar_intents.go
+new file mode 100644
+--- /dev/null
++++ b/internal/service/question_common/metar_intents.go
+@@ -0,0 +1,61 @@
++package questioncommon
++
++import (
++	"context"
++	"regexp"
++	"strings"
++
++	"golang.org/x/net/html"
++)
++
++// Only Answer's local post images are suitable for automatic loading in a feed.
++// Don't turn an external embed into a tracking pixel or expose arbitrary URLs.
++var postImagePath = regexp.MustCompile(`(?i)^/uploads/post/[a-z0-9_-]{1,128}\.(?:png|jpe?g|webp|gif|avif)$`)
++
++// Load the configured origin at most once per page, and only when needed.
++func (qs *QuestionCommon) intentThumbnailer(ctx context.Context) func(string) string {
++	var site string
++	var loaded bool
++	return func(body string) string {
++		if len(body) > 64<<10 {
++			body = body[:64<<10]
++		}
++		if !strings.Contains(body, "/uploads/post/") {
++			return ""
++		}
++		if !loaded && qs.siteInfoService != nil {
++			loaded = true
++			if general, err := qs.siteInfoService.GetSiteGeneral(ctx); err == nil && general != nil {
++				site = strings.TrimRight(general.SiteUrl, "/")
++			}
++		}
++		return firstPostImage(body, site)
++	}
++}
++
++func firstPostImage(body, site string) string {
++	tok := html.NewTokenizer(strings.NewReader(body))
++	for {
++		switch tok.Next() {
++		case html.ErrorToken:
++			return ""
++		case html.StartTagToken, html.SelfClosingTagToken:
++			name, more := tok.TagName()
++			if string(name) != "img" {
++				continue
++			}
++			for more {
++				key, value, next := tok.TagAttr()
++				more = next
++				if string(key) != "src" {
++					continue
++				}
++				path := strings.TrimPrefix(string(value), site)
++				if postImagePath.MatchString(path) {
++					return path
++				}
++				break
++			}
++		}
++	}
++}
+diff --git a/internal/service/question_common/metar_intents_test.go b/internal/service/question_common/metar_intents_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/service/question_common/metar_intents_test.go
+@@ -0,0 +1,42 @@
++package questioncommon
++
++import (
++	"context"
++	"strings"
++	"testing"
++
++	"github.com/apache/answer/internal/schema"
++	"github.com/apache/answer/internal/service/siteinfo_common"
++	"github.com/apache/answer/pkg/converter"
++)
++
++type thumbnailSite struct {
++	siteinfo_common.SiteInfoCommonService
++	reads int
++}
++
++func (s *thumbnailSite) GetSiteGeneral(context.Context) (*schema.SiteGeneralResp, error) {
++	s.reads++
++	return &schema.SiteGeneralResp{SiteUrl: "https://forum.test/"}, nil
++}
++func TestMetarIntentThumbnail(t *testing.T) {
++	site := &thumbnailSite{}
++	thumb := (&QuestionCommon{siteInfoService: site}).intentThumbnailer(context.Background())
++	if thumb("no image") != "" || site.reads != 0 {
++		t.Fatal("loaded site for plain text")
++	}
++	const path = "/uploads/post/abc-9_X.jpeg"
++	for _, body := range []string{`<img src="` + path + `">`, converter.Markdown2HTML("![preview](https://forum.test" + path + ")"), `<img src="https://other.test` + path + `"><img alt="safe" src="` + path + `"/>`} {
++		if got := thumb(body); got != path {
++			t.Errorf("missing native thumbnail %q -> %q", body, got)
++		}
++	}
++	for _, body := range []string{`<code>&lt;img src="` + path + `"&gt;</code>`, `<a href="` + path + `">image</a>`, `<img src="//other.test` + path + `">`, `<img src="https://forum.test.evil.test` + path + `">`, `<img src="/uploads/post/a.svg">`, `<img src="/uploads/post/../b.png">`, `<img src="/uploads/post/x.jpg?private">`, strings.Repeat("x", 65536) + `<img src="` + path + `">`} {
++		if thumb(body) != "" {
++			t.Error("unexpected thumbnail")
++		}
++	}
++	if site.reads != 1 {
++		t.Fatal("origin fetched per post", site.reads)
++	}
++}
+diff --git a/internal/service/question_common/question.go b/internal/service/question_common/question.go
+--- a/internal/service/question_common/question.go
++++ b/internal/service/question_common/question.go
+@@ -59,7 +59,7 @@
+ 	UpdateQuestion(ctx context.Context, question *entity.Question, Cols []string) (err error)
+ 	GetQuestion(ctx context.Context, id string) (question *entity.Question, exist bool, err error)
+ 	GetQuestionList(ctx context.Context, question *entity.Question) (questions []*entity.Question, err error)
+-	GetQuestionPage(ctx context.Context, page, pageSize int, tagIDs []string, userID, orderCond string, inDays int, showHidden, showPending bool) (
++	GetQuestionPage(ctx context.Context, page, pageSize int, tagIDs []string, userID, orderCond string, inDays int, showHidden, showPending bool, filters ...schema.QuestionIntentFilter) (
+ 		questionList []*entity.Question, total int64, err error)
+ 	GetRecommendQuestionPageByTags(ctx context.Context, userID string, tagIDs, followedQuestionIDs []string, page, pageSize int) (questionList []*entity.Question, total int64, err error)
+ 	UpdateQuestionStatus(ctx context.Context, questionID string, status int) (err error)
+@@ -261,6 +261,7 @@
+ 		return resp, errors.NotFound(reason.QuestionNotFound)
+ 	}
+ 	resp = qs.ShowFormat(ctx, questionInfo)
++	resp.MetarThumbnail = qs.intentThumbnailer(ctx)(questionInfo.ParsedText)
+ 	if resp.Status == entity.QuestionStatusClosed {
+ 		metaInfo, err := qs.metaCommonService.GetMetaByObjectIdAndKey(ctx, questionInfo.ID, entity.QuestionCloseReasonKey)
+ 		if err != nil {
+@@ -365,6 +366,7 @@
+ 	ctx context.Context, questionList []*entity.Question, loginUserID string, orderCond string) (
+ 	formattedQuestions []*schema.QuestionPageResp, err error) {
+ 	formattedQuestions = make([]*schema.QuestionPageResp, 0)
++	thumbnail := qs.intentThumbnailer(ctx)
+ 	questionIDs := make([]string, 0)
+ 	userIDs := make([]string, 0)
+ 	for _, questionInfo := range questionList {
+@@ -388,6 +390,8 @@
+ 			Show:             questionInfo.Show,
+ 			Operator:         &schema.QuestionPageRespOperator{ID: questionInfo.UserID},
+ 		}
++		t.MetarKind = questionInfo.MetarKind
++		t.MetarThumbnail = thumbnail(questionInfo.ParsedText)
+ 		t.ContainsAIGenerated = questionInfo.ContainsAIGenerated
+ 
+ 		questionIDs = append(questionIDs, questionInfo.ID)
+@@ -679,6 +683,7 @@
+ 	info.Title = data.Title
+ 	info.UrlTitle = htmltext.UrlTitle(data.Title)
+ 	info.Content = data.OriginalText
++	info.MetarKind = data.MetarKind
+ 	info.ContainsAIGenerated = data.ContainsAIGenerated
+ 	info.HTML = data.ParsedText
+ 	info.ViewCount = data.ViewCount
+diff --git a/ui/src/common/interface.ts b/ui/src/common/interface.ts
+--- a/ui/src/common/interface.ts
++++ b/ui/src/common/interface.ts
+@@ -79,6 +79,7 @@
+   status: string;
+ }
+ export interface QuestionParams extends ImgCodeReq {
++  metar_kind?: string;
+   contains_ai_generated?: boolean;
+   title: string;
+   url_title?: string;
+@@ -241,6 +242,7 @@
+ }
+ 
+ export interface QuestionDetailRes {
++  metar_kind?: string;
+   contains_ai_generated?: boolean;
+   id: string;
+   title: string;
+@@ -604,6 +606,7 @@
+ export interface SuggestReviewItem {
+   type: 'question' | 'answer' | 'tag';
+   info: {
++    metar_kind?: string;
+     url_title?: string;
+     object_id: string;
+     title: string;
+diff --git a/ui/src/components/MetarIntent/index.tsx b/ui/src/components/MetarIntent/index.tsx
+new file mode 100644
+--- /dev/null
++++ b/ui/src/components/MetarIntent/index.tsx
+@@ -0,0 +1,345 @@
++/*
++ * Licensed to the Apache Software Foundation (ASF) under one
++ * or more contributor license agreements.  See the NOTICE file
++ * distributed with this work for additional information
++ * regarding copyright ownership.  The ASF licenses this file
++ * to you under the Apache License, Version 2.0 (the
++ * "License"); you may not use this file except in compliance
++ * with the License.  You may obtain a copy of the License at
++ *
++ *   http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing,
++ * software distributed under the License is distributed on an
++ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
++ * KIND, either express or implied.  See the License for the
++ * specific language governing permissions and limitations
++ * under the License.
++ */
++
++import { useEffect, useRef } from 'react';
++import { useTranslation } from 'react-i18next';
++
++// Keep the chooser and badges translated even with an older cached language pack.
++const kinds = {
++  discussion: {
++    icon: 'chat-dots',
++    zh: [
++      '讨论',
++      '提出一个观点，邀请大家分享不同的看法。',
++      '想聊的话题',
++      '我的看法',
++      '想听听大家的意见',
++    ],
++    en: [
++      'Discussion',
++      'Share a perspective and invite other views.',
++      'Topic',
++      'My take',
++      'What do you think?',
++    ],
++  },
++  help: {
++    icon: 'question-circle',
++    zh: [
++      '求助',
++      '说明环境和复现步骤，解决后请采纳有帮助的回答。',
++      '我想实现什么',
++      '使用环境与版本',
++      '复现步骤与实际结果',
++      '期望结果',
++      '已尝试的办法',
++    ],
++    en: [
++      'Help',
++      'Describe the issue and accept the answer that solves it.',
++      'Goal',
++      'Environment and versions',
++      'Steps and actual result',
++      'Expected result',
++      'What I tried',
++    ],
++  },
++  tutorial: {
++    icon: 'journal-text',
++    zh: [
++      '教程',
++      '写清适用条件和步骤，让读者能够验证结果。',
++      '完成后能做什么',
++      '准备工作',
++      '操作步骤',
++      '如何验证',
++      '常见问题',
++    ],
++    en: [
++      'Tutorial',
++      'Give readers steps they can follow and verify.',
++      'What you will build',
++      'Prerequisites',
++      'Steps',
++      'Verify the result',
++      'Troubleshooting',
++    ],
++  },
++  resource: {
++    icon: 'bookmark',
++    zh: [
++      '资源',
++      '附上来源、用途和使用许可。',
++      '资源与来源链接',
++      '适用场景',
++      '使用方法',
++      '授权与限制',
++    ],
++    en: [
++      'Resource',
++      'Include the source, use cases and license.',
++      'Resource and source link',
++      'Use cases',
++      'How to use it',
++      'License and restrictions',
++    ],
++  },
++  project: {
++    icon: 'box-seam',
++    zh: [
++      '项目',
++      '介绍你的作品、体验方式和希望得到的反馈。',
++      '项目解决什么问题',
++      '功能亮点',
++      '演示或仓库',
++      '如何运行',
++      '希望得到的反馈',
++    ],
++    en: [
++      'Project',
++      'Show your work and tell readers how to try it.',
++      'Problem solved',
++      'Highlights',
++      'Demo or repository',
++      'Getting started',
++      'Feedback wanted',
++    ],
++  },
++  poll: {
++    icon: 'bar-chart',
++    zh: [
++      '投票',
++      '在下方设置投票题目、选项和截止时间。',
++      '投票背景',
++      '选择依据',
++      '结果用途',
++    ],
++    en: [
++      'Poll',
++      'Set the poll question, options and deadline below.',
++      'Context',
++      'What to consider',
++      'How the results will be used',
++    ],
++  },
++};
++
++export function postKind(value: unknown) {
++  return typeof value === 'string' &&
++    Object.prototype.hasOwnProperty.call(kinds, value)
++    ? (value as keyof typeof kinds)
++    : '';
++}
++
++export function hasAccepted(id: unknown) {
++  return typeof id === 'string'
++    ? /^[1-9]\d*$/.test(id)
++    : typeof id === 'number' && Number.isSafeInteger(id) && id > 0;
++}
++
++function useChinese() {
++  const { i18n } = useTranslation();
++  return /^zh(?:[_-]|$)/i.test(i18n.language);
++}
++
++interface Props {
++  kind: string;
++  original: string;
++  editing: boolean;
++  content: string;
++  onChange: (value: string) => void;
++  onInsert: (value: string) => void;
++  pollError: boolean;
++}
++
++export function IntentChoice({
++  kind,
++  original,
++  editing,
++  content,
++  onChange,
++  onInsert,
++  pollError,
++}: Props) {
++  const zh = useChinese();
++  const lang = zh ? 'zh' : 'en';
++  const field = useRef<HTMLFieldSetElement>(null);
++  const selected = postKind(kind);
++  const locked = editing && original === 'poll';
++  const copy = selected ? kinds[selected][lang] : [];
++  const outline = copy
++    .slice(2)
++    .map((section) => `## ${section}\n\n`)
++    .join('\n');
++  const next = content ? `${content}\n\n${outline}` : outline;
++  const added = outline && content?.endsWith(outline);
++  const tooLong = next.length > 65535;
++  let action = zh ? '插入模板' : 'Insert template';
++  if (content) action = zh ? '追加模板' : 'Append template';
++  if (added) action = zh ? '已插入模板' : 'Template added';
++  if (tooLong) action = zh ? '模板超出字数限制' : 'Template too long';
++  useEffect(() => {
++    if (editing) return undefined;
++    return (window as any).MetarIntentPoll?.(field.current, kind);
++  }, [editing, kind]);
++
++  const showPoll = () => {
++    const panel = field.current
++      ?.closest('form')
++      ?.querySelector<HTMLDetailsElement>('.metar-poll-composer');
++    if (panel) {
++      panel.open = true;
++      panel
++        .querySelector<HTMLInputElement>('.metar-poll-editor input')
++        ?.focus();
++      panel.scrollIntoView({ block: 'center' });
++    }
++  };
++  return (
++    <fieldset ref={field} className="metar-intent mb-3" id="metar_kind">
++      <legend>{zh ? '帖子类型' : 'Post type'}</legend>
++      <div className="metar-intent-options">
++        {editing && !original && (
++          <label>
++            <input
++              type="radio"
++              name="metar_kind"
++              value=""
++              checked={!selected}
++              onChange={() => onChange('')}
++            />
++            <span>{zh ? '未分类' : 'Unclassified'}</span>
++          </label>
++        )}
++        {Object.entries(kinds).map(([value, item]) => {
++          if (editing && (locked ? value !== 'poll' : value === 'poll'))
++            return null;
++          return (
++            <label key={value}>
++              <input
++                type="radio"
++                name="metar_kind"
++                value={value}
++                checked={value === selected}
++                disabled={locked}
++                onChange={() => onChange(value)}
++              />
++              <span>
++                <i className={`br bi-${item.icon}`} aria-hidden="true" />
++                {item[lang][0]}
++              </span>
++            </label>
++          );
++        })}
++      </div>
++      <div className="metar-intent-tools">
++        <span aria-live="polite">
++          {locked
++            ? zh
++              ? '发布后不能修改投票选项。'
++              : 'Poll options cannot be changed after publishing.'
++            : copy[1] ||
++              (zh
++                ? '不选择类型将保留原帖的未分类状态。'
++                : 'Leave unclassified to keep this post as it was.')}
++        </span>
++        {selected === 'poll' && !editing && (
++          <button type="button" onClick={showPoll}>
++            {zh ? '设置投票' : 'Set up poll'}
++          </button>
++        )}
++        {selected && (
++          <button
++            type="button"
++            disabled={Boolean(added) || tooLong}
++            onClick={() => onInsert(next)}>
++            {action}
++          </button>
++        )}
++      </div>
++      {selected === 'poll' && pollError && (
++        <p role="alert" className="text-danger small mb-0">
++          {zh
++            ? '请先启用并填写下方的投票。若未加载，请刷新后重试。'
++            : 'Enable and complete the poll below. If it did not load, refresh and try again.'}
++        </p>
++      )}
++    </fieldset>
++  );
++}
++
++export function IntentStatus({
++  kind,
++  accepted,
++  bestID,
++  announcement,
++  open,
++}: {
++  kind?: string;
++  accepted: boolean;
++  bestID?: string;
++  announcement?: boolean;
++  open: boolean;
++}) {
++  const zh = useChinese();
++  const selected = postKind(kind);
++  const help = !announcement && selected === 'help';
++  if (!selected && !accepted && !announcement) return null;
++  let label = selected ? kinds[selected][zh ? 'zh' : 'en'][0] : '';
++  if (announcement) label = zh ? '公告' : 'Announcement';
++  return (
++    <div className="metar-intent-status" aria-live="polite">
++      {label && <span className="metar-intent-type">{label}</span>}
++      {help && open && !accepted && <span>{zh ? '待解决' : 'Unsolved'}</span>}
++      {accepted && (
++        <span className="metar-intent-solved">
++          {help ? (zh ? '已解决' : 'Solved') : zh ? '已采纳' : 'Accepted'}
++        </span>
++      )}
++      {accepted && bestID && (
++        <a href={`#${bestID}`}>{zh ? '查看最佳回答' : 'View best answer'} ↓</a>
++      )}
++    </div>
++  );
++}
++
++export function IntentChange({
++  previous,
++  proposed,
++}: {
++  previous?: string;
++  proposed?: string;
++}) {
++  const zh = useChinese();
++  const before = postKind(previous);
++  const after = postKind(proposed);
++  const lang = zh ? 'zh' : 'en';
++  if (!after || before === after) return null;
++  return (
++    <p className="fw-semibold">
++      {zh ? '帖子类型：' : 'Post type: '}
++      {before ? kinds[before][lang][0] : zh ? '未分类' : 'Unclassified'} →{' '}
++      {kinds[after][lang][0]}
++    </p>
++  );
++}
++
++export function BestAnswerLabel() {
++  return <span>{useChinese() ? '最佳回答' : 'Best answer'}</span>;
++}
+diff --git a/ui/src/pages/Questions/Ask/index.tsx b/ui/src/pages/Questions/Ask/index.tsx
+--- a/ui/src/pages/Questions/Ask/index.tsx
++++ b/ui/src/pages/Questions/Ask/index.tsx
+@@ -29,6 +29,7 @@
+ import fm from 'front-matter';
+ 
+ import { loggedUserInfoStore, writeSettingStore } from '@/stores';
++import { IntentChoice, postKind } from '@/components/MetarIntent';
+ import { AIContentDisclosure } from '@/components/MetarAIContent';
+ import { usePageTags, usePromptWithUnload } from '@/hooks';
+ import { Editor, EditorRef, TagSelector } from '@/components';
+@@ -96,6 +97,9 @@
+   const [formData, setFormData] = useState<FormDataItem>(initFormData);
+   const [immData, setImmData] = useState<FormDataItem>(initFormData);
+   const [checked, setCheckState] = useState(false);
++  const [kind, setKind] = useState('');
++  const [originalKind, setOriginalKind] = useState('');
++  const [pollError, setPollError] = useState(false);
+   const [containsAI, setContainsAI] = useState(false);
+   const [answerContainsAI, setAnswerContainsAI] = useState(false);
+   const [originalAI, setOriginalAI] = useState(false);
+@@ -109,6 +113,9 @@
+     setCheckState(false);
+     setContainsAI(false);
+     setAnswerContainsAI(false);
++    setKind('discussion');
++    setOriginalKind('');
++    setPollError(false);
+     setForceType('');
+   };
+   const [similarQuestions, setSimilarQuestions] = useState([]);
+@@ -180,6 +187,10 @@
+       } else {
+         resetForm();
+       }
++      const savedKind = !prefill && postKind(draft?.metar_kind);
++      setKind(
++        savedKind || postKind(searchParams.get('metar_kind')) || 'discussion',
++      );
+     }
+ 
+     return () => {
+@@ -196,6 +207,7 @@
+       if (
+         editTitle.value !== title.value ||
+         editContent.value !== content.value ||
++        kind !== originalKind ||
+         containsAI !== originalAI ||
+         !isEqual(
+           editTags.value.map((v) => v.slug_name),
+@@ -219,6 +231,7 @@
+       saveDraft.save({
+         params: {
+           title: title.value,
++          metar_kind: kind,
+           tags: tags.value,
+           content: content.value,
+           answer_content: answer_content.value,
+@@ -232,7 +245,7 @@
+       removeDraft();
+       setBlockState(false);
+     }
+-  }, [formData, containsAI, answerContainsAI, originalAI]);
++  }, [formData, containsAI, answerContainsAI, originalAI, kind, originalKind]);
+ 
+   usePromptWithUnload({
+     when: blockState,
+@@ -242,9 +255,13 @@
+ 
+   useEffect(() => {
+     if (!isEdit) {
+-      return;
+-    }
++      return undefined;
++    }
++    let current = true;
+     questionDetail(qid).then((res) => {
++      if (!current) return;
++      setKind(postKind(res.metar_kind));
++      setOriginalKind(postKind(res.metar_kind));
+       setAuthor(res.user_info?.username);
+       setContainsAI(res.contains_ai_generated === true);
+       setOriginalAI(res.contains_ai_generated === true);
+@@ -260,6 +277,9 @@
+       setImmData({ ...formData });
+       setFormData({ ...formData });
+     });
++    return () => {
++      current = false;
++    };
+   }, [qid]);
+ 
+   const querySimilarQuestions = useCallback(
+@@ -338,6 +358,7 @@
+         });
+       })
+       .catch((err) => {
++        setBlockState(true);
+         if (err.isError) {
+           editCaptcha?.handleCaptchaError(err.list);
+           const data = handleFormError(err, formData);
+@@ -353,6 +374,12 @@
+     if (metarPollSubmitting.current) return;
+     const metarPoll = (window as any).MetarPollComposer?.prepare();
+     if (metarPoll === false) return;
++    if (params.metar_kind === 'poll' && !metarPoll) {
++      setPollError(true);
++      scrollToElementTop(document.getElementById('metar_kind'));
++      return;
++    }
++    setPollError(false);
+     metarPollSubmitting.current = true;
+     try {
+       setBlockState(false);
+@@ -395,14 +422,17 @@
+       const id = res?.id || res?.question?.id;
+       if (id) {
+         await (window as any).MetarPollComposer?.attach(id, metarPoll);
++        removeDraft();
+         await saveCaptcha?.close();
+         if (checked) {
+           navigate(pathFactory.questionLanding(id, res?.question?.url_title));
+         } else {
+           navigate(pathFactory.questionLanding(id, res?.url_title));
+         }
++      } else {
++        // A validation/captcha failure must not discard the post or its kind.
++        setBlockState(true);
+       }
+-      removeDraft();
+     } finally {
+       metarPollSubmitting.current = false;
+     }
+@@ -416,6 +446,7 @@
+       title: formData.title.value,
+       content: formData.content.value,
+       tags: formData.tags.value,
++      metar_kind: isEdit && kind === originalKind ? undefined : kind,
+       contains_ai_generated: canDeclareAI ? containsAI : undefined,
+     };
+ 
+@@ -443,6 +474,9 @@
+     const index = e.target.value;
+     const revision = revisions[index];
+     formData.content.value = revision.content?.content || '';
++    const revised = postKind(revision.content?.metar_kind);
++    if (revised && revised !== 'poll' && originalKind !== 'poll')
++      setKind(revised);
+     setImmData({ ...formData });
+     setFormData({ ...formData });
+   };
+@@ -497,6 +531,18 @@
+                 </Form.Select>
+               </Form.Group>
+             )}
++            <IntentChoice
++              kind={kind}
++              original={originalKind}
++              editing={isEdit}
++              content={formData.content.value}
++              onChange={(value) => {
++                setKind(value);
++                setPollError(false);
++              }}
++              onInsert={handleContentChange}
++              pollError={pollError}
++            />
+             <Form.Group controlId="title" className="mb-3">
+               <Form.Label>{t('form.fields.title.label')}</Form.Label>
+               <Form.Control
+diff --git a/ui/src/pages/Questions/Detail/components/Answer/index.tsx b/ui/src/pages/Questions/Detail/components/Answer/index.tsx
+--- a/ui/src/pages/Questions/Detail/components/Answer/index.tsx
++++ b/ui/src/pages/Questions/Detail/components/Answer/index.tsx
+@@ -35,6 +35,7 @@
+ import { AnswerItem } from '@/common/interface';
+ import { acceptanceAnswer } from '@/services';
+ import { useRenderHtmlPlugin } from '@/utils/pluginKit';
++import { BestAnswerLabel } from '@/components/MetarIntent';
+ import { AIContentBadge } from '@/components/MetarAIContent';
+ 
+ interface Props {
+@@ -67,7 +68,7 @@
+       question_id: data.question_id,
+       answer_id: data.accepted === 2 ? '0' : data.id,
+     }).then(() => {
+-      callback?.('');
++      callback?.('accept_answer');
+     });
+   };
+ 
+@@ -110,7 +111,7 @@
+           {t('post_pending', { keyPrefix: 'messages' })}
+         </Alert>
+       )}
+-      <div className="d-flex justify-content-between mb-3">
++      <div className="d-flex flex-wrap gap-2 justify-content-between mb-3">
+         <div style={{ minWidth: '196px' }}>
+           <UserCard
+             data={data?.user_info}
+@@ -127,7 +128,7 @@
+           <div className="lh-1">
+             <Badge bg="success" pill>
+               <Icon name="check-circle-fill me-1" />
+-              Best answer
++              <BestAnswerLabel />
+             </Badge>
+           </div>
+         )}
+diff --git a/ui/src/pages/Questions/Detail/components/Question/index.tsx b/ui/src/pages/Questions/Detail/components/Question/index.tsx
+--- a/ui/src/pages/Questions/Detail/components/Question/index.tsx
++++ b/ui/src/pages/Questions/Detail/components/Question/index.tsx
+@@ -33,6 +33,7 @@
+   ImgViewer,
+ } from '@/components';
+ import { useRenderHtmlPlugin } from '@/utils/pluginKit';
++import { IntentStatus, hasAccepted } from '@/components/MetarIntent';
+ import { AIContentBadge } from '@/components/MetarAIContent';
+ import { formatCount, guard } from '@/utils';
+ import { following } from '@/services';
+@@ -41,11 +42,12 @@
+ interface Props {
+   data: any;
+   hasAnswer: boolean;
++  bestID?: string;
+   initPage: (type: string) => void;
+   isLogged: boolean;
+ }
+ 
+-const Index: FC<Props> = ({ data, initPage, hasAnswer, isLogged }) => {
++const Index: FC<Props> = ({ data, initPage, hasAnswer, isLogged, bestID }) => {
+   const { t } = useTranslation('translation', {
+     keyPrefix: 'question_detail',
+   });
+@@ -91,6 +93,15 @@
+ 
+   return (
+     <div>
++      <IntentStatus
++        kind={data.metar_kind}
++        announcement={data.tags?.some(
++          (tag) => tag.slug_name === 'announcement',
++        )}
++        open={data.status === 1}
++        accepted={hasAccepted(data.accepted_answer_id)}
++        bestID={bestID}
++      />
+       <h1 className="h3 mb-2 text-wrap text-break pb-1">
+         <Link
+           className="link-dark"
+@@ -203,7 +214,7 @@
+             memberActions={data?.member_actions}
+             title={data.title}
+             hasAnswer={hasAnswer}
+-            isAccepted={Boolean(data?.accepted_answer_id)}
++            isAccepted={hasAccepted(data.accepted_answer_id)}
+             callback={initPage}
+           />
+         </Comment>
+diff --git a/ui/src/pages/Questions/Detail/index.tsx b/ui/src/pages/Questions/Detail/index.tsx
+--- a/ui/src/pages/Questions/Detail/index.tsx
++++ b/ui/src/pages/Questions/Detail/index.tsx
+@@ -76,7 +76,9 @@
+   });
+   const { setUsers } = usePageUsers();
+   const userInfo = loggedUserInfoStore((state) => state.user);
+-  const isAuthor = userInfo?.username === question?.user_info?.username;
++  const isAuthor = Boolean(
++    userInfo?.username && userInfo.username === question?.user_info?.username,
++  );
+   const isAdmin = userInfo?.role_id === 2;
+   const isModerator = userInfo?.role_id === 3;
+   const isLogged = Boolean(userInfo?.access_token);
+@@ -143,8 +145,8 @@
+     }
+   };
+ 
+-  const getDetail = async () => {
+-    setIsLoading(true);
++  const getDetail = async (silent = false) => {
++    if (!silent) setIsLoading(true);
+     try {
+       const res = await questionDetail(qid);
+       if (res) {
+@@ -188,8 +190,8 @@
+       getDetail();
+       return;
+     }
+-    if (type === 'delete_answer') {
+-      getDetail();
++    if (type === 'delete_answer' || type === 'accept_answer') {
++      getDetail(type === 'accept_answer');
+     }
+     requestAnswers();
+   };
+@@ -253,6 +255,14 @@
+             data={question}
+             initPage={initPage}
+             hasAnswer={answers.count > 0}
++            bestID={
++              answers.list.find(
++                (item) =>
++                  item.status === 1 &&
++                  item.accepted === 2 &&
++                  item.question_id === question?.id,
++              )?.id
++            }
+             isLogged={isLogged}
+           />
+         )}
+@@ -266,7 +276,11 @@
+                   key={item?.id}
+                   data={item}
+                   questionTitle={question?.title || ''}
+-                  canAccept={isAuthor || isAdmin || isModerator}
++                  canAccept={
++                    isLogged &&
++                    item.status === 1 &&
++                    (isAuthor || isAdmin || isModerator)
++                  }
+                   callback={initPage}
+                   isLogged={isLogged}
+                 />
+diff --git a/ui/src/pages/Review/components/SuggestContent/index.tsx b/ui/src/pages/Review/components/SuggestContent/index.tsx
+--- a/ui/src/pages/Review/components/SuggestContent/index.tsx
++++ b/ui/src/pages/Review/components/SuggestContent/index.tsx
+@@ -22,6 +22,7 @@
+ import { Link } from 'react-router-dom';
+ import { useTranslation } from 'react-i18next';
+ 
++import { IntentChange } from '@/components/MetarIntent';
+ import { BaseUserCard, FormatTime, DiffContent } from '@/components';
+ import { getSuggestReviewList, revisionAudit } from '@/services';
+ import { pathFactory } from '@/router/pathFactory';
+@@ -209,6 +210,12 @@
+             </Link>
+           </small>
+ 
++          {type === 'question' && reviewInfo && 'metar_kind' in reviewInfo && (
++            <IntentChange
++              previous={info?.metar_kind}
++              proposed={reviewInfo.metar_kind}
++            />
++          )}
+           <DiffContent
+             className="mt-2"
+             objectType={type}
+diff --git a/ui/src/utils/saveDraft.ts b/ui/src/utils/saveDraft.ts
+--- a/ui/src/utils/saveDraft.ts
++++ b/ui/src/utils/saveDraft.ts
+@@ -33,6 +33,7 @@
+     answer_content: string;
+     contains_ai_generated?: boolean;
+     answer_contains_ai_generated?: boolean;
++    metar_kind?: string;
+   };
+   callback?: () => void;
+ };

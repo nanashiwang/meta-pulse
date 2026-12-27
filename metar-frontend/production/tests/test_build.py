@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import re
 import base64
 import os
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -35,7 +38,7 @@ class ProductionBuildTest(unittest.TestCase):
     def test_every_entry_has_full_anonymous_first_paint_without_javascript(self):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / 'dist'
-            subprocess.run(['python3', str(ROOT / 'build.py'), '--output', str(output)], check=True)
+            subprocess.run([sys.executable, str(ROOT / 'build.py'), '--output', str(output)], check=True)
             for path in output.rglob('*.html'):
                 source = path.read_text()
                 dom = InitialDOM()
@@ -58,10 +61,11 @@ class ProductionBuildTest(unittest.TestCase):
             self.assertTrue((output / 'assets/discussion-stream.js').is_file())
             self.assertLess(source.index('/metar-assets/discussion-stream.js'), source.index('/metar-assets/app.js'))
 
+    @unittest.skipUnless(os.name == 'posix', 'umask and Unix file permissions require a POSIX host')
     def test_private_deployment_umask_keeps_public_assets_readable(self):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "dist"
-            subprocess.run(["python3", str(ROOT / "build.py"), "--output", str(output)],
+            subprocess.run([sys.executable, str(ROOT / "build.py"), "--output", str(output)],
                            check=True, preexec_fn=lambda: os.umask(0o077))
             for path in [output, *output.rglob("*")]:
                 self.assertEqual(0o755 if path.is_dir() else 0o644, path.stat().st_mode & 0o777)
@@ -69,7 +73,7 @@ class ProductionBuildTest(unittest.TestCase):
     def test_build_is_separate_from_prototype_and_contains_no_mock_markers(self):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "dist"
-            subprocess.run(["python3", str(ROOT / "build.py"), "--output", str(output)], check=True)
+            subprocess.run([sys.executable, str(ROOT / "build.py"), "--output", str(output)], check=True)
             info = json.loads((output / "BUILD_INFO.json").read_text(encoding="utf-8"))
             self.assertEqual("production", info["kind"])
             self.assertFalse(info["mockData"])
@@ -114,6 +118,23 @@ class ProductionBuildTest(unittest.TestCase):
             self.assertLess(index.index("/metar-assets/i18n.js"), index.index("/metar-assets/adapters.js"))
             self.assertNotIn('style="', (output / "assets/app.js").read_text(encoding="utf-8"))
             self.assertIn('data-action="skip"', (output / "index.html").read_text(encoding="utf-8"))
+
+    def test_community_extensions_have_matching_digests_and_lazy_entry_points(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp) / 'site'
+            subprocess.run([sys.executable, str(ROOT / 'build.py'), '--output', str(dist)], check=True)
+            index = (dist / 'index.html').read_text(encoding='utf-8')
+            script = (dist / 'assets/app.js').read_text(encoding='utf-8')
+            versions = json.loads(re.search(r'const assetVersions = (\{[^;]+\});', script).group(1))
+            self.assertNotIn('BUILD_ASSET_VERSIONS', script)
+            for component in ('MetarShowcase', 'MetarSpotlight', 'MetarCreators'):
+                self.assertIn(component, (dist / 'assets/creators.js').read_text(encoding='utf-8'))
+            for name in ('search-v2', 'knowledge-v2', 'creators', 'marketplace'):
+                self.assertNotIn('/metar-assets/' + name + '.js', index)
+                for f in (name + '.js', ('marketplace-v2' if name == 'marketplace' else name) + '.css'):
+                    self.assertEqual(versions[f], hashlib.sha256((dist / 'assets' / f).read_bytes()).hexdigest()[:16])
+            for name in ('app.js', 'intents.js', 'home-v2.js', 'adapters.js', 'app.css'):
+                self.assertIn(name + '?v=' + hashlib.sha256((dist / 'assets' / name).read_bytes()).hexdigest()[:16], index)
 
     def test_javascript_syntax(self):
         subprocess.run(["node", "--check", str(ROOT / "src/loading.js")], check=True)

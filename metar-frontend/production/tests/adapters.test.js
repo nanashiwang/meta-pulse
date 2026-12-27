@@ -165,3 +165,19 @@ test('失败不进入内容缓存，身份、绑定和权益每次重新读取',
   await pulse.summary(); await pulse.summary();
   assert.equal(count, 10);
 });
+
+test('search and help use distinct cache keys for URL, date, types, and pagination', async () => {
+  const client = new window.MetarAdapters.AnswerAdapter({answerApiBase:'/forum'});
+  const seen=[];
+  global.fetch=async url=>{seen.push(new URL(url,'https://example.invalid').searchParams);return jsonResponse({count:0,list:[]});};
+  await client.search('API');
+  await client.search('API',{scope:'solved',days:'30',tag:'how-to',author:'alice',page:2});
+  await client.listQuestions({page:1,pageSize:50,order:'newest',metar_kind:'help',unsolved:'1'});
+  await client.listQuestions({page:6,pageSize:10,order:'newest',metar_kind:'help',unsolved:'1'});
+  await client.listQuestions({page:6,pageSize:10,order:'newest'});
+  assert.equal(seen.length,5);
+  assert.deepEqual(Object.fromEntries(seen[0]),{q:'API',page:'1',size:'30',order:'relevance'});
+  assert.deepEqual(Object.fromEntries(seen[1]),{q:'API',page:'2',size:'30',order:'relevance',scope:'solved',days:'30',tag:'how-to',author:'alice'});
+  for(const p of seen.slice(2,4)) {assert.equal(p.get('metar_kind'),'help');assert.equal(p.get('unsolved'),'1');}
+  assert.equal(seen[3].get('page'),'6');assert.equal(seen[4].has('unsolved'),false);
+});

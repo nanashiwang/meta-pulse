@@ -99,7 +99,7 @@ test('renders one awards link before the feed and mounts notices on the unfilter
   const questionsPage = load('questionsPage', {
     announcementLink:setup().context.announcementLink,
     window:{MetarDiscussionStream:require('../src/discussion-stream.js')}, discussionList:()=>'<div class="discussion-list"></div>',
-    loadTagDirectory:async () => {}, route:() => ({query}), questionOrders:() => ({active:'active',newest:'newest',unanswered:'unanswered'}),
+    navigationSequence:1, refreshTagPanel:()=>{}, loadTagDirectory:async () => {}, route:() => ({query}), questionOrders:() => ({active:'active',newest:'newest',unanswered:'unanswered'}),
     answer:{listQuestions:async args => {requests.push(args);return {list:items,count:items.length};}}, taxonomy:{scope:() => 'guest',askURL:() => '/questions/ask'},
     navigationCatalogScope:'', config:{answerAskPath:'/questions/ask'}, t:x => x, esc:x => x, I:() => '',
     pageTitle:() => '', footer:() => '', external:() => '', empty:() => '', currentUser:null, tagPanelOpen:false,

@@ -32,13 +32,14 @@ func fixture(t *testing.T) *Store {
 	}
 	t.Cleanup(func() { db.Close() })
 	db.SetMaxOpenConns(12)
-	for _, name := range []string{"metar_market_audit", "metar_market_request", "metar_market_actor", "metar_market_item", "question", "user_role_rel", "user"} {
+	for _, name := range []string{"metar_market_activity", "metar_market_release", "file_record", "metar_market_audit", "metar_market_request", "metar_market_actor", "metar_market_item", "question", "user_role_rel", "user"} {
 		if _, err = db.Exec("DROP TABLE IF EXISTS `" + name + "`"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, q := range []string{
 		"CREATE TABLE `user`(id BIGINT PRIMARY KEY,username VARCHAR(40),display_name VARCHAR(40),avatar VARCHAR(100) NOT NULL DEFAULT '',status INT,mail_status INT)",
+		"CREATE TABLE file_record(id INT PRIMARY KEY, user_id BIGINT, file_path VARCHAR(256), object_id BIGINT NOT NULL DEFAULT 0, source VARCHAR(128), status INT)",
 		"CREATE TABLE user_role_rel(user_id BIGINT,role_id INT)",
 		"CREATE TABLE question(id BIGINT PRIMARY KEY,user_id BIGINT,title VARCHAR(255),status INT,`show` INT,answer_count INT NOT NULL DEFAULT 0,view_count INT NOT NULL DEFAULT 0)",
 		"INSERT INTO `user`(id,username,display_name,status,mail_status) VALUES(1,'admin','Admin',1,1),(2,'alice','Alice',1,1),(3,'bob','Bob',1,1),(4,'inactive','Inactive',1,2),(5,'banned','Banned',2,1)",
@@ -65,7 +66,7 @@ func mustCommand(t *testing.T, s *Store, user, key string, c Command, admin bool
 }
 func publish(t *testing.T, s *Store, item Item) Item {
 	t.Helper()
-	return mustCommand(t, s, "1", "publish-"+item.ID+fmt.Sprint(item.Version), Command{Op: "review", ID: item.ID, Version: item.Version, Decision: "publish", Reason: "Reviewed provenance and usage", DemoStatus: "available", EmbedAllowed: item.Entry.EmbedRequested}, true)
+	return mustCommand(t, s, "1", "publish-"+item.ID+fmt.Sprint(item.Version), Command{Op: "review", ID: item.ID, Version: item.Version, Decision: "publish", ReviewConfirmed: item.Entry.WorkType != "", Reason: "Reviewed provenance and usage", DemoStatus: "available", EmbedAllowed: item.Entry.EmbedRequested}, true)
 }
 func TestMySQLReviewLiveSnapshotAndVisibility(t *testing.T) {
 	s := fixture(t)

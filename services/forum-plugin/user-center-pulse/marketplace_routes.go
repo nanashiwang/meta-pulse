@@ -73,15 +73,22 @@ func (uc *UserCenter) marketplaceHandler(op string, session func(*gin.Context) (
 		c.Header("X-Robots-Tag", "noindex, nofollow")
 		q, err := url.ParseQuery(c.Request.URL.RawQuery)
 		allowed := map[string]bool{}
-		switch op {
-		case "list":
-			for _, k := range []string{"kind", "q", "page", "use_case", "capability", "order"} {
+		view := q.Get("view")
+		if op == "list" || (op == "mine" && !admin && view == "following") {
+			for _, k := range []string{"kind", "q", "page", "use_case", "capability", "order", "creator", "work_type", "topic"} {
 				allowed[k] = true
 			}
-		case "mine":
-			allowed["page"] = true
-			if admin {
-				allowed["status"] = true
+			allowed["view"] = op == "mine"
+		} else if op == "mine" {
+			switch {
+			case admin:
+				allowed["page"], allowed["status"] = true, true
+			case view == "activity" && q.Get("id") != "":
+				allowed["view"], allowed["id"] = true, true
+			case !q.Has("view") && q.Get("id") != "":
+				allowed["id"] = true
+			case !q.Has("view"):
+				allowed["page"] = true
 			}
 		}
 		if err != nil {
@@ -102,7 +109,11 @@ func (uc *UserCenter) marketplaceHandler(op string, session func(*gin.Context) (
 				return
 			}
 		}
-		query := marketplace.Query{Kind: q.Get("kind"), Text: strings.TrimSpace(q.Get("q")), Page: page, UseCase: q.Get("use_case"), Capability: q.Get("capability"), Order: q.Get("order"), Status: q.Get("status")}
+		query := marketplace.Query{
+			Creator: q.Get("creator"), WorkType: q.Get("work_type"), Topic: q.Get("topic"), ID: q.Get("id"),
+			Kind: q.Get("kind"), Text: strings.TrimSpace(q.Get("q")), Page: page, UseCase: q.Get("use_case"),
+			Capability: q.Get("capability"), Order: q.Get("order"), Status: q.Get("status"),
+		}
 		if err = query.Validate(admin); err != nil {
 			communityError(c, 400, "invalid_request")
 			return
@@ -157,9 +168,22 @@ func (uc *UserCenter) marketplaceHandler(op string, session func(*gin.Context) (
 		case "detail":
 			result, err = s.Detail(ctx, c.Param("id"))
 		case "mine":
-			result, err = s.PrivateList(ctx, user, query, admin)
+			switch view {
+			case "activity":
+				result, err = s.Activity(ctx, user, query.ID)
+			case "following":
+				result, err = s.Following(ctx, user, query)
+			default:
+				result, err = s.PrivateList(ctx, user, query, admin)
+			}
 		case "command":
-			result, err = s.Execute(ctx, user, c.GetHeader("Idempotency-Key"), cmd, admin)
+			var item marketplace.Item
+			item, err = s.Execute(ctx, user, c.GetHeader("Idempotency-Key"), cmd, admin)
+			if item.Interaction != nil {
+				result = item.Interaction
+			} else {
+				result = item
+			}
 		}
 		if err != nil {
 			marketplaceError(c, err)

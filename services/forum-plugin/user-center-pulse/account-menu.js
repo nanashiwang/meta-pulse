@@ -4,6 +4,8 @@ export function accountLinks(user, english = false, canReview = false) {
   const groups = [{ label: english ? 'My space' : '我的空间', items: [
     item('/chat', '聊天', 'Chat', 'chat-dots'),
     item('/me', '个人空间', 'My space', 'person'),
+    item('/me?studio=profile', '创作者空间', 'Creator studio', 'brush'),
+    item('/latest?order=following', '关注动态', 'Following', 'people'),
     item('/marketplace/mine', '我的集市发布', 'My submissions', 'code-slash'),
     item('/me/growth', '社区成长', 'Community growth', 'stars'),
     item('/me/bookmarks', '我的收藏', 'Bookmarks', 'bookmark'),

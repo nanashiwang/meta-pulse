@@ -1,0 +1,61 @@
+.cr-space .ms-panel ul {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+  gap: 10px;
+}
+.cr-space .ms-panel li {
+  display: flex;
+  align-items: center;
+  text-align: center;
+  flex-direction: column;
+  padding: 14px 5px 10px;
+  gap: 6px;
+  border-radius: 12px;
+  background: var(--cr-pale);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--cr-hint);
+}
+.cr-space .ms-panel li.earned {
+  color: var(--cr-accent);
+  background: var(--metar-tint);
+}
+.cr-space .ms-panel li small {
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.cr-space .ms-panel svg {
+  width: 33px;
+  height: 33px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.55;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  padding: 6px;
+  border-radius: 50%;
+  background: var(--metar-surface);
+}
+.cr-space .ms-panel li.earned svg {
+  box-shadow: 0 0 0 1px var(--cr-line);
+}
+.cr-space .ms-panel [data-share-status] {
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 575px) {
+  .cr-space .ms-panel ul {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .cr-space .ms-panel li {
+    font-size: 12px;
+  }
+  .cr-space .ms-panel li small {
+    font-size: 11px;
+  }
+}

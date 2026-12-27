@@ -83,3 +83,34 @@ test('cold restore pauses on error, preserves progress, and continues after retr
   await tick();assert.equal(h.existing.length,60);assert.deepEqual(calls,[6,7]);failed=false;h.click();await tick();
   assert.equal(h.existing.length,80);assert.deepEqual(calls,[6,7,7,8]);
 });
+
+test('appends preserve the committed unsolved help or intent filter, including on cold restore', async () => {
+  for (const [data, expected] of [
+    [{kind:'help',unsolved:'1'}, {metar_kind:'help',unsolved:'1'}],
+    [{kind:'project'}, {metar_kind:'project'}],
+    [{metarKind:'tutorial'}, {metar_kind:'tutorial'}],
+    [{kind:'not-an-intent'}, {}],
+  ]) {
+    const calls = [];
+    const h = setup(async q => { calls.push(q); return {list:rows((q.page-1)*10+1,10),count:90}; });
+    h.controller.dispose();
+    Object.assign(h.node.dataset,data,{order:'newest'});
+    h.options.host.MetarIntents = require('../src/intents.js');
+    const restored = mount(h.node,{...h.options,restorePage:8});
+    h.node.dataset.kind = 'poll';
+    await tick();
+    assert.deepEqual(calls,[6,7].map(page => ({page,pageSize:10,order:'newest',tag:'develop',...expected})));
+    restored.dispose();
+  }
+});
+
+test('help continuation stays unsolved if the optional intent helper is unavailable',async()=>{
+  const calls=[];
+  const h=setup(async q=>{calls.push(q);return {list:[],count:50};});
+  h.controller.dispose();
+  Object.assign(h.node.dataset,{order:'newest',kind:'help',unsolved:'1'});
+  const restored=mount(h.node,h.options);
+  await restored.load();
+  assert.deepEqual(calls,[{page:6,pageSize:10,tag:'develop',order:'newest',metar_kind:'help',unsolved:'1'}]);
+  restored.dispose();
+});

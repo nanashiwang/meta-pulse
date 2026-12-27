@@ -20,7 +20,9 @@
   }
   function discussionList(key) {
     if (typeof key !== 'string' || !key.startsWith('/')) return false;
-    const path = key.split('?')[0];
+    const [path,search] = key.split('?');
+    const query = new URLSearchParams(search);
+    if (query.has('creator') || query.has('column') || query.get('order') === 'following') return false;
     return ['/', '/latest'].includes(path) || /^\/topic\/[^/]+$/.test(path);
   }
   function canSwitchList(key, previousKey, language, previousLanguage, sameSession) {

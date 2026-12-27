@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location('verify_frontend', HERE / 'verify_frontend.py')
@@ -73,10 +74,16 @@ class Handler(BaseHTTPRequestHandler):
 HTTPServer(('127.0.0.1', int(os.environ['INSTALL_PORT'])), Handler).serve_forever()
 """)
                 fake.chmod(0o755)
-                if broken:
-                    with self.assertRaises(RuntimeError): gate.verify(fake)
-                else:
-                    gate.verify(fake)
+                # The fixture is a Python script, not a Windows executable. Launch
+                # its interpreter explicitly there; keep real HTTP and exit checks.
+                popen = subprocess.Popen
+                def launch(argv, **kwargs):
+                    return popen(([sys.executable] if os.name == 'nt' else []) + argv, **kwargs)
+                with mock.patch.object(gate.subprocess, 'Popen', new=launch):
+                    if broken:
+                        with self.assertRaises(RuntimeError): gate.verify(fake)
+                    else:
+                        gate.verify(fake)
 
     def test_real_plugins_are_complete(self):
         for directory in (verify.ROOT / 'services/forum-plugin').iterdir():
@@ -93,8 +100,10 @@ HTTPServer(('127.0.0.1', int(os.environ['INSTALL_PORT'])), Handler).serve_foreve
                 root = Path(temp)
                 source = verify.ROOT / 'services/forum-plugin' / name
                 plugin = root / 'plugin'; plugin.mkdir()
-                # Isolate the actual embed declaration from unrelated backend dependencies.
-                shutil.copy(source / 'frontend_assets.go', plugin / 'frontend_assets.go')
+                # Copy only the dedicated asset declarations: a whole plugin
+                # also imports Answer, which this isolated consumer must not.
+                for declaration in source.glob('*_assets.go'):
+                    shutil.copy(declaration, plugin / declaration.name)
                 expected = verify.embedded_files(source)
                 for asset in expected:
                     target = plugin / asset; target.parent.mkdir(parents=True, exist_ok=True)

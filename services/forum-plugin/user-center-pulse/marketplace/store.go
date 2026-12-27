@@ -22,6 +22,8 @@ type Store struct {
 func New(db *sql.DB) *Store { return &Store{DB: db, Now: time.Now} }
 
 var schema = []string{
+	`CREATE TABLE IF NOT EXISTS metar_market_release(item_id BIGINT UNSIGNED NOT NULL,revision BIGINT NOT NULL,release_version VARCHAR(40) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,changelog TEXT NOT NULL,published_at BIGINT NOT NULL,visible BOOLEAN NOT NULL DEFAULT TRUE,PRIMARY KEY(item_id,revision),INDEX public_history(item_id,visible,revision)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+	`CREATE TABLE IF NOT EXISTS metar_market_activity(user_id BIGINT UNSIGNED NOT NULL,item_id BIGINT UNSIGNED NOT NULL,following BOOLEAN NOT NULL DEFAULT FALSE,feedback VARCHAR(16) NOT NULL DEFAULT '',updated_at BIGINT NOT NULL,PRIMARY KEY(user_id,item_id),INDEX subscriptions(user_id,following,item_id),INDEX item_feedback(item_id,user_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 	`CREATE TABLE IF NOT EXISTS metar_market_item(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,question_id BIGINT UNSIGNED NOT NULL UNIQUE,author_id BIGINT UNSIGNED NOT NULL,status VARCHAR(24) NOT NULL,entry_json TEXT NOT NULL,live_json TEXT NULL,review_note VARCHAR(500) NOT NULL DEFAULT '',embed_allowed BOOLEAN NOT NULL DEFAULT FALSE,demo_status VARCHAR(16) NOT NULL DEFAULT 'available',featured BOOLEAN NOT NULL DEFAULT FALSE,version BIGINT NOT NULL DEFAULT 1,created_at BIGINT NOT NULL,updated_at BIGINT NOT NULL,published_at BIGINT NOT NULL DEFAULT 0,INDEX owner(author_id,id),INDEX published(published_at,id),INDEX queue(status,id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 	`CREATE TABLE IF NOT EXISTS metar_market_actor(user_id BIGINT UNSIGNED PRIMARY KEY,minute_bucket BIGINT NOT NULL DEFAULT 0,commands INT NOT NULL DEFAULT 0,day_bucket BIGINT NOT NULL DEFAULT 0,creates INT NOT NULL DEFAULT 0) ENGINE=InnoDB`,
 	`CREATE TABLE IF NOT EXISTS metar_market_request(actor_id BIGINT UNSIGNED NOT NULL,request_key VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,fingerprint CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,response TEXT NOT NULL,created_at BIGINT NOT NULL,PRIMARY KEY(actor_id,request_key)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
@@ -91,6 +93,9 @@ func validatePost(ctx context.Context, q querier, e Entry, user string, public b
 	if owner != user || (status != 1 && status != 2) || (public && show != 1) {
 		return ErrForbidden
 	}
+	if err = checkDiscussion(ctx, q, e, user); err != nil {
+		return err
+	}
 	if e.SourceIdeaID != "" {
 		var kind string
 		err = q.QueryRowContext(ctx, "SELECT JSON_UNQUOTE(JSON_EXTRACT(m.live_json,'$.kind'))"+publicFrom+"WHERE "+visible+" AND m.id=?", e.SourceIdeaID).Scan(&kind)
@@ -113,7 +118,14 @@ func (s *Store) Execute(ctx context.Context, user, key string, c Command, admin 
 	if admin != (c.Op == "review") {
 		return Item{}, ErrForbidden
 	}
+	if c.ReviewConfirmed && (!admin || c.Decision != "publish") || (c.Op != "feedback" && c.Feedback != "") {
+		return Item{}, ErrInvalid
+	}
 	switch c.Op {
+	case "follow", "unfollow", "feedback":
+		if err := validateActivity(c); err != nil {
+			return Item{}, err
+		}
 	case "save_draft", "submit":
 		if c.Decision != "" || c.Reason != "" || c.EmbedAllowed || c.DemoStatus != "" || c.Featured {
 			return Item{}, ErrInvalid
@@ -135,7 +147,7 @@ func (s *Store) Execute(ctx context.Context, user, key string, c Command, admin 
 	default:
 		return Item{}, ErrInvalid
 	}
-	if c.ID == "" && c.Version != 0 || c.ID != "" && (!validID(c.ID) || c.Version < 1) {
+	if !activityOp(c.Op) && (c.ID == "" && c.Version != 0 || c.ID != "" && (!validID(c.ID) || c.Version < 1)) {
 		return Item{}, ErrInvalid
 	}
 	// One permanent actor row serializes retries and rate limits across instances.
@@ -204,10 +216,20 @@ func (s *Store) execute(ctx context.Context, user, key string, c Command, admin 
 	if _, err = tx.ExecContext(ctx, `UPDATE metar_market_actor SET minute_bucket=?,commands=?,day_bucket=?,creates=? WHERE user_id=?`, now/60, commands+1, (now+8*3600)/86400, creates, user); err != nil {
 		return Item{}, err
 	}
+	if activityOp(c.Op) {
+		item, err := updateActivity(ctx, tx, user, c, now)
+		if err != nil {
+			return Item{}, err
+		}
+		return commitReceipt(ctx, tx, user, key, fp, item, now)
+	}
 	var before stored
 	id := c.ID
 	if id == "" {
 		if err = validatePost(ctx, tx, c.Entry, user, c.Op == "submit"); err != nil {
+			return Item{}, err
+		}
+		if err = attachCover(ctx, tx, user, c.Entry, Entry{}); err != nil {
 			return Item{}, err
 		}
 		var existing string
@@ -254,10 +276,18 @@ func (s *Store) execute(ctx context.Context, user, key string, c Command, admin 
 			if before.Status == "pending_review" || (before.Status == "published" && c.Op != "submit") {
 				return Item{}, ErrConflict
 			}
-			if before.QuestionID != c.Entry.QuestionID || before.Entry.Kind != c.Entry.Kind {
+			if before.QuestionID != c.Entry.QuestionID || before.Entry.Kind != c.Entry.Kind || (before.Entry.WorkType != "" && c.Entry.WorkType == "") {
 				return Item{}, ErrInvalid
 			}
 			if err = validatePost(ctx, tx, c.Entry, user, c.Op == "submit"); err != nil {
+				return Item{}, err
+			}
+			if c.Op == "submit" {
+				if _, err = newRelease(ctx, tx, before, c.Entry); err != nil {
+					return Item{}, err
+				}
+			}
+			if err = attachCover(ctx, tx, user, c.Entry, before.Entry); err != nil {
 				return Item{}, err
 			}
 			entry, _ := json.Marshal(c.Entry)
@@ -278,6 +308,12 @@ func (s *Store) execute(ctx context.Context, user, key string, c Command, admin 
 				if eErr != nil {
 					return Item{}, eErr
 				}
+				if e.WorkType != "" && !c.ReviewConfirmed {
+					return Item{}, ErrInvalid
+				}
+				if err = active(ctx, tx, before.AuthorID, false); err != nil {
+					return Item{}, err
+				}
 				if err = validatePost(ctx, tx, e, before.AuthorID, true); err != nil {
 					return Item{}, err
 				}
@@ -286,6 +322,9 @@ func (s *Store) execute(ctx context.Context, user, key string, c Command, admin 
 				}
 				if c.DemoStatus != "available" && c.DemoStatus != "unavailable" {
 					return Item{}, ErrInvalid
+				}
+				if err = saveRelease(ctx, tx, before, e, now); err != nil {
+					return Item{}, err
 				}
 				_, err = tx.ExecContext(ctx, `UPDATE metar_market_item SET live_json=entry_json,status='published',review_note=?,embed_allowed=?,demo_status=?,featured=?,version=version+1,published_at=?,updated_at=? WHERE id=?`, c.Reason, c.EmbedAllowed, c.DemoStatus, c.Featured, now, now, id)
 			case "changes":
@@ -306,10 +345,16 @@ func (s *Store) execute(ctx context.Context, user, key string, c Command, admin 
 				if c.EmbedAllowed && (!live.EmbedRequested || live.DemoURL == "") {
 					return Item{}, ErrInvalid
 				}
-				_, err = tx.ExecContext(ctx, `UPDATE metar_market_item SET embed_allowed=?,demo_status=?,featured=?,review_note=?,version=version+1,updated_at=? WHERE id=?`, c.EmbedAllowed, c.DemoStatus, c.Featured, c.Reason, now, id)
+				_, err = tx.ExecContext(ctx, `UPDATE metar_market_item SET embed_allowed=?,demo_status=?,featured=?,review_note=IF(status='published',?,review_note),version=version+1,updated_at=? WHERE id=?`, c.EmbedAllowed, c.DemoStatus, c.Featured, c.Reason, now, id)
 			}
 		}
 		if err != nil {
+			return Item{}, err
+		}
+	}
+	if c.Op == "archive" || (admin && c.Decision == "archive") {
+		// A later re-listing must not restore withdrawn or moderated notes.
+		if _, err = tx.ExecContext(ctx, `UPDATE metar_market_release SET visible=0 WHERE item_id=? AND visible=1`, id); err != nil {
 			return Item{}, err
 		}
 	}
@@ -322,11 +367,24 @@ func (s *Store) execute(ctx context.Context, user, key string, c Command, admin 
 		return Item{}, err
 	}
 	old, _ := json.Marshal(before)
-	next, _ := json.Marshal(after)
+	// Keep the reviewer’s explicit check in the existing private audit trail,
+	// not in public metadata or the author's declaration.
+	next, _ := json.Marshal(struct {
+		stored
+		Decision        string `json:"decision,omitempty"`
+		ReviewConfirmed bool   `json:"review_confirmed,omitempty"`
+	}{after, c.Decision, c.ReviewConfirmed})
 	if _, err = tx.ExecContext(ctx, `INSERT INTO metar_market_audit(actor_id,item_id,op,version,reason,before_json,after_json,created_at) VALUES(?,?,?,?,?,?,?,?)`, user, id, c.Op, item.Version, c.Reason, string(old), string(next), now); err != nil {
 		return Item{}, err
 	}
-	encoded, _ := json.Marshal(item)
+	return commitReceipt(ctx, tx, user, key, fp, item, now)
+}
+
+func commitReceipt(ctx context.Context, tx *sql.Tx, user, key, fp string, item Item, now int64) (Item, error) {
+	encoded, err := json.Marshal(item)
+	if err != nil {
+		return Item{}, err
+	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO metar_market_request(actor_id,request_key,fingerprint,response,created_at) VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE response=VALUES(response)`, user, key, fp, string(encoded), now); err != nil {
 		return Item{}, err
 	}
@@ -376,6 +434,17 @@ func loadStored(ctx context.Context, q querier, id string, lock bool) (stored, e
 }
 func (s *Store) privateItem(ctx context.Context, q querier, v stored) (Item, error) {
 	out := Item{ID: v.ID, Entry: v.Entry, Status: v.Status, Version: v.Version, ReviewNote: v.ReviewNote, EmbedAllowed: v.EmbedAllowed, DemoStatus: v.DemoStatus, Featured: v.Featured, HasPublished: v.Live.Valid, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt, PublishedAt: v.PublishedAt}
-	err := q.QueryRowContext(ctx, "SELECT q.title,COALESCE(u.username,''),COALESCE(u.display_name,''),COALESCE(u.avatar,''),q.answer_count,q.view_count FROM question q LEFT JOIN `user` u ON u.id=q.user_id WHERE q.id=?", v.QuestionID).Scan(&out.Title, &out.Author.Username, &out.Author.Name, &out.Author.Avatar, &out.AnswerCount, &out.ViewCount)
+	if v.Live.Valid && v.Status != "published" {
+		var live Entry
+		if err := json.Unmarshal([]byte(v.Live.String), &live); err != nil {
+			return Item{}, err
+		}
+		out.LiveEntry = &live
+	}
+	// A deleted or transferred post must not break the queue, prevent
+	// archiving, or make its new owner look like the marketplace submitter.
+	err := q.QueryRowContext(ctx, "SELECT COALESCE(q.title,''),COALESCE(u.username,''),COALESCE(u.display_name,''),COALESCE(u.avatar,''),COALESCE(q.answer_count,0),COALESCE(q.view_count,0) "+
+		"FROM metar_market_item m LEFT JOIN question q ON q.id=m.question_id AND q.user_id=m.author_id LEFT JOIN `user` u ON u.id=m.author_id WHERE m.id=?", v.ID).
+		Scan(&out.Title, &out.Author.Username, &out.Author.Name, &out.Author.Avatar, &out.AnswerCount, &out.ViewCount)
 	return out, err
 }

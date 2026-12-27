@@ -11,3 +11,10 @@ test('preferences are scoped by account and empty choices persist without restor
  const values=new Map();const storage={getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)};const a=preferences(storage,'1'),b=preferences(storage,'2');a.write(['gossip']);assert.deepEqual(a.read(),['gossip']);assert.equal(b.read(),null);a.write([]);assert.deepEqual(a.read(),[]);
  const blocked=preferences({getItem(){throw Error('blocked')},setItem(){throw Error('blocked')}},'1');assert.equal(blocked.read(),null);assert.throws(()=>blocked.write(['gossip']));
 });
+
+test('tag navigation retains help or a selected intent, without mixing exclusive views',()=>{
+ assert.equal(href('wiki','help','help'),'/topic/wiki?order=help');
+ assert.equal(href('wiki','newest','resource'),'/topic/wiki?order=newest&kind=resource');
+ assert.equal(href('','featured'),'/latest?order=featured');
+ assert.equal(href('wiki','featured'),'/topic/wiki?order=active');
+});

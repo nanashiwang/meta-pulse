@@ -1,0 +1,64 @@
+/* Scoped separately from Answer's Markdown, form controls, and the METAR header. */
+.xh-native {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 12px 0 18px;
+  padding: 0 14px;
+  font: 14px/1.65 var(--metar-font);
+  color: var(--metar-text);
+  background: var(--metar-surface);
+  border: 1px solid var(--metar-border);
+  border-radius: var(--metar-radius);
+  overflow-wrap: anywhere;
+}
+.xh-native [hidden] { display: none !important; }
+.xh-native :is(details, p, ol, ul, li, h2, nav) { margin: 0; padding: 0; }
+.xh-native summary { padding: 10px 0; color: var(--metar-primary); font-weight: 600; cursor: pointer; line-height: 1.6; }
+.xh-native summary::marker { color: var(--metar-primary); }
+.xh-reader[open], .xh-composer details[open] { padding-bottom: 12px; }
+.xh-native h2 { color: var(--metar-text); font-size: 14px; font-weight: 650; line-height: 1.6; margin: 12px 0 4px; }
+.xh-native p { font-size: 14px; color: inherit; line-height: 1.65; }
+.xh-native .xh-note, .xh-native .xh-match { color: var(--metar-muted); font-size: 13px; }
+.xh-native .xh-match { display: block; }
+.xh-native .xh-progress { float: right; font-size: 13px; font-variant-numeric: tabular-nums; }
+.xh-native :is(ol, ul) { padding: 0 0 0 20px; }
+.xh-native li { margin-bottom: 4px; }
+.xh-native li::marker { color: var(--metar-muted); }
+.xh-native a, .xh-native button {
+  font: inherit;
+  color: var(--metar-primary);
+  text-align: start;
+  text-underline-offset: 3px;
+  white-space: normal;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.xh-native button { background: transparent; border: 1px solid var(--metar-border); padding: 6px 12px; border-radius: 6px; cursor: pointer; }
+.xh-native button.xh-jump { display: block; color: var(--metar-text); width: 100%; border: 0; padding: 4px 1px; }
+.xh-native .xh-outline .xh-jump { color: var(--metar-primary); }
+.xh-native .xh-outline { max-height: 20rem; overflow-y: auto; padding-right: 5px; }
+.xh-native :is(a, button, summary):hover { color: var(--metar-primary-hover); text-decoration: underline; }
+.xh-native :is(a, button, summary):focus-visible { outline: 2px solid var(--metar-primary); outline-offset: 1px; }
+.xh-composer { margin: 8px 0 12px; }
+.xh-native .xh-warning { margin-top: 10px; padding: 8px 12px; color: #814300; background: #fff3dd; border-left: 3px solid #b46508; font-weight: 550; }
+:is([data-theme="dark"], .dark) .xh-native .xh-warning { background: #392e1e; color: #ffd099; border-left-color: #ffc46a; }
+.xh-native .xh-title { margin: 5px 0; padding: 8px 12px; border-radius: 6px; background: var(--metar-soft); user-select: all; }
+.xh-native .xh-tags, .xh-native .xh-controls { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin: 8px 0; }
+.xh-native .xh-tags span { padding: 2px 9px; font-size: 13px; color: var(--metar-primary); background: var(--metar-tint); border-radius: 8px; user-select: all; }
+.xh-native .xh-controls { padding-top: 10px; border-top: 1px solid var(--metar-border); gap: 12px; margin: 12px 0 0; }
+.xh-native .xh-suggestions li { margin: 8px 0; }
+@media (max-width: 600px) {
+  .xh-native { padding-inline: 12px; }
+  .xh-native button, .xh-native .xh-jump, .xh-native summary { min-height: 42px; }
+  .xh-native a { display: inline-block; padding: 7px 0; }
+  .xh-native .xh-outline { max-height: 15rem; }
+}
+.xh-native .xh-device { margin-top: 10px; padding: 10px 12px; background: var(--metar-soft); border-radius: 7px; }
+.xh-native .xh-device button { background: var(--metar-surface); }
+.xh-native .xh-device button:disabled { opacity: .7; cursor: wait; }
+.xh-native .xh-device-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.xh-native .xh-device .xh-note:not(:empty) { margin-top: 8px; }
+.xh-native .xh-device button[hidden] { display: none; }
+.xh-native .xh-generated:not(:empty) { margin-top: 8px; white-space: pre-wrap; }

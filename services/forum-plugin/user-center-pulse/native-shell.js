@@ -36,6 +36,7 @@ export function installNativeShell(language, host = window) {
   nav.className = 'metar-primary-nav';
   const links = [
     ['/latest', '社区', 'Community'],
+    ['/knowledge', '发现', 'Discover'],
     ['/marketplace', '集市', 'Marketplace'],
     ['/models', '模型榜', 'Models'],
     ['/pulse', 'Pulse', 'Pulse'],

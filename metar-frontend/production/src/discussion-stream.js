@@ -24,6 +24,13 @@
     const tail = node.querySelector('[data-stream-tail]');
     const message = tail.querySelector('[role="status"]');
     const button = tail.querySelector('button');
+    // Freeze the committed list's filter; the URL can already point to a
+    // pending navigation. In particular, help is not plain unanswered posts.
+    const {order, tag, kind, metarKind, unsolved} = node.dataset;
+    const intent = host.MetarIntents?.filter(kind || metarKind, unsolved);
+    // The shell's help tab can still request unsolved questions if the
+    // optional intent labels fail to load. Do not mix in unfiltered pages.
+    const filter = {order, tag, ...(intent ?? (unsolved === '1' ? {metar_kind:'help',unsolved:'1'} : {}))};
     const seen = new Set(Array.from(list.querySelectorAll('[data-question-id]'), item => item.dataset.questionId));
     let page = Number(node.dataset.nextPage), done = node.dataset.done === 'true';
     let busy = false, failed = false, disposed = false, observer = null;
@@ -39,10 +46,10 @@
       busy = true; failed = false; paint();
       observer?.unobserve(tail);
       try {
-        const result = await request({page, pageSize:10, order:node.dataset.order, tag:node.dataset.tag});
+        const result = await request({page, pageSize:10, ...filter});
         if (!active()) return;
         const next = batch(result, (page - 1) * 10, 10, seen);
-        list.insertAdjacentHTML('beforeend', next.list.map(row).join(''));
+        list.insertAdjacentHTML('beforeend', next.list.map(item => row(item)).join(''));
         next.list.forEach(item => seen.add(id(item)));
         page++; done = next.done;
         node.dataset.nextPage = String(page); node.dataset.done = String(done);

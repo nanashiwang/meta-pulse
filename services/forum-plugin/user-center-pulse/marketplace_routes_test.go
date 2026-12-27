@@ -71,3 +71,22 @@ func TestMarketplaceRoutesAreDistinct(t *testing.T) {
 		t.Fatal("trailing data accepted")
 	}
 }
+
+func TestMarketplaceWorkQueryBoundary(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	uc := &UserCenter{}
+	r := gin.New()
+	uc.registerMarketplacePublic(r.Group(""))
+	uc.registerMarketplaceUser(r.Group(""), func(*gin.Context) (string, error) { return "3", nil }, func() string { return "https://metarhub.com" })
+	for path, want := range map[string]int{
+		"items?topic=unknown": 400, "items?work_type=x": 400, "items?creator=a%25": 400, "items?creator=a&creator=b": 400, "items?kind=idea&work_type=tool": 400, "items?view=following": 400, "items?user_id=2": 400,
+		"mine?view=activity": 400, "mine?view=activity&id=02": 400, "mine?view=following&user_id=3": 400, "mine?view=invalid": 400, "mine?view=activity&id=2&page=1": 400, "mine?id=2": 401, "mine?view=activity&id=2": 401, "mine?view=following&topic=art&creator=alice&work_type=visual": 401,
+	} {
+		req := httptest.NewRequest("GET", "/metar/marketplace/"+path, nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Errorf("%s got %d, want %d", path, w.Code, want)
+		}
+	}
+}

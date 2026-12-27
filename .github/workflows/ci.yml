@@ -33,6 +33,7 @@ jobs:
           cache-dependency-path: |
             services/pulse/go.sum
             services/forum-plugin/user-center-pulse/go.sum
+            services/intel/go.sum
 
       # Checks every Go file in the workspace, not a hardcoded directory list,
       # so new modules cannot silently escape formatting checks.
@@ -46,7 +47,7 @@ jobs:
           fi
 
       - name: Vet
-        run: go vet ./services/forum-plugin/captcha-turnstile/... ./services/dnsprobe/... ./services/pulse/... ./services/forum-plugin/user-center-pulse/...
+        run: make vet
 
       - name: Test
         run: make test
@@ -61,6 +62,34 @@ jobs:
 
       - name: Build
         run: make build-pulse
+
+  community-browser:
+    name: Community shell and native reader (offline fixtures)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare Chromium and Chinese fonts
+        run: |
+          python -m pip install playwright==1.61.0
+          python -m playwright install --with-deps chromium
+          sudo apt-get install -y fonts-noto-cjk
+      - name: Test the production build through a browser
+        run: |
+          export METAR_PLAYWRIGHT="$(python -c 'from pathlib import Path; import playwright; print(Path(playwright.__file__).parent / "driver" / "package")')"
+          export PLAYWRIGHT_PACKAGE="$METAR_PLAYWRIGHT"
+          export KNOWLEDGE_BUILD_DIR="$RUNNER_TEMP/metar-qa" METAR_MARKET_DIST="$RUNNER_TEMP/metar-qa"
+          python metar-frontend/production/build.py --output "$KNOWLEDGE_BUILD_DIR"
+          python metar-frontend/production/tests/community_flow.py "$KNOWLEDGE_BUILD_DIR"
+          node --test metar-frontend/production/tests/home-v2.test.js \
+            metar-frontend/production/tests/*.browser.cjs metar-frontend/production/tests/marketplace.browser.js \
+            services/forum-plugin/user-center-pulse/reading-progress.test.js
 
   pulse-image:
     name: Pulse image and private key volume
@@ -108,7 +137,8 @@ jobs:
       matrix:
         mysql: ["8.0", "8.4"]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Sequential race suites and two separate Answer patch builds on a cold cache.
+    timeout-minutes: 25
     services:
       mysql:
         image: mysql:${{ matrix.mysql }}
@@ -199,6 +229,52 @@ jobs:
         run: |
           docker exec "$MYSQL_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "CREATE DATABASE community_analytics_test;"'
           make test-analytics-integration
+
+      - name: Marketplace submission, moderation and replay regressions
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          docker exec "$MYSQL_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "CREATE DATABASE community_market_test;"'
+          export MARKET_INTEGRATION_DSN="${FORUM_INTEGRATION_DSN%/*}/community_market_test?parseTime=true"
+          make test-marketplace-integration
+
+      - name: Creators relationships and personal spaces
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          docker exec "$MYSQL_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "CREATE DATABASE community_creators_test;"'
+          export CREATORS_INTEGRATION_DSN="${FORUM_INTEGRATION_DSN%/*}/community_creators_test?parseTime=true"
+          python3 services/forum/require_go_tests.py creators -count=1 -race ./services/forum-plugin/user-center-pulse/creators -run '^TestCreatorsMySQL$' -timeout 5m
+
+      - name: Player showcase and reviewed games
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          docker exec "$MYSQL_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "CREATE DATABASE metar_spotlight_test_ci;"'
+          export SPOTLIGHT_INTEGRATION_DSN="${FORUM_INTEGRATION_DSN%/*}/metar_spotlight_test_ci?parseTime=true"
+          python3 services/forum/require_go_tests.py spotlight -count=1 -race ./services/forum-plugin/user-center-pulse/spotlight -run '^TestSpotlightMySQL$' -timeout 5m
+
+      - name: Forum search regressions
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          docker exec "$MYSQL_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "CREATE DATABASE search_ci;"'
+          export METAR_SEARCH_TEST_DB="${FORUM_INTEGRATION_DSN%/*}/search_ci?parseTime=true"
+          bash services/forum/test-search.sh
+
+      - name: Forum post intent lifecycle on MySQL
+        timeout-minutes: 8
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$MYSQL_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "CREATE DATABASE metar_intents_test_ci;"'
+          export METAR_INTENTS_TEST_DSN="${FORUM_INTEGRATION_DSN%/*}/metar_intents_test_ci?parseTime=true"
+          # The script also runs SQLite. Require the MySQL child itself to pass.
+          if ! GOFLAGS=-v bash services/forum/test-intents.sh | grep -E '^[[:space:]]*--- PASS: TestMetarIntentLifecycle/mysql[[:space:]]'; then
+            echo "::error::Forum intent tests failed or the MySQL lifecycle did not run."
+            exit 1
+          fi
 
       - name: Operator publishing persistence and uncertain-result recovery
         env:

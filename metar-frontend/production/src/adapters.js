@@ -42,7 +42,7 @@
       if (targetOrder) return (path === '/latest' || path === '/questions') && query.get('order') === targetOrder;
       return ((path === '/latest' || path === '/questions') && query.get('order') !== 'unanswered') || path.startsWith('/question/');
     }
-    if (targetPath === '/me') return path === '/me';
+    if (targetPath === '/me') return path === '/me' && (targetQuery.has('studio') ? query.has('studio') : !query.has('studio'));
     if (targetPath === '/topics') return path === '/topics' || path.startsWith('/topic/');
     return path === targetPath || path.startsWith(`${targetPath}/`);
   }
@@ -123,9 +123,11 @@
       return entry.promise;
     }
 
-    listQuestions({ page = 1, pageSize = 20, order = 'active', tag = '' } = {}) {
+    listQuestions({ page = 1, pageSize = 20, order = 'active', tag = '', metar_kind = '', unsolved = '' } = {}) {
       const params = new URLSearchParams({ page: String(page), page_size: String(pageSize), order });
       if (tag) params.set('tag', tag);
+      if (metar_kind) params.set('metar_kind', metar_kind);
+      if (unsolved === '1') params.set('unsolved', '1');
       return this.content(`/question/page?${params}`);
     }
 
@@ -143,8 +145,10 @@
       return this.content(`/tags/page?${params}`);
     }
 
-    search(query, { page = 1, size = 30, order = 'relevance' } = {}) {
+    search(query, { page = 1, size = 30, order = 'relevance', scope, days, author, tag } = {}) {
       const params = new URLSearchParams({ q: query, page: String(page), size: String(size), order });
+      if (scope && scope !== 'all') params.set('scope',scope);
+      for (const [k,v] of Object.entries({days,author,tag})) if (v) params.set(k,String(v));
       return this.content(`/search?${params}`);
     }
 

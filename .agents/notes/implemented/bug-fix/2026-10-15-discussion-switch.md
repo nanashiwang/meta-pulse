@@ -12,6 +12,8 @@ Status: implemented
 
 复用当前作用域的公开目录投影，避免列表提交时筛选控件短暂退回占位；仍后台刷新目录，不添加持久化页面、权限或金融数据缓存。
 
+[连续滚动](../feature/2026-11-22-discussion-infinite-scroll.md)随导航释放控制器。保留旧内容遇到加载错误时也要恢复原控制器；[历史恢复](../feature/2026-12-27-community-v2-search.md)按可见列表而非失败的目标选择追加条件。目标重试不继承原列表页码。
+
 ## Existing-note audit
 
 [首屏与历史恢复](../../implemented/bug-fix/2026-10-05-community-loading-shell.md)继续约束首次加载和同 URL 恢复。本篇替代其中“筛选/分页变化先清空”的展示选择，保留私人页面、身份、语言和旧响应隔离规则。类别导航与侧栏布局不改动数据来源。

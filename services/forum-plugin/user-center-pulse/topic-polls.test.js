@@ -145,3 +145,16 @@ test("voter choices map to current poll labels without trusting invalid indexes"
   ]);
   assert.deepEqual(voterChoiceLabels([-1, 99, "0", null], ["A"]), []);
 });
+
+test("poll confirmation never clears an unrelated, unsubmitted legacy draft", async () => {
+  const h = setup();
+  const old = JSON.stringify({
+    enabled: true,
+    ...config,
+    title: "Unsent poll",
+  });
+  h.values.set("metar-poll-v1:1:draft", old);
+  await h.hooks.attach("100", { user: "1", key: "request-0000000001", config });
+  assert.equal(h.values.get("metar-poll-v1:1:draft"), old);
+  assert.equal(h.values.has("metar-poll-v1:1:pending-create"), false);
+});

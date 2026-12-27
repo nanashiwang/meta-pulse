@@ -3,5 +3,14 @@ services/forum/answer-session-retention.patch -whitespace
 
 services/forum/answer-mentions.patch -whitespace
 services/forum/answer-announcement-pin.patch text eol=lf -whitespace
+services/forum/answer-search-filters.patch text eol=lf -whitespace
+services/forum/answer-intents.patch text eol=lf -whitespace
+services/forum/test-intents.sh text eol=lf
+services/forum/test-operator-publishing.sh text eol=lf
 deploy/site-patch.sh text eol=lf
 deploy/test-site-patch.sh text eol=lf
+services/forum/test-search.sh text eol=lf
+
+# Managed workflow checksums are over the shipped LF bytes on every platform.
+.agents/workflow.py text eol=lf
+.agents/skills/write-notes-like-deepseek/** text eol=lf

@@ -154,7 +154,42 @@ export function installTopicPolls(options, host = window) {
       host.clearTimeout(timer);
     }
   }
-  function form(container, initial, submit) {
+  // The shared question adapter owns selection, revision checks, deletion and
+  // autosave. The poll composer never allocates an independent draft ID.
+  function currentDraft(state) {
+    return (
+      state.owner === user() &&
+      state.search === (host.location.search || "") &&
+      isPollComposerPath(host.location.pathname) &&
+      composer?.state === state &&
+      composer.node.isConnected
+    );
+  }
+  function saveDraft(state, data) {
+    if (!currentDraft(state) || !state.binding) throw Error("storage");
+    const kind =
+      state.native.querySelector('[name="metar_kind"]:checked')?.value ||
+      "discussion";
+    state.binding.save(data, kind);
+  }
+  // Only Answer discards the original post draft. A late attachment or
+  // retry must never delete an unrelated draft.
+  function finish(pending) {
+    if (pending?.user !== user()) return;
+    if (read("pending-create")?.key === pending.key) remove("pending-create");
+    if (recovery?.key === pending.key) recovery = null;
+  }
+  function validDraft(draft) {
+    return (
+      typeof draft?.enabled === "boolean" &&
+      typeof draft.title === "string" &&
+      Array.isArray(draft.options) &&
+      draft.options.length >= 2 &&
+      draft.options.length <= 10 &&
+      draft.options.every((v) => typeof v === "string")
+    );
+  }
+  function form(container, initial, state) {
     const box = el("div", undefined, "metar-poll-editor");
     const title = el("input");
     title.type = "text";
@@ -243,9 +278,9 @@ export function installTopicPolls(options, host = window) {
       days: Number(duration.value),
     });
     function changed() {
-      if (!submit && user()) {
+      if (currentDraft(state)) {
         try {
-          save("draft", {
+          saveDraft(state, {
             enabled: composer?.enabled.checked !== false,
             ...values(),
           });
@@ -257,42 +292,85 @@ export function installTopicPolls(options, host = window) {
     }
     box.addEventListener("input", changed);
     box.addEventListener("change", changed);
-    if (submit) {
-      const button = el(
-        "button",
-        t("发布投票", "Publish poll"),
-        "metar-poll-primary",
+    // Pre-upgrade polls have no reliable question ID. Offer an explicit,
+    // account-local import instead of silently attaching them to a new post.
+    const legacy = read("draft");
+    if (
+      validDraft(legacy) &&
+      (legacy.title || legacy.options.some(Boolean)) &&
+      !title.value &&
+      !inputs.some((i) => i.value)
+    ) {
+      const restore = button(
+        t("找回旧投票草稿", "Restore previous poll"),
+        () => {
+          if (
+            !currentDraft(state) ||
+            title.value ||
+            inputs.some((i) => i.value)
+          )
+            return;
+          title.value = legacy.title;
+          optionBox.replaceChildren();
+          inputs = [];
+          legacy.options.forEach(add);
+          limit.value = String(legacy.max_choices || 1);
+          duration.value = String(legacy.days || 7);
+          try {
+            saveDraft(state, { enabled: true, ...values() });
+            if (JSON.stringify(read("draft")) === JSON.stringify(legacy))
+              remove("draft");
+            restore.remove();
+            status.textContent = "";
+          } catch (_) {
+            status.textContent = message("storage");
+          }
+        },
       );
-      button.type = "button";
-      button.onclick = async () => {
-        try {
-          const config = validatePoll(values());
-          button.disabled = true;
-          await submit(config);
-          status.textContent = "";
-        } catch (e) {
-          status.textContent = message(e.message);
-        } finally {
-          button.disabled = false;
-        }
-      };
-      box.append(button);
+      box.prepend(restore);
+      box.addEventListener("input", () => {
+        restore.disabled = !!title.value || inputs.some((i) => i.value);
+      });
     }
     container.append(box);
     return { values, status, box };
   }
+  function unmountComposer(leave) {
+    composer?.release?.(leave);
+    composer?.node.remove();
+    composer = null;
+  }
   function mountComposer() {
     if (!isPollComposerPath(host.location.pathname) || !user()) {
-      composer?.node.remove();
-      composer = null;
+      unmountComposer(true);
       return;
     }
     const input = doc.querySelector("input#title"),
       native = input?.closest("form");
-    if (!native) return;
-    if (composer?.node.isConnected) return;
-    const saved = read("draft"),
-      node = el("details", undefined, "metar-poll-composer");
+    if (!native) {
+      unmountComposer(true);
+      return;
+    }
+    const search = host.location.search || "";
+    if (
+      composer?.node.isConnected &&
+      composer.state.native === native &&
+      composer.state.search === search
+    )
+      return;
+    unmountComposer(true);
+    const state = { owner: user(), search, native };
+    let saved;
+    try {
+      state.binding = host.MetarDrafts?.questionPoll(state.owner);
+      saved = state.binding?.read();
+    } catch (_) {
+      // Storage failure must not prevent an ordinary post. Poll submission
+      // still fails closed in prepare() if persistence is unavailable.
+      state.binding = null;
+    }
+    if (!validDraft(saved)) saved = null;
+    const node = el("details", undefined, "metar-poll-composer");
     node.open = !!saved?.enabled;
     node.append(el("summary", t("添加投票（可选）", "Add a poll (optional)")));
     const enabled = el("input");
@@ -305,12 +383,12 @@ export function installTopicPolls(options, host = window) {
     );
     label.prepend(enabled);
     node.append(label);
-    const editor = form(node, saved, null);
+    const editor = form(node, saved, state);
     editor.box.hidden = !enabled.checked;
     enabled.onchange = () => {
       editor.box.hidden = !enabled.checked;
       try {
-        save("draft", { enabled: enabled.checked, ...editor.values() });
+        saveDraft(state, { enabled: enabled.checked, ...editor.values() });
         editor.status.textContent = "";
       } catch (_) {
         editor.status.textContent = message("storage");
@@ -321,16 +399,25 @@ export function installTopicPolls(options, host = window) {
       actions = actions.parentElement;
     if (actions) native.insertBefore(node, actions);
     else native.append(node);
-    composer = { node, enabled, ...editor };
+    composer = { node, enabled, state, ...editor };
+    composer.release = state.binding?.onRemove(() => {
+      if (composer?.node !== node) return;
+      unmountComposer(false);
+      schedule();
+    });
   }
   const hooks = {
     prepare() {
       if (!composer?.enabled.checked) return null;
+      if (!currentDraft(composer.state)) return false;
       try {
         if (!user()) throw Error("authentication_required");
         const config = validatePoll(composer.values());
-        const value = { user: user(), config, key: host.crypto.randomUUID() };
-        save("draft", { enabled: true, ...config });
+        saveDraft(composer.state, { enabled: true, ...config });
+        const value = {
+          user: user(), config, key: host.crypto.randomUUID(),
+          published: composer.state.binding.published,
+        };
         composer.status.textContent = "";
         return value;
       } catch (e) {
@@ -343,9 +430,13 @@ export function installTopicPolls(options, host = window) {
       }
     },
     async attach(id, draft) {
-      if (!draft) return;
+      if (!draft) {
+        if (composer && currentDraft(composer.state)) composer.state.binding?.published();
+        return;
+      }
       try {
         if (draft.user !== user()) throw Error("changed_user");
+        draft.published?.();
         const body = {
           op: "create",
           question_id: String(id),
@@ -358,13 +449,10 @@ export function installTopicPolls(options, host = window) {
           key: draft.key,
           user: draft.user,
         };
-        save("pending-create", recovery);
+        const pending = recovery;
+        save("pending-create", pending);
         await api("/command", body, draft.key);
-        if (draft.user === user()) {
-          remove("pending-create");
-          remove("draft");
-          recovery = null;
-        }
+        finish(pending);
       } catch (_) {
         /* Detail page offers explicit recovery of this same request. */
       }
@@ -455,9 +543,7 @@ export function installTopicPolls(options, host = window) {
           try {
             await api("/command", pending.body, pending.key);
             if (owner !== user()) return;
-            remove("pending-create");
-            remove("draft");
-            recovery = null;
+            finish(pending);
             await refresh();
           } catch (e) {
             notice.textContent = message(e.message);
@@ -467,10 +553,7 @@ export function installTopicPolls(options, host = window) {
       return;
     }
     panel.hidden = false;
-    if (matchingPending) {
-      remove("pending-create");
-      remove("draft");
-    }
+    if (matchingPending) finish(pending);
     const head = el("div", undefined, "metar-poll-heading");
     head.append(
       el("strong", t("社区投票", "Community poll")),
@@ -796,8 +879,9 @@ export function installTopicPolls(options, host = window) {
     if (identity !== scope) {
       scope = identity;
       epoch++;
-      composer?.node.remove();
-      composer = null;
+      unmountComposer(
+        composer?.state.owner !== user() || !composer?.node.isConnected,
+      );
       panel?.remove();
       panel = null;
       question = "";

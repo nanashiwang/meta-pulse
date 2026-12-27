@@ -157,3 +157,136 @@ test('blocked storage during account change cannot reuse the previous account li
   assert.equal(adapter.get('_a_dq_'),null);
   assert.equal(adapter.get('_a_dq_'),null);
 });
+
+function nativeEditor(disk, search, owner = "alice") {
+  const adapter = { get() {}, set() {}, remove() {} };
+  const host = {
+    storage: disk,
+    getUser: () => ({ id: owner, status: "normal", mail_status: 1 }),
+    url: () => "https://test/questions/add" + search,
+    error(error) {
+      throw error;
+    },
+  };
+  const uninstall = install(adapter, host);
+  const poll = globalThis.MetarDrafts.questionPoll(owner);
+  return { adapter, host, poll, uninstall };
+}
+const pollData = {
+  enabled: true,
+  title: "Original",
+  options: ["A", "B"],
+  max_choices: 1,
+  days: 7,
+};
+
+test("poll-first and text-first edits share the native question ID and revision", () => {
+  const disk = storage(),
+    lib = create(disk, "alice");
+  const first = nativeEditor(disk, "?metar_draft=new&metar_kind=poll");
+  first.poll.save({ ...pollData, title: "", options: ["", ""] }, "poll");
+  assert.equal(lib.list().length, 0);
+  first.poll.save(pollData, "poll");
+  const id = lib.list()[0].id;
+  assert.equal(lib.read(id).data.metar_kind, "poll");
+  first.adapter.set("_a_dq_", { ...data, metar_kind: "poll" });
+  assert.equal(lib.list().length, 1);
+  assert.equal(lib.read(id).revision, 2);
+  assert.deepEqual(lib.read(id).poll, pollData);
+  assert.equal(first.adapter.get("_a_dq_").poll, undefined);
+  first.uninstall();
+  const second = nativeEditor(disk, "?metar_kind=help&metar_draft=new");
+  assert.equal(second.poll.read(), null);
+  second.adapter.set("_a_dq_", { ...data, title: "Help" });
+  second.poll.save({ ...pollData, title: "Optional" }, "help");
+  assert.equal(lib.list().length, 2);
+  assert.equal(lib.read(id).poll.title, "Original");
+  second.adapter.remove("_a_dq_");
+  assert.equal(lib.list().length, 1);
+  assert.equal(disk.length, 1);
+  second.uninstall();
+  for (const search of ["", "?metar_draft=" + id]) {
+    const resume = nativeEditor(disk, search);
+    assert.deepEqual(resume.poll.read(), pollData);
+    assert.equal(resume.adapter.get("_a_dq_").title, data.title);
+    resume.uninstall();
+  }
+  lib.remove(id, lib.read(id).revision);
+  assert.equal(disk.length, 0);
+});
+
+test("new / tags / prefill / missing draft and another account never inherit a poll", () => {
+  const disk = storage(),
+    lib = create(disk, "alice");
+  const original = lib.save("question", data, undefined, 0, pollData);
+  for (const search of [
+    "?metar_draft=new",
+    "?tags=wiki",
+    "?prefill=article",
+    "?metar_draft=missing1",
+  ]) {
+    const editor = nativeEditor(disk, search);
+    assert.equal(editor.poll.read(), null);
+    editor.adapter.remove("_a_dq_");
+    editor.uninstall();
+  }
+  const bob = nativeEditor(disk, "?metar_draft=" + original.id, "bob");
+  assert.equal(bob.poll.read(), null);
+  assert.equal(globalThis.MetarDrafts.questionPoll("alice"), null);
+  bob.uninstall();
+  assert.deepEqual(lib.read(original.id), original);
+});
+
+test("a stale poll cannot overwrite a newer draft, another route or another user", () => {
+  const disk = storage(),
+    lib = create(disk, "alice"),
+    v = lib.save("question", data);
+  const { poll, host, uninstall } = nativeEditor(disk, "?metar_draft=" + v.id);
+  lib.save("question", { ...data, title: "Newer" }, v.id, v.revision);
+  assert.throws(() => poll.save(pollData, "help"), /conflict/);
+  host.url = () => "https://test/questions/add?metar_draft=new";
+  assert.throws(() => poll.save(pollData, "poll"), /conflict/);
+  host.getUser = () => ({ id: "bob", mail_status: 1, status: "normal" });
+  assert.throws(() => poll.save(pollData, "poll"), /conflict/);
+  assert.equal(disk.length, 1);
+  assert.equal(lib.read(v.id).data.title, "Newer");
+  uninstall();
+});
+
+test("an unfinished poll survives the native empty mount and is removable from the draft library", () => {
+  const disk = storage(),
+    lib = create(disk, "alice");
+  const { poll, uninstall } = nativeEditor(disk, "?metar_draft=new");
+  poll.save(pollData, "poll");
+  uninstall();
+  const [row] = lib.list();
+  const next = nativeEditor(disk, "?metar_draft=" + row.id);
+  assert.equal(next.adapter.get("_a_dq_").title, "");
+  next.adapter.remove("_a_dq_");
+  assert.deepEqual(next.poll.read(), pollData);
+  lib.remove(row.id, row.revision);
+  assert.equal(disk.length, 0);
+  next.uninstall();
+});
+
+test("same new URL isolates the next form, retains language remounts and clears a fast submission", () => {
+  const disk = storage(),
+    lib = create(disk, "alice");
+  const { adapter, poll, uninstall } = nativeEditor(disk, "?metar_draft=new");
+  const release = poll.onRemove(() => {});
+  poll.save(pollData, "poll");
+  const saved = lib.list()[0];
+  release(false);
+  const remount = globalThis.MetarDrafts.questionPoll("alice");
+  assert.deepEqual(remount.read(), pollData);
+  remount.onRemove(() => {})(true);
+  const fresh = globalThis.MetarDrafts.questionPoll("alice");
+  assert.equal(fresh.read(), null);
+  assert.throws(() => poll.save(pollData, "poll"), /conflict/);
+  fresh.save({ ...pollData, title: "Fast" }, "poll");
+  assert.equal(lib.list().length, 2);
+  fresh.published();
+  adapter.remove("_a_dq_");
+  assert.deepEqual(lib.list(), [saved]);
+  uninstall();
+});

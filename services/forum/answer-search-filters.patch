@@ -1,0 +1,311 @@
+diff --git a/internal/schema/search_schema.go b/internal/schema/search_schema.go
+--- a/internal/schema/search_schema.go
++++ b/internal/schema/search_schema.go
+@@ -28,7 +28,17 @@
+ 	"github.com/apache/answer/plugin"
+ )
+ 
++// MetarFilters refines public search before counting and pagination. The
++// ordinary query grammar and search providers remain unchanged without it.
++type MetarFilters struct {
++	Scope  string `form:"scope" validate:"omitempty,oneof=title post answer solved"`
++	Period int    `form:"days" validate:"omitempty,oneof=7 30 90 365"`
++	Author string `form:"author" validate:"omitempty,lte=50"`
++	Tag    string `form:"tag" validate:"omitempty,lte=64"`
++}
++
+ type SearchDTO struct {
++	MetarFilters
+ 	Query       string `validate:"required,gte=1,lte=60" form:"q"`
+ 	Page        int    `validate:"omitempty,min=1" form:"page,default=1"`
+ 	Size        int    `validate:"omitempty,min=1,max=50" form:"size,default=30"`
+diff --git a/internal/service/search_common/search.go b/internal/service/search_common/search.go
+--- a/internal/service/search_common/search.go
++++ b/internal/service/search_common/search.go
+@@ -27,7 +27,7 @@
+ )
+ 
+ type SearchRepo interface {
+-	SearchContents(ctx context.Context, words []string, tagIDs [][]string, userID string, votes, page, size int, order string) (resp []*schema.SearchResult, total int64, err error)
++	SearchContents(ctx context.Context, words []string, tagIDs [][]string, userID string, votes, page, size int, order string, filters schema.MetarFilters) (resp []*schema.SearchResult, total int64, err error)
+ 	SearchQuestions(ctx context.Context, words []string, tagIDs [][]string, notAccepted bool, views, answers int, page, size int, order string) (resp []*schema.SearchResult, total int64, err error)
+ 	SearchAnswers(ctx context.Context, words []string, tagIDs [][]string, accepted bool, questionID string, page, size int, order string) (resp []*schema.SearchResult, total int64, err error)
+ 	ParseSearchPluginResult(ctx context.Context, sres []plugin.SearchResult, words []string) (resp []*schema.SearchResult, err error)
+diff --git a/internal/service/content/search_service.go b/internal/service/content/search_service.go
+--- a/internal/service/content/search_service.go
++++ b/internal/service/content/search_service.go
+@@ -21,6 +21,8 @@
+ 
+ import (
+ 	"context"
++	"github.com/apache/answer/internal/base/reason"
++	"github.com/segmentfault/pacman/errors"
+ 
+ 	"github.com/apache/answer/internal/schema"
+ 	"github.com/apache/answer/internal/service/search_common"
+@@ -65,13 +67,18 @@
+ 		return nil
+ 	})
+ 
++	// Never silently drop explicit filters when a native operator or a
++	// third-party provider switches to an incompatible search path.
++	if dto.MetarFilters != (schema.MetarFilters{}) && (finder != nil || !cond.SearchAll()) {
++		return nil, errors.BadRequest(reason.RequestFormatError)
++	}
+ 	resp = &schema.SearchResp{}
+ 	// search plugin is not found, call system search
+ 	if finder == nil {
+ 		switch {
+ 		case cond.SearchAll():
+ 			resp.SearchResults, resp.Total, err =
+-				ss.searchRepo.SearchContents(ctx, cond.Words, cond.Tags, cond.UserID, cond.VoteAmount, dto.Page, dto.Size, dto.Order)
++				ss.searchRepo.SearchContents(ctx, cond.Words, cond.Tags, cond.UserID, cond.VoteAmount, dto.Page, dto.Size, dto.Order, dto.MetarFilters)
+ 		case cond.SearchQuestion():
+ 			resp.SearchResults, resp.Total, err =
+ 				ss.searchRepo.SearchQuestions(ctx, cond.Words, cond.Tags, cond.NotAccepted, cond.Views, cond.AnswerAmount, dto.Page, dto.Size, dto.Order)
+diff --git a/internal/repo/search_common/search_repo.go b/internal/repo/search_common/search_repo.go
+--- a/internal/repo/search_common/search_repo.go
++++ b/internal/repo/search_common/search_repo.go
+@@ -99,7 +99,16 @@
+ }
+ 
+ // SearchContents search question and answer data
+-func (sr *searchRepo) SearchContents(ctx context.Context, words []string, tagIDs [][]string, userID string, votes int, page, pageSize int, order string) (resp []*schema.SearchResult, total int64, err error) {
++func (sr *searchRepo) SearchContents(ctx context.Context, words []string, tagIDs [][]string, userID string, votes int, page, pageSize int, order string, filters schema.MetarFilters) (resp []*schema.SearchResult, total int64, err error) {
++	rows, total, err := sr.metarRows(ctx, words, tagIDs, userID, votes, page, pageSize, order, filters)
++	if err != nil {
++		return nil, total, err
++	}
++	resp, err = sr.parseResult(ctx, rows, filterWords(words))
++	return
++}
++
++func (sr *searchRepo) metarRows(ctx context.Context, words []string, tagIDs [][]string, userID string, votes int, page, pageSize int, order string, filters schema.MetarFilters) (resp []map[string][]byte, total int64, err error) {
+ 	words = filterWords(words)
+ 
+ 	var (
+@@ -113,7 +122,11 @@
+ 
+ 	if order == "relevance" {
+ 		if len(words) > 0 {
+-			qfs, argsQ = addRelevanceField([]string{"title", "original_text"}, words, qfs)
++			fields := []string{"title", "original_text"}
++			if filters.Scope == "title" {
++				fields = fields[:1]
++			}
++			qfs, argsQ = addRelevanceField(fields, words, qfs)
+ 			afs, argsA = addRelevanceField([]string{"`answer`.`original_text`"}, words, afs)
+ 		} else {
+ 			order = "newest"
+@@ -136,10 +149,12 @@
+ 	likeConQ := builder.NewCond()
+ 	likeConA := builder.NewCond()
+ 	for _, word := range words {
+-		likeConQ = likeConQ.Or(builder.Like{"title", word}).
+-			Or(builder.Like{"original_text", word})
++		likeConQ = likeConQ.Or(builder.Like{"title", word})
+ 		argsQ = append(argsQ, "%"+word+"%")
+-		argsQ = append(argsQ, "%"+word+"%")
++		if filters.Scope != "title" {
++			likeConQ = likeConQ.Or(builder.Like{"original_text", word})
++			argsQ = append(argsQ, "%"+word+"%")
++		}
+ 
+ 		likeConA = likeConA.Or(builder.Like{"`answer`.original_text", word})
+ 		argsA = append(argsA, "%"+word+"%")
+@@ -190,7 +205,10 @@
+ 		argsA = append(argsA, votes)
+ 	}
+ 
+-	// b = b.Union("all", ub)
++	now := time.Now()
++	argsQ = metarFilter(b, argsQ, filters, false, now)
++	argsA = metarFilter(ub, argsA, filters, true, now)
++
+ 	ubSQL, _, err := ub.ToSQL()
+ 	if err != nil {
+ 		return
+@@ -207,7 +225,7 @@
+ 	}
+ 
+ 	startNum := (page - 1) * pageSize
+-	querySQL, _, err := builder.MySQL().Select("*").From(sql, "t").OrderBy(sr.parseOrder(ctx, order)).Limit(pageSize, startNum).ToSQL()
++	querySQL, _, err := builder.MySQL().Select("*").From(sql, "t").OrderBy(sr.parseOrder(ctx, order)+", id desc").Limit(pageSize, startNum).ToSQL()
+ 	if err != nil {
+ 		return
+ 	}
+@@ -236,9 +254,39 @@
+ 		err = errors.InternalServer(reason.DatabaseError).WithError(err).WithStack()
+ 		return
+ 	} else {
+-		resp, err = sr.parseResult(ctx, res, words)
+-		return
+-	}
++		resp = res
++		return
++	}
++}
++
++// Apply the same predicate to both projections before UNION, count and limit.
++// EXISTS avoids multiplying posts that have several matching tag relations.
++func metarFilter(b *builder.Builder, args []any, f schema.MetarFilters, answer bool, now time.Time) []any {
++	if f.Scope != "" && (f.Scope == "answer") != answer {
++		b.And(builder.Expr("1=0"))
++		return args
++	}
++	table := "question"
++	if answer {
++		table = "answer"
++	}
++	if f.Scope == "solved" {
++		b.And(builder.Expr("question.accepted_answer_id > 0"))
++	}
++	if f.Author != "" {
++		b.And(builder.Expr(table+".user_id IN (SELECT id FROM `user` WHERE username=?)", f.Author))
++		args = append(args, f.Author)
++	}
++	if f.Tag != "" {
++		b.And(builder.Expr("EXISTS (SELECT 1 FROM tag_rel tr JOIN tag t ON t.id=tr.tag_id WHERE tr.object_id=question.id AND tr.status=? AND t.status=? AND t.slug_name=?)", entity.TagRelStatusAvailable, entity.TagStatusAvailable, f.Tag))
++		args = append(args, entity.TagRelStatusAvailable, entity.TagStatusAvailable, f.Tag)
++	}
++	if f.Period != 0 {
++		since := now.AddDate(0, 0, -f.Period)
++		b.And(builder.Gte{table + ".created_at": since})
++		args = append(args, since)
++	}
++	return args
+ }
+ 
+ // SearchQuestions search question data
+diff --git a/internal/repo/search_common/metar_filters_test.go b/internal/repo/search_common/metar_filters_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/repo/search_common/metar_filters_test.go
+@@ -0,0 +1,40 @@
++package search_common
++
++import (
++	"github.com/apache/answer/internal/schema"
++	"github.com/gin-gonic/gin/binding"
++	"net/http/httptest"
++	"reflect"
++	"strings"
++	"testing"
++	"time"
++	"xorm.io/builder"
++)
++
++func TestMetarSearchFilters(t *testing.T) {
++	var dto schema.SearchDTO
++	req := httptest.NewRequest("GET", "/?q=API&scope=solved&author=alice&tag=ai&days=7", nil)
++	if err := binding.Query.Bind(req, &dto); err != nil || dto.Scope != "solved" || dto.Period != 7 || dto.Tag != "ai" || dto.Author != "alice" || dto.Query != "API" {
++		t.Fatalf("unexpected filters: %v", err)
++	}
++	now := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
++	for _, scope := range []string{"", "title", "post", "solved", "answer"} {
++		for _, answer := range []bool{true, false} {
++			f := dto.MetarFilters
++			f.Scope = scope
++			b := builder.MySQL().Select("id").From("question")
++			args := metarFilter(b, nil, f, answer, now)
++			sql, bound, err := b.ToSQL()
++			if err != nil || strings.Count(sql, "?") != len(args) || len(args) != len(bound) || len(args) > 0 && !reflect.DeepEqual(args, bound) {
++				t.Fatalf("unbalanced arguments: %v, %v (%s)", args, bound, sql)
++			}
++			excluded := scope != "" && answer != (scope == "answer")
++			if strings.Contains(sql, "1=0") != excluded {
++				t.Fatalf("%s projection mismatch: %s", scope, sql)
++			}
++			if !excluded && (strings.Contains(sql, "accepted_answer_id") != (scope == "solved") || !strings.Contains(sql, "EXISTS") || strings.Contains(sql, "alice") || len(args) != 5 || args[4] != now.AddDate(0, 0, -7)) {
++				t.Fatalf("incorrect filter: %s", sql)
++			}
++		}
++	}
++}
+diff --git a/internal/repo/search_common/metar_mysql_test.go b/internal/repo/search_common/metar_mysql_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/repo/search_common/metar_mysql_test.go
+@@ -0,0 +1,82 @@
++package search_common
++
++import (
++	"context"
++	"fmt"
++	"net"
++	"os"
++	"testing"
++
++	"github.com/apache/answer/internal/base/data"
++	"github.com/apache/answer/internal/schema"
++	"github.com/go-sql-driver/mysql"
++	"xorm.io/xorm"
++)
++
++func TestMetarSearchMySQL(t *testing.T) {
++	dsn := os.Getenv("METAR_SEARCH_TEST_DB")
++	if dsn == "" {
++		t.Skip("requires dedicated search database")
++	}
++	cfg, err := mysql.ParseDSN(dsn)
++	if err != nil || cfg.Net != "tcp" || cfg.MultiStatements || cfg.DBName != "search_ci" {
++		t.Fatal("expected an isolated search_ci schema")
++	}
++	host, _, err := net.SplitHostPort(cfg.Addr)
++	if err != nil || host != "127.0.0.1" {
++		t.Fatal("loopback test database required")
++	}
++	db, err := xorm.NewEngine("mysql", dsn)
++	if err != nil {
++		t.Fatal("create engine")
++	}
++	defer db.Close()
++	db.SetMaxOpenConns(1)
++	db.SetMaxIdleConns(1)
++	var tables int
++	if err := db.DB().QueryRow("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()").Scan(&tables); err != nil || tables != 0 {
++		t.Fatal("search_ci must be a fresh empty test database")
++	}
++	exec := func(q string, a ...any) {
++		t.Helper()
++		if _, err := db.Exec(append([]any{q}, a...)...); err != nil {
++			t.Fatal(err)
++		}
++	}
++	exec("CREATE TABLE `user`(id int, username VARCHAR(50))")
++	exec("INSERT INTO `user` VALUES (1,'mira'),(2,'sol')")
++	exec("CREATE TABLE tag(id int, slug_name varchar(50),status int)")
++	exec("INSERT INTO tag VALUES(10,'develop',1)")
++	exec("CREATE TABLE tag_rel(object_id bigint,tag_id int,status int)")
++	exec("INSERT INTO tag_rel VALUES (1,10,1),(1,10,1),(2,10,0)")
++	exec("CREATE TABLE question(id bigint,title varchar(90),user_id int,parsed_text text,original_text text,created_at datetime,post_update_time datetime,vote_count int,answer_count int,accepted_answer_id bigint,status int,`show` int)")
++	exec("CREATE TABLE answer(id bigint,question_id bigint,user_id int,parsed_text text,original_text text,created_at datetime,vote_count int,adopted int,status int)")
++	for i := 1; i <= 64; i++ {
++		exec("INSERT INTO question VALUES(?,?,1,'API','API',IF(?=4,NOW()-INTERVAL 100 DAY,NOW()),NOW(),0,0,IF(?=1,90,0),1,IF(?=64,0,1))", i, fmt.Sprintf("%03d", i), i, i, i)
++	}
++	exec("UPDATE question SET title='API guide' WHERE id IN (1,2)")
++	exec("INSERT INTO answer VALUES(90,1,2,'API','API',NOW(),0,2,1),(91,64,2,'API','API',NOW(),0,2,1)")
++	repo := searchRepo{data: &data.Data{DB: db}}
++	for _, c := range []struct {
++		f schema.MetarFilters
++		n int
++	}{{schema.MetarFilters{}, 64}, {schema.MetarFilters{Scope: "title"}, 2}, {schema.MetarFilters{Scope: "solved"}, 1}, {schema.MetarFilters{Author: "sol"}, 1}, {schema.MetarFilters{Tag: "develop"}, 2}, {schema.MetarFilters{Scope: "post", Period: 30}, 62}, {schema.MetarFilters{Scope: "answer", Author: "sol", Period: 7, Tag: "develop"}, 1}, {schema.MetarFilters{Author: "missing"}, 0}} {
++		seen := map[string]bool{}
++		for i := 1; i <= 1+c.n/30; i++ {
++			rows, total, err := repo.metarRows(context.Background(), []string{"API"}, nil, "", -1, i, 30, "relevance", c.f)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if total != int64(c.n) || len(rows) != min(30, c.n-(i-1)*30) {
++				t.Fatalf("%+v page %d: total %d expected %d, rows %d", c.f, i, total, c.n, len(rows))
++			}
++			for _, r := range rows {
++				id := string(r["id"])
++				if seen[id] {
++					t.Fatalf("duplicate %s", id)
++				}
++				seen[id] = true
++			}
++		}
++	}
++}

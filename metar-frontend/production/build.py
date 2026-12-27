@@ -93,6 +93,11 @@ def build(output: Path, config_path: Path) -> None:
         "pulse-feed": (ROOT / "src/pulse-feed.js").read_text(encoding="utf-8"),
         "pulse-core": (ROOT / "src/pulse-core.js").read_text(encoding="utf-8"),
     }
+    for name in ('intents', 'home-v2', 'search-v2', 'knowledge-v2', 'creators', 'showcase', 'spotlight'):
+        sources[name] = (ROOT / 'src' / (name + '.js')).read_text(encoding='utf-8')
+    # Keep one lazy studio entry. Attach the non-privileged achievement view
+    # before the profile module dispatches its ready event.
+    sources['creators'] = '\n;\n'.join((sources.pop('showcase'), sources.pop('spotlight'), sources['creators']))
     # Legal pages have one source: the public SEO body is also the in-app page.
     seo_pages = json.loads((ROOT / "src/seo-pages.json").read_text(encoding="utf-8"))
     legal = {route: {"title": seo_pages[route]["title"].split("｜")[0], "body": seo_pages[route]["body"]} for route in ("/tos", "/privacy")}
@@ -116,6 +121,7 @@ def build(output: Path, config_path: Path) -> None:
     base_css = (PROTOTYPE_ROOT / "src/styles.css").read_text(encoding="utf-8")
     production_css = (ROOT / "src/styles.css").read_text(encoding="utf-8")
     production_css += "\n" + (ROOT / "src/lobby.css").read_text(encoding="utf-8")
+    production_css += "\n" + (ROOT / "src/home-v2.css").read_text(encoding="utf-8")
     back_button_css = (ROOT.parents[1] / "services/forum-plugin/user-center-pulse/back-button.css").read_text(encoding="utf-8")
     tokens = (PROTOTYPE_ROOT / "shared/theme-tokens.css").read_text(encoding="utf-8")
     (assets / "app.css").write_text(f"{base_css}\n{tokens}\n{production_css}\n{back_button_css}\n", encoding="utf-8")
@@ -154,13 +160,13 @@ def build(output: Path, config_path: Path) -> None:
     shutil.copyfile(ROOT / "src/personal-workspace.css", assets / "personal-workspace.css")
     (assets / "tag-shortcuts.js").write_text(sources["tag-shortcuts"], encoding="utf-8")
     (assets / "search-suggestions.js").write_text(sources["search-suggestions"], encoding="utf-8")
-    ads_version = hashlib.sha256(sources["home-ads"].encode()).hexdigest()[:16]
-    awards_version = hashlib.sha256(sources["awards"].encode()).hexdigest()[:16]
-    assistant_version = hashlib.sha256(sources["assistant-binding"].encode()).hexdigest()[:16]
-    app = sources["app"].replace("__HOME_ADS_VERSION__", ads_version).replace("__AWARDS_VERSION__", awards_version)
-    app = app.replace("__ASSISTANT_VERSION__", assistant_version)
-    app = app.replace("__LOBBY_VERSION__", hashlib.sha256(sources["lobby"].encode()).hexdigest()[:16])
-    (assets / "app.js").write_text(app, encoding="utf-8")
+    for name in ('intents', 'home-v2', 'search-v2', 'knowledge-v2', 'creators'):
+        (assets / (name + '.js')).write_text(sources[name], encoding='utf-8')
+    for name in ('search-v2', 'knowledge-v2', 'marketplace-v2'):
+        shutil.copyfile(ROOT / 'src' / (name + '.css'), assets / (name + '.css'))
+    studio_style = "\n".join((ROOT / 'src' / (module + '.css')).read_text(encoding='utf-8')
+                             for module in ('creators', 'showcase', 'spotlight'))
+    (assets / 'creators.css').write_text(studio_style, encoding='utf-8')
     (assets / "pulse-feed.js").write_text(sources["pulse-feed"], encoding="utf-8")
     (assets / "pulse-core.js").write_text(sources["pulse-core"], encoding="utf-8")
     shutil.copyfile(ROOT / "src/pulse-core.css", assets / "pulse-core.css")
@@ -171,10 +177,20 @@ def build(output: Path, config_path: Path) -> None:
     (assets / "account-switch.js").write_text(sources["account-switch"], encoding="utf-8")
     (assets / "analytics-client.js").write_text(sources["analytics-client"], encoding="utf-8")
     (assets / "analytics.js").write_text(sources["analytics"], encoding="utf-8")
-    # Stable paths alone can keep an old editor alive across a release.
+    # Fingerprint the exact files copied to the release. The shell loads page-
+    # specific code/styles on demand; its own digest incorporates their versions.
+    def fingerprint(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+    versions = {p.name: fingerprint(p) for p in sorted(assets.iterdir()) if p.suffix in ('.js', '.css')}
+    marker = '/* BUILD_ASSET_VERSIONS */ {}'
+    if sources['app'].count(marker) != 1:
+        raise ValueError('missing asset version injection point')
+    app = sources['app'].replace(marker, json.dumps(versions, separators=(',', ':')))
+    (assets / 'app.js').write_text(app, encoding='utf-8')
+    versions['app.js'] = fingerprint(assets / 'app.js')
     index = sources['index']
-    for name in ('app.js', 'app.css'):
-        digest = hashlib.sha256((assets / name).read_bytes()).hexdigest()[:16]
+    for name, digest in versions.items():
         index = index.replace('/metar-assets/' + name + '"', '/metar-assets/' + name + '?v=' + digest + '"')
     build_seo(output, index, config["siteName"])
     runtime = "window.__METAR_RUNTIME_CONFIG__ = Object.freeze(" + json.dumps(config, ensure_ascii=False, separators=(",", ":")) + ");\n"

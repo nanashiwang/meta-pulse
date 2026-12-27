@@ -7,7 +7,7 @@
   "/latest": {
     "title": "最新讨论｜METAR 元衡社区",
     "description": "浏览 METAR 社区公开问题、回答和 AI 模型接入讨论。",
-    "body": "<h1>最新讨论</h1><p>浏览公开问题与回答，交流 AI 模型和 API 使用经验。</p><a href=\"/latest\">查看实时问题列表</a>"
+    "body": "<h1>最新讨论</h1><p>浏览讨论、求助、教程、资源、作品和投票，交流 AI 模型和 API 使用经验。</p><a href=\"/latest\">查看实时问题列表</a>"
   },
   "/topics": {
     "title": "类别与标签｜METAR 元衡社区",
@@ -16,8 +16,8 @@
   },
   "/knowledge": {
     "title": "技术知识库｜METAR 元衡社区",
-    "description": "元衡 API 接入教程、模型评测与成本分析知识库。",
-    "body": "<h1>技术知识库</h1><p>阅读 API 接入教程、模型评测和成本分析。</p><ul><li><a href=\"/blog/\">元衡技术博客</a></li><li><a href=\"/blog/guides/\">API 接入教程</a></li><li><a href=\"/blog/reviews/\">模型评测</a></li></ul>"
+    "description": "浏览元衡社区公开教程、模型评测、专题合集和排错手册，通过小衡返回有出处的原帖。",
+    "body": "<h1>技术知识库</h1><p>阅读 API 接入教程、模型评测和成本分析。启用 JavaScript 后可查找相关原帖、浏览专题和整理周报草稿。</p><ul><li><a href=\"/blog/\">元衡技术博客</a></li><li><a href=\"/blog/guides/\">API 接入教程</a></li><li><a href=\"/blog/reviews/\">模型评测</a></li></ul>"
   },
   "/support": {
     "title": "帮助中心｜METAR 元衡社区",

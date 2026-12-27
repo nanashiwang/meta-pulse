@@ -48,6 +48,8 @@ COPY services/forum/answer-ai-content-disclosure.patch /build/answer-ai-content-
 COPY services/forum/answer-mentions.patch /build/answer-mentions.patch
 COPY services/forum/answer-editor-formatting.patch /build/answer-editor-formatting.patch
 COPY services/forum/answer-announcement-pin.patch /build/answer-announcement-pin.patch
+COPY services/forum/answer-search-filters.patch /build/answer-search-filters.patch
+COPY services/forum/answer-intents.patch /build/answer-intents.patch
 COPY services/forum/editor-formatting.mjs /build/answer/ui/src/components/Editor/utils/formatting.js
 COPY services/forum/normalize-source.py /build/normalize-source.py
 RUN python3 /build/normalize-source.py /build/answer \
@@ -72,7 +74,9 @@ RUN python3 /build/normalize-source.py /build/answer \
     && patch -p1 --fuzz=0 < /build/answer-ai-content-disclosure.patch \
     && patch -p1 --fuzz=0 < /build/answer-mentions.patch \
     && patch -p1 --fuzz=0 < /build/answer-editor-formatting.patch \
-    && patch -p1 --fuzz=0 < /build/answer-announcement-pin.patch
+    && patch -p1 --fuzz=0 < /build/answer-announcement-pin.patch \
+    && patch -p1 --fuzz=0 < /build/answer-search-filters.patch \
+    && patch -p1 --fuzz=0 < /build/answer-intents.patch
 RUN cd /build/answer && CGO_ENABLED=0 go test ./internal/migrations -run '^TestMetarAIContent' -count=1
 ENV ANSWER_MODULE=/build/answer
 

@@ -361,6 +361,8 @@ func (uc *UserCenter) RegisterUnAuthRouter(r *gin.RouterGroup) {
 	uc.registerPublicExperience(r)
 	uc.registerAwards(r, nil, false, plugin.SiteURL)
 	uc.registerPolls(r, nil, plugin.SiteURL)
+	uc.registerCreators(r, nil, plugin.SiteURL)
+	uc.registerSpotlight(r, nil, plugin.SiteURL)
 	uc.registerMarketplacePublic(r)
 	uc.registerOperations(r, nil, false)
 	r.GET("/metar/ads", uc.homeAds("list", plugin.SiteURL))
@@ -377,6 +379,8 @@ func (uc *UserCenter) RegisterAuthUserRouter(r *gin.RouterGroup) {
 	uc.registerAwards(r, answerSessionUserID, false, plugin.SiteURL)
 	uc.registerEvents(r, answerSessionUserID, false, plugin.SiteURL)
 	uc.registerImageImport(r, answerSessionUserID, plugin.SiteURL)
+	uc.registerCreators(r, answerSessionUserID, plugin.SiteURL)
+	uc.registerSpotlight(r, answerSessionUserID, plugin.SiteURL)
 	uc.registerMarketplaceUser(r, answerSessionUserID, plugin.SiteURL)
 }
 

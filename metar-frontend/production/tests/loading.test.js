@@ -45,3 +45,11 @@ test('only same-language, same-session discussion lists can switch without clear
     assert.equal(canSwitchList(outside, '/latest', 'zh_CN', 'zh_CN', true), false);
   }
 });
+
+test('creator subviews do not keep an old list visible while waiting for an account-specific feed',()=>{
+  const loading=require('../src/loading.js');
+  for(const page of ['/latest?order=following','/latest?creator=alice','/latest?column=42']) {
+    assert.equal(loading.canSwitchList(page,'/latest','zh_CN','zh_CN',true),false);
+    assert.equal(loading.canSwitchList('/latest',page,'zh_CN','zh_CN',true),false);
+  }
+});

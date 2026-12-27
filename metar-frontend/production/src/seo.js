@@ -3,14 +3,15 @@
   const origin = 'https://metarhub.com';
   function policy(pathname, search = '') {
     const path = pathname.replace(/\/$/, '') || '/';
-    const privatePage = /^\/(?:me|settings|pulse|admin|chat|search|publish|login|register|forgot|status|marketplace\/(?:mine|publish))(?:\/|$)/.test(path);
+    const query = new URLSearchParams(search);
     const feed = ['/', '/latest', '/discover', '/questions'].includes(path);
+    const privatePage = (feed && query.get('order') === 'following') || (path === '/knowledge' && query.has('q')) ||
+      /^\/(?:me|settings|pulse|admin|chat|search|publish|login|register|forgot|status|marketplace\/(?:mine|publish))(?:\/|$)/.test(path);
     let canonical = feed ? '/' : path;
     const question = path.match(/^\/question\/([a-zA-Z0-9]+)$/);
     if (question) canonical = '/questions/' + question[1];
     const topic = path.match(/^\/topic\/([^/]+)$/);
     if (topic) canonical = '/tags/' + topic[1];
-    const query = new URLSearchParams(search);
     // Separate paginated content; never put tracking or account parameters in canonical URLs.
     const page = query.get('page');
     if ((feed || topic) && /^[1-9][0-9]*$/.test(page || '') && page !== '1') canonical += '?page=' + page;

@@ -50,7 +50,7 @@
       }
       return result.sort((a, b) => b.updated - a.updated);
     }
-    function save(kind, data, id, expected) {
+    function save(kind, data, id, expected, poll) {
       if (
         !["question", "answer"].includes(kind) ||
         !data ||
@@ -66,7 +66,11 @@
       if (!previous && list().length >= 30) throw Error("draft_limit");
       id = id || uuid();
       if (!validID(id)) throw Error("invalid_draft");
+      // Poll options belong to the same account, ID and revision as the post.
+      // Keep them out of Answer's native request/draft payload.
+      const attachment = kind === "question" ? (poll ?? previous?.poll) : null;
       const value = {
+        ...(attachment ? { poll: attachment } : {}),
         id,
         kind,
         data,
@@ -110,6 +114,18 @@
       ? `/questions/${encodeURIComponent(v.data.questionId)}?metar_draft=${encodeURIComponent(v.id)}`
       : `/questions/ask?metar_draft=${encodeURIComponent(v.id)}`;
   }
+  // Native Ask calls remove() on every render with an empty body/title,
+  // including post-type changes. Poll-only drafts must survive those calls.
+  const pollOnly = (v) =>
+    !!v?.poll &&
+    !v.data.title &&
+    !v.data.content &&
+    !v.data.tags.length &&
+    !v.data.answer_content;
+  let activePoll;
+  function questionPoll(actor) {
+    return activePoll?.(actor);
+  }
   // Patch the host's storage adapter, never Storage.prototype or Answer source.
   function install(adapter, host) {
     const original = {
@@ -142,7 +158,12 @@
         url.searchParams.toString();
       if (!slots[scope]) {
         const selected = url.searchParams.get("metar_draft");
-        let v = selected && selected !== "new" ? library.read(selected) : null;
+        let v =
+          selected &&
+          selected !== "new" &&
+          (kind !== "question" || !url.searchParams.has("prefill"))
+            ? library.read(selected)
+            : null;
         if (
           v &&
           (v.kind !== kind || (kind === "answer" && v.data.questionId !== q))
@@ -160,10 +181,70 @@
                 v.kind === kind &&
                 (kind !== "answer" || v.data.questionId === q),
             );
-        slots[scope] = { id: v?.id, revision: v?.revision || 0 };
+        slots[scope] = {
+          id: v?.id,
+          revision: v?.revision || 0,
+          pollOnly: kind === "question" && pollOnly(v),
+        };
       }
-      return { library, slot: slots[scope], kind };
+      return { library, slot: slots[scope], kind, scope };
     }
+    function persist(c, data, poll) {
+      const v = c.library.save(c.kind, data, c.slot.id, c.slot.revision, poll);
+      c.slot.id = v.id;
+      c.slot.revision = v.revision;
+      c.slot.pollOnly = c.kind === "question" && pollOnly(v);
+    }
+    // The composer must use the exact slot chosen by the native adapter, not
+    // infer it from similar text, the most recent poll, or a second UUID.
+    const bindPoll = (actor) => {
+      const c = context("_a_dq_");
+      if (!c || actor !== owner) return null;
+      const { slot } = c;
+      const current = () => {
+        if (
+          activePoll !== bindPoll ||
+          context("_a_dq_")?.slot !== slot ||
+          actor !== owner
+        )
+          throw Error("draft_conflict");
+        const v = slot.id ? c.library.read(slot.id) : null;
+        if ((v?.revision || 0) !== slot.revision) throw Error("draft_conflict");
+        return v;
+      };
+      return {
+        read() {
+          return current()?.poll || null;
+        },
+        save(poll, kind) {
+          const v = current();
+          if (!v && !poll.title && !poll.options.some(Boolean)) return;
+          const data = v?.data || {
+            title: "",
+            content: "",
+            tags: [],
+            answer_content: "",
+          };
+          persist(c, { ...data, metar_kind: kind }, poll);
+        },
+        published() {
+          // A fast submit can precede the debounced native text autosave.
+          // The next native remove now refers to a confirmed post.
+          if (slots[c.scope] === slot && actor === owner) slot.pollOnly = false;
+        },
+        onRemove(fn) {
+          slot.pollRemoved = fn;
+          return (leave) => {
+            if (slot.pollRemoved !== fn) return;
+            delete slot.pollRemoved;
+            // Re-entering the same explicit new URL in Answer's SPA starts
+            // another draft. Changing language on the same form does not.
+            if (leave && slots[c.scope] === slot) delete slots[c.scope];
+          };
+        },
+      };
+    };
+    activePoll = bindPoll;
     adapter.get = function (key) {
       if (!keys[key]) return original.get(key);
       try {
@@ -179,9 +260,7 @@
       try {
         const c = context(key);
         if (!c) return;
-        const v = c.library.save(c.kind, data, c.slot.id, c.slot.revision);
-        c.slot.id = v.id;
-        c.slot.revision = v.revision;
+        persist(c, data);
       } catch (e) {
         host.error(e);
       }
@@ -190,17 +269,21 @@
       if (!keys[key]) return original.remove(key, cb);
       try {
         const c = context(key);
-        if (c?.slot.id) c.library.remove(c.slot.id, c.slot.revision);
-        if (c) {
+        if (c?.slot.id && !c.slot.pollOnly) {
+          c.library.remove(c.slot.id, c.slot.revision);
           c.slot.id = null;
           c.slot.revision = 0;
+          c.slot.pollRemoved?.();
         }
         cb?.();
       } catch (e) {
         host.error(e);
       }
     };
-    return () => Object.assign(adapter, original);
+    return () => {
+      if (activePoll === bindPoll) activePoll = null;
+      Object.assign(adapter, original);
+    };
   }
-  return { create, destination, install };
+  return { create, destination, install, questionPoll };
 });

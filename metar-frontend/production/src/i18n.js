@@ -2,6 +2,12 @@
 'use strict';
 (() => {
   const EN = Object.freeze({
+    "暂时无法读取关注列表": "Following list temporarily unavailable",
+    "创作者主页": "Creator profile", "专栏阅读": "Column",
+    "待解决求助": "Open help requests",
+    "暂时没有待解决求助": "No open help requests",
+    "首页": "Home", "消息": "Inbox", "求助": "Help", "全部类型": "All types",
+    "关注动态": "Following", "创作者空间": "Creator studio", "管理收藏夹": "Organize bookmarks",
     "公共聊天室": "Community chat",
     "重试": "Retry",
     "登录后参与聊天": "Sign in to chat",

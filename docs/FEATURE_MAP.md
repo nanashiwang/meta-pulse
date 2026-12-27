@@ -39,6 +39,21 @@ Keep README, architecture, community and implementation-plan reading requirement
 
 Before adding a feature, inspect adjacent flows and the current source of truth; shared filters, data definitions and access rules must not diverge across entry points.
 
+## METAR 2.0 · AI 创造者社区（v0.3.0）
+
+以下条目按本次实现核对。历史索引中的首页布局、知识库入口、阅读与集市能力以本节及[操作指南](COMMUNITY_V2.md)为准；代码完成不等于生产启用。
+
+| 能力与入口 | 实现、权限与数据来源 | 关键验证 |
+|---|---|---|
+| 首页与标签列表 · 密度、聊天、连续加载 | [列表控制器](../metar-frontend/production/src/discussion-stream.js)、[显示偏好](../metar-frontend/production/src/home-v2.js)、[大厅](../metar-frontend/production/src/lobby.js)；标签目录不阻塞帖子，关注未知时不回写 | [离线整站](../metar-frontend/production/tests/community_flow.py)、[筛选失败和历史恢复](../metar-frontend/production/tests/navigation-v2.browser.cjs) |
+| 六类发帖、求助与采纳 · 原生发布及详情 | [问题和修订补丁](../services/forum/answer-intents.patch)、[原生表单](../services/forum-plugin/user-center-pulse/intent-native.js)、[类型映射](../metar-frontend/production/src/intents.js)；采纳与审核依旧归 Answer | [生命周期](../services/forum/test-intents.py)、[原生浏览器](../services/forum/test-intents.cjs) |
+| `/search` · 作者、标签、范围、时间、排序 | [搜索页](../metar-frontend/production/src/search-v2.js)、[查询补丁](../services/forum/answer-search-filters.patch)；先过滤公开范围，后统计、分页 | [隔离 MySQL](../services/forum/test-search.sh)、[搜索单测](../metar-frontend/production/tests/search-v2.test.js) |
+| `/me?studio=profile`、`/latest?creator=用户名`、`/latest?column=编号`、`/latest?order=following` | [创作者页面](../metar-frontend/production/src/creators.js)、[数据层](../services/forum-plugin/user-center-pulse/creators/)、[里程碑](../metar-frontend/production/src/showcase.js)；沿用 Answer 关注、收藏与帖子，专栏只编排本人公开内容 | [数据库与可见性](../services/forum-plugin/user-center-pulse/creators/mysql_test.go)、[名片与专栏](../metar-frontend/production/tests/creators.browser.cjs) |
+| `/knowledge`、原生长文和编辑器 · 小衡 | [本地检索](../metar-frontend/production/src/knowledge-v2.js)、[原生读写](../services/forum-plugin/user-center-pulse/assistant-native.js)、[主动续读](../services/forum-plugin/user-center-pulse/reading-progress.js)；设备端可选，无远端模型调用 | [浏览器](../metar-frontend/production/tests/knowledge-v2.browser.cjs)、[原生规则](../services/forum-plugin/user-center-pulse/assistant-native.test.js) |
+| 作品八类、六个专题、关注与反馈、活动联动 | [作品](../services/forum-plugin/user-center-pulse/marketplace/work.go)、[集市](../metar-frontend/production/src/marketplace.js)、[活动](../metar-frontend/production/src/member-pages.js)；公开版本和待审资料隔离，活动只链接原记录 | [审核和维护](../services/forum-plugin/user-center-pulse/marketplace/mysql_test.go)、[集市浏览器](../metar-frontend/production/tests/marketplace.browser.js) |
+| 创作者主页 → 玩家展台 | [展示](../metar-frontend/production/src/spotlight.js)、[公开投影](../services/forum-plugin/user-center-pulse/spotlight/)；本人选择至多三款符合条件的游戏，既不推断游玩也不读取存档 | [撤下与可见性](../services/forum-plugin/user-center-pulse/spotlight/mysql_test.go)、[换页与排序](../metar-frontend/production/tests/spotlight.browser.cjs) |
+| 管理员 → 社区经营 | [作者供给、求助队列](../services/forum-plugin/user-center-pulse/analytics/report.go)、[工作日日历](../services/forum-plugin/user-center-pulse/analytics/calendar.go)；不猜旧帖类型，不把未知当零 | [口径](COMMUNITY_ANALYTICS.md)、[报表回归](../services/forum-plugin/user-center-pulse/analytics/mysql_test.go) |
+
 ## Vibe Coding 集市（2026-11-07）
 
 项目展示新增可选 4:3 游玩封面（选择本机图片直接上传并预览），审核通过且可用才从封面直达；后台可预填 Token 农场，仍走原帖所有权检查和现有审核流程。介绍卡兼容旧数据。已发布的 Token 农场和 Token 夺宝游玩卡仅在游戏入口和失效的旧附件路径同时匹配时，改用游戏自带的同站 4:3 封面；不覆盖新封面，不改变审核、可玩状态或其他作品。

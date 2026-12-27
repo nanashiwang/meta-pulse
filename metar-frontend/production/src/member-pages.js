@@ -16,6 +16,46 @@
   const stamp = (n) =>
     esc(new Date(n * 1000).toLocaleString(root.MetarI18n.locale()));
   const text = (v, fallback) => esc(v || fallback);
+  // The member page and marketplace are independent lazy bundles. Keep the
+  // six public keys and first-line format in sync (member-pages.test.js).
+  const marketTopics = {
+    build: ["开发实战", "Build & ship"], art: ["视觉叙事", "Visual storytelling"],
+    play: ["互动娱乐", "Interactive play"], automation: ["效率自动化", "Automation"],
+    learning: ["学习分享", "Learn together"], research: ["模型实验室", "Model lab"],
+  };
+  const topicHeader = /^\[metar-marketplace-topic:([a-z]+)\]\r?\n/;
+  function splitBody(value) {
+    const body = String(value ?? ""), match = topicHeader.exec(body);
+    if (!match || !Object.hasOwn(marketTopics, match[1])) return { body, topic: "" };
+    return { body: body.slice(match[0].length), topic: match[1] };
+  }
+  function eventBody(body, topic) {
+    const bad = topic && !Object.hasOwn(marketTopics, topic);
+    if (bad || splitBody(body).topic) return { error: t(
+      "请用选择框关联作品专题，不要在正文首行填写专题标记。",
+      "Select a collection above instead of typing a marker on the first line.",
+    ) };
+    if (!body.trim()) return { error: t("请填写活动介绍。", "Add an event description.") };
+    const value = topic ? `[metar-marketplace-topic:${topic}]\n${body}` : body;
+    if (new TextEncoder().encode(value).length > 12000) return { error: t(
+      "活动介绍与专题标记合计不能超过 12,000 字节，请缩短正文。",
+      "The description and collection marker exceed 12,000 bytes. Shorten the description.",
+    ) };
+    return { value };
+  }
+  function topicSelect() {
+    return `<label>${t("关联作品专题（可选）", "Marketplace collection (optional)")}
+      <select class="input" name="market_topic"><option value="">${t("不关联", "None")}</option>
+        ${Object.entries(marketTopics).map(([key, name]) => `<option value="${key}">${esc(t(...name))}</option>`).join("")}
+      </select>
+      <small class="muted">${t("仅展示专题与活动的关联，不自动报名或获奖。", "For display only. Linking a collection does not register anyone or grant awards.")}</small>
+    </label>`;
+  }
+  function topicLink(topic) {
+    if (!topic) return "";
+    return `<p class="prod-page-note"><a class="textlink" data-router href="/marketplace?topic=${topic}">${t("查看作品专题", "View collection")} · ${esc(t(...marketTopics[topic]))} →</a>
+      ${t("专题展示不代表自动报名或获奖。", "Appearing in a collection does not register you or grant an award.")}</p>`;
+  }
   class View {
     constructor(api, admin) {
       this.api = api;
@@ -34,6 +74,7 @@
       this.user = user;
       this.pageNo = Number(query.get("page") || 1);
       this.past = query.get("past") === "1";
+      this.eventID = path === "/events" ? query.get("event") : null;
       this.pending = null;
       this.pendingKey = user ? `metar-event-pending-v1:${user.id}` : null;
       if (this.pendingKey && path !== "/me/drafts") {
@@ -75,7 +116,7 @@
       const admin = this.path === "/admin/events",
         now = Date.now() / 1000;
       const form = admin
-        ? `<details class="card card-pad" data-event-editor><summary>${t("发布或编辑活动", "Publish or edit event")}</summary><form data-event-form class="member-event-form"><input type="hidden" name="id"><input type="hidden" name="version" value="0"><label>${t("活动标题", "Title")}<input name="title" maxlength="100" required></label><label>${t("活动介绍与报名说明", "Description and registration details")}<textarea name="body" rows="5" maxlength="12000" required></textarea></label><label>${t("地点或线上参与方式", "Location or online participation")}<input name="location" maxlength="300"></label><div class="form-grid">${[
+        ? `<details class="card card-pad" data-event-editor><summary>${t("发布或编辑活动", "Publish or edit event")}</summary><form data-event-form class="member-event-form"><input type="hidden" name="id"><input type="hidden" name="version" value="0"><label>${t("活动标题", "Title")}<input name="title" maxlength="100" required></label>${topicSelect()}<label>${t("活动介绍与报名说明", "Description and registration details")}<textarea name="body" rows="5" maxlength="12000" required></textarea></label><label>${t("地点或线上参与方式", "Location or online participation")}<input name="location" maxlength="300"></label><div class="form-grid">${[
             ["starts_at", "开始时间", "Starts"],
             ["ends_at", "结束时间", "Ends"],
             ["deadline", "报名截止", "Registration deadline"],
@@ -92,9 +133,10 @@
         this.events.length
           ? this.events
               .map((v) => {
+                const { body, topic } = splitBody(v.body);
                 const closed = v.status === "cancelled",
                   deadline = now >= v.deadline;
-                return `<article class="card card-pad"><div class="between wrap"><h2>${esc(v.title)}</h2><span class="badge">${closed ? t("已取消", "Cancelled") : now >= v.ends_at ? t("已结束", "Ended") : now >= v.starts_at ? t("进行中", "In progress") : t("即将开始", "Upcoming")}</span></div><p class="member-preview">${esc(v.body)}</p><dl class="info-pairs"><dt>${t("活动时间", "Schedule")}</dt><dd>${stamp(v.starts_at)} — ${stamp(v.ends_at)}</dd><dt>${t("报名截止", "Deadline")}</dt><dd>${stamp(v.deadline)}</dd><dt>${t("参与方式", "Location")}</dt><dd>${text(v.location, t("详见活动说明", "See description"))}</dd><dt>${t("报名人数", "Registrations")}</dt><dd>${v.registered_count} / ${v.capacity}</dd></dl><div class="flex wrap mt16">${admin ? `<button class="btn" data-member="edit" data-id="${v.id}" ${closed || now >= v.starts_at ? "disabled" : ""}>${t("编辑", "Edit")}</button><button class="btn" data-member="roster" data-id="${v.id}">${t("报名名单", "Registration list")}</button><button class="btn ghost" data-member="cancel" data-id="${v.id}" ${closed ? "disabled" : ""}>${t("取消活动", "Cancel event")}</button>` : this.user ? `<button class="btn ${v.joined ? "" : "primary"}" data-member="${v.joined ? "leave" : "join"}" data-id="${v.id}" ${!v.joined && (closed || deadline || v.registered_count >= v.capacity) ? "disabled" : ""}>${v.joined ? t("已报名 · 取消报名", "Registered · Withdraw") : closed ? t("活动已取消", "Event cancelled") : deadline ? t("报名已截止", "Registration closed") : v.registered_count >= v.capacity ? t("名额已满", "Full") : t("报名参加", "Register")}</button>` : `<a class="btn" href="/users/login">${t("登录后报名", "Sign in to register")}</a>`}</div></article>`;
+                return `<article class="card card-pad"${this.eventID === v.id ? ' data-event-target tabindex="-1"' : ""}><div class="between wrap"><h2>${esc(v.title)}</h2><span class="badge">${closed ? t("已取消", "Cancelled") : now >= v.ends_at ? t("已结束", "Ended") : now >= v.starts_at ? t("进行中", "In progress") : t("即将开始", "Upcoming")}</span></div><p class="member-preview">${esc(body)}</p>${closed ? "" : topicLink(topic)}<dl class="info-pairs"><dt>${t("活动时间", "Schedule")}</dt><dd>${stamp(v.starts_at)} — ${stamp(v.ends_at)}</dd><dt>${t("报名截止", "Deadline")}</dt><dd>${stamp(v.deadline)}</dd><dt>${t("参与方式", "Location")}</dt><dd>${text(v.location, t("详见活动说明", "See description"))}</dd><dt>${t("报名人数", "Registrations")}</dt><dd>${v.registered_count} / ${v.capacity}</dd></dl><div class="flex wrap mt16">${admin ? `<button class="btn" data-member="edit" data-id="${v.id}" ${closed || now >= v.starts_at ? "disabled" : ""}>${t("编辑", "Edit")}</button><button class="btn" data-member="roster" data-id="${v.id}">${t("报名名单", "Registration list")}</button><button class="btn ghost" data-member="cancel" data-id="${v.id}" ${closed ? "disabled" : ""}>${t("取消活动", "Cancel event")}</button>` : this.user ? `<button class="btn ${v.joined ? "" : "primary"}" data-member="${v.joined ? "leave" : "join"}" data-id="${v.id}" ${!v.joined && (closed || deadline || v.registered_count >= v.capacity) ? "disabled" : ""}>${v.joined ? t("已报名 · 取消报名", "Registered · Withdraw") : closed ? t("活动已取消", "Event cancelled") : deadline ? t("报名已截止", "Registration closed") : v.registered_count >= v.capacity ? t("名额已满", "Full") : t("报名参加", "Register")}</button>` : `<a class="btn" href="/users/login">${t("登录后报名", "Sign in to register")}</a>`}</div></article>`;
               })
               .join("")
           : admin ? "" : `<section class="card card-pad">${t(this.past ? "暂无往期活动。" : "暂时没有已发布的活动。", this.past ? "No past events." : "No published events yet.")}</section>`
@@ -110,6 +152,14 @@
           );
       };
       this.mountFormOnly(node);
+      // A catalog link only locates a matching event on its original page.
+      // If the list moved, never select another card or invoke registration.
+      const target = this.eventID && node.querySelector("[data-event-target]");
+      if (target) root.requestAnimationFrame(() => {
+        if (this.root !== node || !target.isConnected) return;
+        target.scrollIntoView({ block: "center" });
+        target.focus({ preventScroll: true });
+      });
     }
     error(e) {
       const n = this.root?.querySelector("[data-member-status]");
@@ -179,22 +229,37 @@
     mountFormOnly(node) {
       this.disposeGifts?.();
       if(this.path==="/admin/events")this.disposeGifts=root.MetarLimitedGift?.adminMount(node.querySelector("[data-gifts]"),this.admin,cmd=>this.command(cmd,true,cmd.op === "gift_extend" || cmd.op === "gift_stop"),node.querySelector("[data-gift-history]"),err=>this.error(err));
-      node
-        .querySelector("[data-event-form]")
-        ?.addEventListener("submit", (e) => {
-          e.preventDefault();
-          const f = new FormData(e.target),
-            event = {};
-          for (const k of ["title", "body", "location", "id"])
-            event[k] = f.get(k);
-          for (const k of ["starts_at", "ends_at", "deadline"])
-            event[k] = Math.floor(new Date(f.get(k)).getTime() / 1000);
-          event.capacity = Number(f.get("capacity"));
-          event.version = Number(f.get("version"));
-          this.command({ op: event.id ? "edit" : "create", event }, true).catch(
-            (err) => this.error(err),
-          );
-        });
+      const form = node.querySelector("[data-event-form]");
+      if (!form) return;
+      const { body, market_topic: topic } = form.elements;
+      const clearError = () => body.setCustomValidity("");
+      body.addEventListener("input", clearError);
+      topic.addEventListener("change", clearError);
+      form.addEventListener("reset", () => {
+        // Hidden inputs mirror their defaultValue, so reset() alone retains
+        // the previously edited event id and revision.
+        form.elements.id.value = "";
+        form.elements.version.value = "0";
+        clearError();
+      });
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const encoded = eventBody(body.value, topic.value);
+        if (encoded.error) {
+          body.setCustomValidity(encoded.error);
+          body.reportValidity();
+          return;
+        }
+        const f = new FormData(form), event = { body: encoded.value };
+        for (const k of ["title", "location", "id"]) event[k] = f.get(k);
+        for (const k of ["starts_at", "ends_at", "deadline"])
+          event[k] = Math.floor(new Date(f.get(k)).getTime() / 1000);
+        event.capacity = Number(f.get("capacity"));
+        event.version = Number(f.get("version"));
+        this.command({ op: event.id ? "edit" : "create", event }, true).catch(
+          (err) => this.error(err),
+        );
+      });
     }
     async command(command, admin, keepDraft = false) {
       if (this.busy) return;
@@ -313,14 +378,11 @@
         const d = this.root.querySelector("[data-event-editor]");
         d.open = true;
         const f = d.querySelector("form");
-        for (const k of [
-          "id",
-          "version",
-          "title",
-          "body",
-          "location",
-          "capacity",
-        ])
+        const { body, topic } = splitBody(v.body);
+        f.elements.body.value = body;
+        f.elements.body.setCustomValidity("");
+        f.elements.market_topic.value = topic;
+        for (const k of ["id", "version", "title", "location", "capacity"])
           f.elements[k].value = v[k];
         for (const k of ["starts_at", "ends_at", "deadline"]) {
           const dt = new Date(v[k] * 1000);

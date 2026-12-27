@@ -31,7 +31,50 @@
     {path: '/tools/network', zh: 'Claude 访问环境检测', en: 'Claude environment check', descriptionZh: '六项设备信号评分、Claude 域名出口、WebRTC 与 DNS 状态，以及完整检测说明。', descriptionEn: 'Six local signals, Claude egress probes, WebRTC and DNS status, with a detailed guide.'},
   ]);
   let chatUnreadTimer = 0, chatUnreadBusy = false;
-  const featureScripts = new Map();
+  const featureScripts = new Map(), featureStyles = new Map();
+  const assetVersions = /* BUILD_ASSET_VERSIONS */ {};
+  function assetURL(name) {
+    return '/metar-assets/' + name + (assetVersions[name] ? '?v=' + assetVersions[name] : '');
+  }
+  function featureStyle(name) {
+    if (!featureStyles.has(name)) {
+      const css = document.createElement('link');
+      featureStyles.set(name, css);
+      css.rel = 'stylesheet'; css.href = assetURL(name + '.css');
+      css.onerror = () => { css.remove(); featureStyles.delete(name); };
+      document.head.appendChild(css);
+    }
+  }
+  function loadPage(name, globalName) {
+    featureStyle(name);
+    return loadFeatureScript(name, globalName);
+  }
+  function communityOptions() {
+    return {answer, user:currentUser, english:getLanguage() === 'en_US', query:route().query,
+      articles:knowledge.listArticles(), time, searchHref, askPath:config.answerAskPath};
+  }
+  function creatorRoute(path, query) {
+    return path === '/me' && query.has('studio') || path === '/latest' &&
+      (query.has('creator') || query.has('column') || query.get('order') === 'following');
+  }
+  let extensionCleanup;
+  function mountCommunityView(view) {
+    extensionCleanup?.(); extensionCleanup = undefined;
+    if (!view) return;
+    const {path,query} = route();
+    if (view.querySelector?.('.community-discussions')) {
+      try { extensionCleanup = window.MetarHomeV2?.mount(view, communityOptions()); }
+      catch (_) { /* Optional display controls must never replace a usable feed. */ }
+    } else if (path === '/knowledge' && view.querySelector?.('[data-knowledge-root]')) {
+      extensionCleanup = window.MetarKnowledgeV2?.mount(view, communityOptions());
+    } else if (creatorRoute(path,query) && view.querySelector?.('[data-creator-route]')) {
+      const stopShowcase = window.MetarShowcase?.mount(view, communityOptions());
+      const stopSpotlight = window.MetarSpotlight?.mount(view, communityOptions());
+      const stopCreators = window.MetarCreators.mount(view, communityOptions());
+      extensionCleanup = () => { stopSpotlight?.(); stopShowcase?.(); stopCreators?.(); };
+    }
+    if (typeof extensionCleanup !== 'function') extensionCleanup = undefined;
+  }
   function loadFeatureScript(name, globalName) {
     if (window[globalName]) return Promise.resolve();
     if (!featureScripts.has(name)) {
@@ -45,7 +88,7 @@
         const timer = setTimeout(() => finish(true), 5000);
         script.onload = () => finish(!window[globalName]);
         script.onerror = () => finish(true);
-        script.src = `/metar-assets/${name}.js` + ({"home-ads":"?v=__HOME_ADS_VERSION__",awards:"?v=__AWARDS_VERSION__","assistant-binding":"?v=__ASSISTANT_VERSION__",lobby:"?v=__LOBBY_VERSION__"}[name] || "");
+        script.src = assetURL(name + '.js');
         document.head.appendChild(script);
       }).catch(error => { featureScripts.delete(name); throw error; });
       featureScripts.set(name, promise);
@@ -217,13 +260,18 @@
         if (seen.has(key)) return false;
         seen.add(key); return true;
       }).slice(0, 5);
-    return `<article class="discussion-row" data-question-id="${esc(question.id || question.question_id)}">
+    const intents = globalThis.MetarIntents;
+    const kind = tags.some(tag => tag?.slug_name === 'announcement') ? 'announcement' : intents?.kind(question) || '';
+    const cover = intents?.thumbnail(question);
+    const kindLabel = kind === 'announcement' ? t('公告') : intents?.label(kind, globalThis.MetarI18n?.getLanguage() === 'en_US');
+    return `<article class="discussion-row" data-question-id="${esc(question.id || question.question_id)}" data-kind="${esc(kind || 'discussion')}"${cover ? ` data-cover="${esc(cover)}"` : ''}>
       <div class="discussion-main">
         <div class="discussion-heading">
+          ${kindLabel && kind !== 'discussion' ? `<span class="discussion-kind">${esc(kindLabel)}</span>` : ''}
           ${external(questionHref(question.id || question.question_id), `<h3>${question.pin === 2 ? I('flag', 'sm') + `<span class="visually-hidden">${t("置顶")} </span>` : ''}${esc(question.title)}</h3>`, 'discussion-title')}
           ${question.contains_ai_generated === true ? `<span class="ai-content-label" title="${t('作者自行声明，非平台检测。')}">${t('含 AI 生成内容')}</span>` : ''}
           ${[...tags.filter(tag=>tag.recommend), ...tags.filter(tag=>!tag.recommend)].slice(0,1).map((tag) => link(`/topic/${encodeURIComponent(tag.slug_name || tagName(tag))}`, esc(tagName(tag)), tag.recommend ? 'badge taxonomy-category-badge' : 'badge')).join('')}
-          ${hasAcceptedAnswer ? badge(I('check', 'sm') + t("已采纳"), 'green') : ''}
+          ${hasAcceptedAnswer ? badge(I('check', 'sm') + t(kind === 'help' ? '已解决' : '已采纳'), 'green') : ''}
         </div>
         ${excerpt ? `<p class="discussion-excerpt">${esc(excerpt)}</p>` : ''}
       </div>
@@ -247,6 +295,12 @@
   function currentTitle() {
     if(isGiftPage())return t('限时赠礼');
     const path = route().path;
+    if (creatorRoute(path,route().query)) {
+      const {query} = route();
+      if (query.has('creator')) return t('创作者主页');
+      if (query.has('column')) return t('专栏阅读');
+      return query.get('order') === 'following' ? t('关注动态') : t('创作者空间');
+    }
     if (path.startsWith('/marketplace/item/')) return t('Vibe Coding 集市');
     if (path.startsWith('/model/')) return t('模型详情');
     if (path.startsWith('/question/')) return t("问题详情");
@@ -461,10 +515,10 @@
     const { path, query } = route();
     const item = (url, label, icon) => link(url, I(icon) + `<span>${esc(label)}</span>`, `account-menu-link ${routeMatchesNavigation(path, query.toString(), url) ? 'active' : ''}`);
     const consoleBase = config.consoleUrl?.replace(/\/$/, '').replace(/\/console$/, '');
-    return `<aside class="personal-sidebar" aria-label="${t('我的空间')}"><div class="account-menu-group"><div class="account-menu-label">${t('我的空间')}</div>${item('/chat', t('聊天'), 'chat')}${item('/me', t('个人空间'), 'user')}${item('/me/growth', t('社区成长'), 'target')}${item('/me/replies', t('我回过的帖'), 'chat')}${item('/me/bookmarks', t('我的收藏'), 'bookmark')}${item('/settings/binding', t('账号绑定'), 'link')}${item('/me/badges', t('勋章'), 'trophy')}${item('/awards?view=honors', t('头衔与评选勋章'), 'trophy')}${item('/me/settings', t('账号设置'), 'settings')}${item('/me/notifications', t('通知中心'), 'bell')}${item('/me/drafts', t('我的草稿'), 'edit')}</div>${accountManagement(item)}<div class="account-menu-group personal-console-group"><div class="account-menu-label">${t('元衡服务')}</div>${item('/pulse', getLanguage() === 'en_US' ? 'Check-in & draw' : '签到抽奖', 'target')}${consoleBase ? outbound(consoleBase + '/console', t('元衡API'), 'account-menu-link') : ''}</div><div class="account-menu-group personal-logout">${external('/users/logout', I('external') + `<span>${t('退出登录')}</span>`, 'account-menu-link')}</div></aside>`;
+    return `<aside class="personal-sidebar" aria-label="${t('我的空间')}"><div class="account-menu-group"><div class="account-menu-label">${t('我的空间')}</div>${item('/chat', t('聊天'), 'chat')}${item('/me', t('个人空间'), 'user')}${item('/me?studio=profile', t('创作者空间'), 'edit')}${item('/latest?order=following', t('关注动态'), 'chat')}${item('/me/growth', t('社区成长'), 'target')}${item('/me/replies', t('我回过的帖'), 'chat')}${item('/me/bookmarks', t('我的收藏'), 'bookmark')}${item('/settings/binding', t('账号绑定'), 'link')}${item('/me/badges', t('勋章'), 'trophy')}${item('/awards?view=honors', t('头衔与评选勋章'), 'trophy')}${item('/me/settings', t('账号设置'), 'settings')}${item('/me/notifications', t('通知中心'), 'bell')}${item('/me/drafts', t('我的草稿'), 'edit')}</div>${accountManagement(item)}<div class="account-menu-group personal-console-group"><div class="account-menu-label">${t('元衡服务')}</div>${item('/pulse', getLanguage() === 'en_US' ? 'Check-in & draw' : '签到抽奖', 'target')}${consoleBase ? outbound(consoleBase + '/console', t('元衡API'), 'account-menu-link') : ''}</div><div class="account-menu-group personal-logout">${external('/users/logout', I('external') + `<span>${t('退出登录')}</span>`, 'account-menu-link')}</div></aside>`;
   }
 
-  const isHomePath = (path = route().path) => /^\/(?:latest|questions|discover)?\/?$/.test(path);
+  const isHomePath = (path = route().path) => !creatorRoute(path,route().query) && /^\/(?:latest|questions|discover)?\/?$/.test(path);
 
   function syncPersonalNavigation() {
     const sidebar = personalSidebar();
@@ -510,8 +564,8 @@
     return `<header class="topbar">
       <button type="button" class="page-back" data-action="back" aria-label="${getLanguage() === 'en_US' ? 'Back to home' : '返回主界面'}"${isHomePath() ? ' hidden' : ''}>← ${getLanguage() === 'en_US' ? 'Back' : '返回'}</button>
       ${link('/latest', LOGO + `<span class="brand-word" aria-hidden="true">${esc(config.siteName.toLowerCase())}</span>`, 'brand')}
-      <nav class="topnav" aria-label="${t("主导航")}">${link('/latest', t("社区"), active('/latest') || active('/question') || active('/topic') || active('/topics') ? 'active' : '')}${link('/marketplace', t('集市'), active('/marketplace') ? 'active' : '')}${link('/models', t('模型榜'), active('/models') || active('/model') ? 'active' : '')}${link('/pulse', 'Pulse', active('/pulse') ? 'active' : '')}<a class="gift-nav" data-gift-nav data-router href="/events?view=gift" hidden><span></span><time></time></a>${toolsMenu(active('/tools'))}</nav>
-      <form class="searchbox" data-form="search" role="search"><button type="submit" class="search-submit" aria-label="${t("搜索社区")}">${I('search')}</button><input type="search" name="q" aria-label="${t("搜索社区")}" placeholder="${t("搜索真实问题与回答…")}" value="${path === '/search' ? esc(route().query.get('q') || '') : ''}" autocomplete="off"><kbd>⌘ K</kbd></form>
+      <nav class="topnav" aria-label="${t("主导航")}">${link('/latest', t("社区"), active('/latest') || active('/question') || active('/topic') || active('/topics') ? 'active' : '')}${link('/knowledge', t('发现'), active('/knowledge') ? 'active' : '')}${link('/marketplace', t('集市'), active('/marketplace') ? 'active' : '')}${link('/models', t('模型榜'), active('/models') || active('/model') ? 'active' : '')}${link('/pulse', 'Pulse', active('/pulse') ? 'active' : '')}<a class="gift-nav" data-gift-nav data-router href="/events?view=gift" hidden><span></span><time></time></a>${toolsMenu(active('/tools'))}</nav>
+      <form class="searchbox" data-form="search" role="search"><button type="submit" class="search-submit" aria-label="${t("搜索社区")}">${I('search')}</button><input type="search" name="q" maxlength="60" aria-label="${t("搜索社区")}" placeholder="${t("搜索真实问题与回答…")}" value="${path === '/search' ? esc(route().query.get('q') || '') : ''}" autocomplete="off"><kbd>⌘ K</kbd></form>
       <div class="header-actions">${activeUser ? external('/users', I(ICONS.barChart ? 'barChart' : 'target') + `<span class="visually-hidden">${t('排行榜')}</span>`, 'icon-btn header-ranking', ` aria-label="${t('排行榜')}" title="${t('排行榜')}"`) : ''}${languageControl()}<button type="button" class="icon-btn theme-btn" data-action="theme" aria-label="${document.documentElement.dataset.theme === 'dark' ? t("切换到浅色主题") : t("切换到深色主题")}">${I(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon')}</button>${currentUserState === 'loading' ? `<span class="identity-loading" role="status">${t("正在确认身份…")}</span>` : identityUnavailableState ? link('/me', I('server', 'sm') + `<span>${t("身份服务暂不可用")}</span>`, 'btn ghost identity-status') : logged ? (activeUser ? link('/me/notifications', I('bell') + `<span class="visually-hidden">${t("通知中心")}</span><span class="account-unread-dot" data-account-unread hidden></span>`, 'icon-btn account-notifications') + link('/me/notifications?view=achievement', I('trophy') + `<span class="visually-hidden">${getLanguage() === 'en_US' ? 'Achievements' : '成就'}</span>`, 'icon-btn account-achievements') + (isCommunityAdministrator(currentUser) ? external('/review', I('shield') + `<span class="visually-hidden">${getLanguage() === 'en_US' ? 'Review' : '审查'}</span>`, 'icon-btn account-review') : '') + `<a href="${esc(window.MetarRouter.href('/chat'))}" data-router class="icon-btn header-chat" title="${t('聊天')}">${I('chat')}<span class="visually-hidden">${t('聊天')}</span><span class="chat-unread" data-chat-unread hidden></span></a>` : external('/users/login?status=inactive', t("激活账号"), 'btn primary')) + accountMenu() : external(config.answerLoginPath, t("登录"), 'btn ghost') + external(config.answerRegisterPath, t("加入社区"), 'btn primary guest-register')}</div>
     </header>`;
   }
@@ -537,7 +591,8 @@
 
   function mobileBottom() {
     const { path, query } = route();
-    return `<nav class="mobile-bottom" aria-label="${t("移动端主导航")}">${[['/latest', t("话题"), 'chat'], ['/topics', t("类别"), 'flag'], ['/pulse', 'Pulse', 'pulse'], ['/me', t("我的"), 'user']].map(([url, label, icon]) => link(url, I(icon) + label, routeMatchesNavigation(path, query.toString(), url) ? 'active' : '')).join('')}</nav>`;
+    const entry = (url,label,icon) => link(url, I(icon) + esc(label), routeMatchesNavigation(path, query.toString(), url) ? 'active' : '');
+    return `<nav class="mobile-bottom" aria-label="${t('移动端主导航')}">${entry('/latest',t('首页'),'chat')}${entry('/knowledge',t('发现'),'search')}${external(config.answerAskPath,I('plus')+t('发布'),'mobile-compose')}${entry('/me/notifications',t('消息'),'bell')}${entry('/me',t('我的'),'user')}</nav>`;
   }
 
   function syncNavigation() {
@@ -617,6 +672,7 @@
   function renderView(html, {focus = true, restore = null} = {}) {
     const view = document.getElementById('view');
     if (view) view.innerHTML = html;
+    mountCommunityView(view);
     fitFooter();
     document.title = `${currentTitle()} · ${config.siteName}`;
     syncNavigation();
@@ -781,17 +837,24 @@
 
   async function loadTagDirectory() {
     const scope = taxonomy.scope(answer);
-    if (tagDirectory && tagDirectoryScope === scope) return tagDirectory;
+    if (tagDirectory && tagDirectoryScope === scope && !tagDirectory.unavailable) return tagDirectory;
+    if (tagDirectoryScope !== scope) tagDirectory = null;
     const [catalogResult, followingResult] = await Promise.allSettled([
       taxonomy.catalog(answer),
-      currentUser || answer.token() ? answer.request('/tags/following') : Promise.resolve([]),
+      identityReady.then(() => {
+        if (scope !== taxonomy.scope(answer)) return [];
+        if (currentUserState === 'unavailable') return null;
+        return currentUser ? answer.request('/tags/following') : [];
+      }),
     ]);
     if (scope !== taxonomy.scope(answer)) return;
     const catalog = catalogResult.status === 'fulfilled' ? catalogResult.value : {};
-    const following = followingResult.status === 'fulfilled' && Array.isArray(followingResult.value) ? followingResult.value : [];
+    const canRead = followingResult.status === 'fulfilled' && Array.isArray(followingResult.value);
+    const following = canRead ? followingResult.value : [];
     tagDirectory = {
       categories: catalog.categories || [],
       tags: catalog.tags || [],
+      unavailable: !canRead,
       followed: new Set(following.map(tag => tag?.slug_name).filter(Boolean)),
     };
     tagDirectoryScope = scope;
@@ -819,6 +882,7 @@
   function followedRailMarkup() {
     if (!currentUser) return `<p class="rail-empty">${external(config.answerLoginPath, t('登录后关注标签'), 'textlink')}</p>`;
     if (!tagDirectory) return `<p class="rail-empty">${t('正在加载…')}</p>`;
+    if (tagDirectory.unavailable) return `<p role="status" class="rail-empty">${t('暂时无法读取关注列表')}</p><button class="btn small" data-action="retry-followed">${t('重试')}</button>`;
     if (!tagDirectory.followed.size) return `<p class="rail-empty">${t('暂未关注标签')}</p>`;
     const names = new Map([...tagDirectory.categories, ...tagDirectory.tags].map(tag => [tag.slug_name, tagName(tag)]));
     return `<div class="rail-tags">${[...tagDirectory.followed].map(slug => link(taxonomy.topicURL(slug), esc(names.get(slug) || slug), 'rail-tag')).join('')}</div>`;
@@ -840,12 +904,22 @@
     const followed = document.querySelector('[data-followed-card]');
     if (followed) followed.hidden = !(currentUser && tagDirectory?.followed?.size);
     const panel = document.querySelector('[data-tag-panel]');
-    if (panel && tagPanelOpen) panel.innerHTML = tagPanelMarkup();
+    if (panel && tagPanelOpen) {
+      const current = panel.querySelector('[data-tag-filter]');
+      const focused = current && current === document.activeElement;
+      const value = current?.value || '';
+      panel.innerHTML = tagPanelMarkup();
+      const input = panel.querySelector('[data-tag-filter]');
+      if (value) { input.value = value; panel.querySelector('[data-tag-groups]').innerHTML = tagGroupsMarkup(value); }
+      if (focused) input.focus({preventScroll:true});
+    }
   }
 
   async function toggleTagFollow(button) {
     const slug = button.dataset.tagFollow;
     if (!slug || !tagDirectory || tagFollowBusy) return;
+    if (tagDirectory.unavailable) { tagFollowError = t('暂时无法读取关注列表'); refreshTagPanel(); return; }
+    const model = tagDirectory, identity = identitySequence;
     if (!currentUser) { location.assign(config.answerLoginPath); return; }
     const next = new Set(tagDirectory.followed);
     if (next.has(slug)) next.delete(slug); else next.add(slug);
@@ -853,23 +927,23 @@
     button.disabled = true;
     try {
       await answer.request('/follow/tags', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug_name_list: [...next] }) });
+      if (identity !== identitySequence || model !== tagDirectory) return;
       tagDirectory.followed = next;
       tagFollowError = '';
     } catch (error) {
-      tagFollowError = errorMessage(error);
+      if (identity === identitySequence && model === tagDirectory) tagFollowError = errorMessage(error);
     } finally {
-      tagFollowBusy = false;
-      refreshTagPanel();
+      if (identity === identitySequence) { tagFollowBusy = false; refreshTagPanel(); }
     }
   }
 
-  function discussionRailItems(result, unanswered = false) {
+  function discussionRailItems(result, requests = false) {
     const rows = (Array.isArray(result?.list) ? result.list : []).filter(item =>
       item && (item.id || item.question_id) && typeof item.title === 'string' &&
-      (!unanswered || Number(item.answer_count) === 0)).slice(0, unanswered ? 3 : 5);
+      (!requests || (item.metar_kind === 'help' && String(item.accepted_answer_id ?? '0') === '0'))).slice(0, requests ? 3 : 5);
     return rows.length ? '<ul class="rail-post-list">' + rows.map(item =>
       '<li>' + external(questionHref(item.id || item.question_id), esc(item.title)) + '</li>').join('') + '</ul>'
-      : '<p class="rail-content-state">' + esc(t(unanswered ? '暂时没有待回答问题' : '暂无精选内容')) + '</p>';
+      : '<p class="rail-content-state">' + esc(t(requests ? '暂时没有待解决求助' : '暂无精选内容')) + '</p>';
   }
 
   function announcementLink(post) {
@@ -956,7 +1030,7 @@
       const current = () => root.isConnected && sequence === navigationSequence && scope === taxonomy.scope(answer);
       try {
         const result = await answer.listQuestions(kind === 'unanswered'
-          ? {page:1, pageSize:3, order:'unanswered'}
+          ? {page:1, pageSize:3, order:'newest', metar_kind:'help', unsolved:'1'}
           : {page:1, pageSize:5, order:'score', tag:'feeds'});
         if (current()) node.innerHTML = discussionRailItems(result, kind === 'unanswered');
       } catch (_) {
@@ -965,19 +1039,23 @@
     }));
   }
 
-  function mountDiscussionStream(restore = null) {
+  function mountDiscussionStream(restore = null, retainedKey = null) {
     discussionStream?.dispose();
     discussionStream = null;
     const node = document.querySelector('#view [data-discussion-stream]');
     if (!node) return;
     const sequence = navigationSequence, scope = taxonomy.scope(answer);
-    const key = location.pathname + location.search;
+    // A failed switch keeps the source DOM under the requested URL for retry.
+    // Appending to it must not change the requested filter's history record.
+    const key = retainedKey || location.pathname + location.search;
+    const activeEntry = () => key === location.pathname + location.search;
     const saved = history.state?.metarDiscussion;
     const restorePage = restore && saved?.key === key && saved.language === getLanguage() && Number.isSafeInteger(saved.nextPage) && saved.nextPage >= 6 ? saved.nextPage : 6;
-    if (!restore) history.replaceState({...history.state, metarDiscussion:{key, language:getLanguage(), nextPage:Number(node.dataset.nextPage)}}, '', location.href);
+    if (!restore && activeEntry()) history.replaceState({...history.state, metarDiscussion:{key, language:getLanguage(), nextPage:Number(node.dataset.nextPage)}}, '', location.href);
     discussionStream = window.MetarDiscussionStream.mount(node, {
-      request: options => answer.listQuestions(options), row:item => questionRow(item, isHomePath()), t, restorePage,
+      request: options => answer.listQuestions(options), row:item => questionRow(item, !!node.closest('[data-lobby-home]')), t, restorePage,
       onProgress: (nextPage, restoring) => {
+        if (!activeEntry()) return;
         history.replaceState({...history.state, metarDiscussion:{key, language:getLanguage(), nextPage}}, '', location.href);
         if (restoring && restore) window.scrollTo({top:restore.y, left:restore.x, behavior:'auto'});
       },
@@ -987,30 +1065,44 @@
   }
 
   async function questionsPage(tag = '') {
-    await loadTagDirectory();
     const { query } = route();
     const requested = query.get('order') || 'active';
-    const orders = questionOrders();
+    const orders = {...questionOrders(), help:t('求助')};
     if (!tag) orders.featured = t('精选');
     const order = Object.prototype.hasOwnProperty.call(orders, requested) ? requested : 'active';
     // Keep the first batch and the infinite stream on the same Answer filter.
-    const filter = order === 'featured' ? {order:'score',tag:'feeds'} : {order,tag};
-    const result = await answer.listQuestions({ page:1, pageSize:50, ...filter });
+    const intents = window.MetarIntents;
+    const kind = !['help','featured'].includes(order) && intents?.kinds.includes(query.get('kind')) ? query.get('kind') : '';
+    const filter = order === 'featured' ? {order:'score',tag:'feeds'} : order === 'help'
+      ? {order:'newest',tag,metar_kind:'help',unsolved:'1'} : {order,tag,...intents?.filter(kind)};
+    // Start the content read first. This also establishes the adapter's cache
+    // generation before the independent directory captures its session scope.
+    const pending = answer.listQuestions({ page:1, pageSize:50, ...filter });
+    const seq = navigationSequence;
+    void loadTagDirectory().then(() => {
+      if (seq === navigationSequence) refreshTagPanel();
+    }).catch(() => {});
+    const result = await pending;
     const stream = window.MetarDiscussionStream.batch(result, 0, 50);
-    const catalog = navigationCatalogScope === taxonomy.scope(answer) ? navigationCatalog : null;
     const list = stream.list;
     // The flag and banner must reflect one response, even during a pin rotation.
-    const fromFeed = !tag && (order === 'active' || order === 'newest');
+    const fromFeed = !tag && !kind && (order === 'active' || order === 'newest');
     const notice = fromFeed ? announcementLink(list.find(item => item.pin === 2 &&
       Array.isArray(item.tags) && item.tags.some(label => label?.slug_name === 'announcement'))) : '';
     const base = tag ? `/topic/${encodeURIComponent(tag)}` : '/latest';
     const title = tag || t("最新话题");
-    const askPath = tag ? taxonomy.askURL(config.answerAskPath, tag) : config.answerAskPath;
-    const tab = value => link(`${base}?order=${value}`, `<span${order === value ? ' aria-current="page"' : ''}>${esc(orders[value])}</span>`, `discussion-tab ${order === value ? 'active' : ''}`);
+    let askPath = tag ? taxonomy.askURL(config.answerAskPath, tag) : config.answerAskPath;
+    if (filter.metar_kind) {
+      const separator = askPath.includes('?') ? '&' : '?';
+      askPath += `${separator}metar_kind=${filter.metar_kind}&metar_draft=new`;
+    }
+    const tab = value => link(`${base}?order=${value}${kind && !['featured','help'].includes(value) ? `&kind=${kind}` : ''}`, `<span${order === value ? ' aria-current="page"' : ''}>${esc(orders[value])}</span>`, `discussion-tab ${order === value ? 'active' : ''}`);
     const following = `<details class="discussion-more home-following"><summary>${t('我的关注')}</summary><div>
-      <div data-rail-tags>${followedRailMarkup()}</div><button type="button" class="rail-edit" data-action="toggle-tags" aria-controls="tag-panel" aria-expanded="${tagPanelOpen}">${t('编辑')}</button>
+      ${link('/latest?order=following',t('关注动态'),'rail-edit')}<div data-rail-tags>${followedRailMarkup()}</div><button type="button" class="rail-edit" data-action="toggle-tags" aria-controls="tag-panel" aria-expanded="${tagPanelOpen}">${t('编辑')}</button>
     </div></details>`;
-    const tabs = ['active','newest','unanswered'].map(tab).join('') + (!tag ? tab('featured') + following : '') + `<details class="discussion-more"><summary>${esc(['hot','score'].includes(order) ? orders[order] : t('更多'))}</summary><div>${['hot','score'].map(tab).join('')}${link('/topics?view=tags',t('标签'))}</div></details>`;
+    const kindLinks = (intents?.kinds || []).map(value => link(`${base}?kind=${value}`, esc(intents.label(value,getLanguage()==='en_US')), kind===value?'active':'')).join('');
+    const moreLabel = kind ? intents.label(kind,getLanguage()==='en_US') : ['hot','score','unanswered'].includes(order) ? orders[order] : t('更多');
+    const tabs = ['active','newest','help'].map(tab).join('') + (!tag ? tab('featured') + following : '') + `<details class="discussion-more"><summary>${esc(moreLabel)}</summary><div>${['hot','score','unanswered'].map(tab).join('')}${kind ? link(base,t('全部类型')):''}${kindLinks}${link('/topics?view=tags',t('标签'))}</div></details>`;
     return `<section class="community-discussions"${tag ? '' : ' data-lobby-home'}>
       ${pageTitle(title)}
       <div data-tag-shortcuts><p class="muted">${t('正在加载…')}</p></div>
@@ -1019,16 +1111,16 @@
         ${link('/awards', `<span class="community-award-icon">${I('trophy')}</span><span class="community-award-copy"><small>${t('社区活动')}</small><strong>${t('优秀内容评选')}</strong></span>${I('arrow', 'sm')}`, 'community-award')}
         <div class="community-feed">
           <div class="discussion-toolbar"><nav class="discussion-tabs" aria-label="${t('话题筛选')}">${tabs}</nav>${external(askPath, I('plus', 'sm') + t('新建话题'), 'btn primary')}</div>
-          <div data-discussion-stream data-next-page="6" data-done="${stream.done}" data-order="${esc(filter.order)}" data-tag="${esc(filter.tag)}">
+          <div data-discussion-stream data-next-page="6" data-done="${stream.done}" data-order="${esc(filter.order)}" data-tag="${esc(filter.tag)}" data-kind="${esc(filter.metar_kind || '')}" data-unsolved="${filter.unsolved || ''}">
             ${discussionList(list, !tag)}
-            ${!list.length ? empty(order === 'unanswered' ? t("暂时没有待回答问题") : t("当前筛选没有内容"), t("可以调整筛选，或发起一个新问题。"), external(askPath, t("发起提问"), 'btn primary'), 'chat') : ''}
+            ${!list.length ? empty(order === 'help' ? t('暂时没有待解决求助') : order === 'unanswered' ? t("暂时没有待回答问题") : t("当前筛选没有内容"), t("可以调整筛选，或发起一个新问题。"), external(askPath, t("发起提问"), 'btn primary'), 'chat') : ''}
             <div class="discussion-stream-tail" data-stream-tail${!list.length ? ' hidden' : ''}><span role="status" aria-live="polite"></span><button type="button" class="btn small" hidden>${t('加载更多')}</button></div>
           </div>
         </div>
         <aside class="community-rail" data-discussion-rail aria-label="${t('社区侧栏')}">
           ${!tag ? `<div data-home-ad="side" hidden></div><section data-lobby aria-label="${t('公共聊天室')}"><div class="lobby-gate">${I('chat')}<strong>${t('公共聊天室')}</strong><span>${t('正在加载…')}</span></div></section>` : ''}
           <details data-rail-disclosure open><summary class="rail-mobile-summary">${t('社区推荐')}</summary><div class="rail-disclosure-content">
-          <section class="rail-card"><div class="rail-head"><h2>${t('等你来回答')}</h2></div><div data-rail-content="unanswered" aria-live="polite"><p class="rail-content-state">${t('正在加载…')}</p></div></section>
+          <section class="rail-card"><div class="rail-head"><h2>${link('/latest?order=help', t('待解决求助'))}</h2></div><div data-rail-content="unanswered" aria-live="polite"><p class="rail-content-state">${t('正在加载…')}</p></div></section>
           <details class="rail-card rail-curated"><summary>${t('精选阅读')}</summary><div data-rail-content="featured" aria-live="polite"><p class="rail-content-state">${t('正在加载…')}</p></div></details>
           <section class="rail-card" data-followed-card${currentUser && tagDirectory?.followed?.size ? '' : ' hidden'}>
             <div class="rail-head"><h2>${t('已关注的标签')}</h2><button type="button" class="rail-edit" data-action="toggle-tags" aria-expanded="${tagPanelOpen}" aria-controls="tag-panel">${t(tagPanelOpen ? '完成' : '编辑')}</button></div>
@@ -1099,18 +1191,30 @@
     return `${pageTitle(t('类别与标签'))}${await taxonomy.directory(answer, route().query, config.answerAskPath, getLanguage() === 'en_US')}${footer()}`;
   }
 
-  async function searchPage() {
-    const query = (route().query.get('q') || '').trim();
-    const form = `<form class="prod-search-form" data-form="search"><input type="search" name="q" value="${esc(query)}" maxlength="60" required placeholder="${t("输入问题、模型或接入关键词")}"><button type="submit" class="btn primary">${I('search')}${t("搜索")}</button></form>`;
-    if (!query) return `${pageTitle(t("搜索社区"))}${form}<section class="card">${empty(t("输入一个关键词开始搜索"), t("例如：API、Agent、模型评测、错误处理。"), '', 'search')}</section>${footer()}`;
-    const result = await answer.search(query);
-    const list = Array.isArray(result?.list) ? result.list : [];
-    return `${pageTitle(t("“{query}” 的结果", { query }))}${form}<p class="prod-search-count muted">${esc(t("找到 {count} 条社区内容。", { count: number(result?.count) }))}</p><section class="card">${list.length ? list.map((item) => { const object = item.object || {}; return `<article class="result-row">${badge(item.object_type === 'answer' ? t("回答") : t("问题"), item.object_type === 'answer' ? '' : 'green')}${external(searchHref(item), `<h3>${esc(object.title || t("社区内容"))}</h3>`)}<p>${esc(object.excerpt || t("该结果暂未提供摘要。"))}</p><small class="muted">${publicAuthor(object.user_info, esc(displayName(object.user_info)))} · ${time(object.created_at)}</small></article>`; }).join('') : empty(t("没有找到相关内容"), t("换一个更具体的关键词，或向社区发起新问题。"), external(config.answerAskPath, t("发起提问"), 'btn primary'), 'search')}</section>${footer()}`;
+  async function searchPage(submittedSearch) {
+    const sequence = navigationSequence, identity = identitySequence;
+    await loadPage('search-v2','MetarSearchV2');
+    if (sequence !== navigationSequence || identity !== identitySequence) return '';
+    // The first top-bar submission predates the lazy module. Only remember
+    // explicit submissions, never a pasted link, pagination or history restore.
+    if (submittedSearch) window.MetarSearchV2.remember(submittedSearch);
+    return await window.MetarSearchV2.page(communityOptions()) + footer();
   }
 
-  function knowledgePage() {
-    const articles = knowledge.listArticles();
-    return `${pageTitle(t("知识库"))}<div class="prod-knowledge-grid">${articles.map((article) => `<a class="card prod-knowledge-card" href="${esc(article.href)}"><div>${badge(esc(article.category), 'green')}<h2 class="mt16">${esc(article.title)}</h2><p>${esc(article.description)}</p></div><span class="textlink">${t("阅读文章 ")}${I('arrow', 'sm')}</span></a>`).join('')}</div><section class="card card-pad mt24"><div class="between wrap"><div><h3>${t("找不到需要的接入说明？")}</h3><p class="muted mt8">${t("可以在社区发起提问，与其他成员一起讨论。")}</p></div><div class="flex wrap">${external(config.blogBasePath, t("打开完整知识库 ") + I('external', 'sm'), 'btn primary')}${external(config.answerAskPath, t("向社区提问"), 'btn')}</div></div></section>${footer()}`;
+  async function knowledgePage() {
+    await loadPage('knowledge-v2','MetarKnowledgeV2');
+    return await window.MetarKnowledgeV2.page(communityOptions()) + footer();
+  }
+
+  async function creatorPage() {
+    const {path,query} = route();
+    const personal = path === '/me' || query.get('order') === 'following';
+    await identityReady;
+    if (personal && currentUserState === 'unavailable') return identityUnavailable(currentTitle());
+    if (personal && !currentUser) return loginRequired(currentTitle(),t('请先登录社区账号。'));
+    if (personal && !isActiveUser(currentUser)) return accountUnavailable(currentTitle());
+    await loadPage('creators','MetarCreators');
+    return `<div data-creator-route>${await window.MetarCreators.page(communityOptions())}</div>${footer()}`;
   }
 
   function loginRequired(title, description) {
@@ -1155,7 +1259,7 @@
     const username = currentUser.username;
     const [profile, questions, experience] = await Promise.all([answer.getProfile(username), answer.listPersonalQuestions(username), isActiveUser(currentUser) ? growthView().then(view => view.compact()).catch(() => '') : Promise.resolve('')]);
     const list = Array.isArray(questions?.list) ? questions.list : [];
-    return `<div class="content-grid profile-layout"><div class="stack profile-main"><section class="card prod-user-card"><div class="between wrap">${avatar(profile, 'large')}<div class="profile-header-actions"${isActiveUser(currentUser) ? ' data-profile-checkin' : ''}>${isActiveUser(currentUser) ? `<button type="button" class="btn primary" disabled>${t("正在读取签到状态…")}</button>` : ''}${external(profileHref(username), t("公开主页"), 'btn')}${isActiveUser(currentUser) ? '<small class="profile-checkin-status muted" role="status"></small>' : ''}</div></div><h1 class="mt16">${esc(displayName(profile))}</h1><p class="muted mt8">@${esc(profile.username || username)}${profile.location ? ` · ${esc(profile.location)}` : ''}</p><p class="mt16">${esc(profile.bio || t("这位成员暂未填写个人简介。"))}</p><div class="profile-numbers"><div><strong>${number(questions?.count)}</strong><span>${t("发布问题")}</span></div><div><strong>${number(profile.answer_count)}</strong><span>${t("参与回答")}</span></div><div><strong>${number(profile.rank)}</strong><span>${t("社区声望")}</span></div></div>${currentUser.mail_status === 2 ? `<div class="prod-status error mt16">${I('shield')}<div><strong>${t("邮箱尚未激活")}</strong><p>${t("请先验证邮箱，或在登录页面重新发送激活邮件。")}</p></div></div>` : ''}</section><div data-profile-growth>${experience}</div><section class="card prod-feed"><div class="section-heading"><h2>${t("最近发布")}</h2>${link('/me/replies',t('我回过的帖'),'btn')}</div>${list.length ? list.map((item) => questionRow({ ...item, user_info: profile })).join('') : empty(t("还没有发布问题"), t("从一个具体、可复现的问题开始。"), external(config.answerAskPath, t("发起问题"), 'btn primary'), 'chat')}</section></div><aside class="stack"><section class="card card-pad"><h3>${t("账号快捷入口")}</h3><ul class="mini-list"><li>${link('/me/bookmarks', `<span>${t("我的收藏")}</span>`)}</li><li>${external('/users/notifications/inbox', `<span>${t("通知中心")}</span>`)}</li><li>${link('/settings/binding', `<span>${t("元衡账号绑定")}</span><small>${t("可选")}</small>`)}</li><li>${link('/settings/binding?view=assistant', I('link', 'sm') + t('小衡 Bot 绑定'), 'btn primary assistant-shortcut')}</li><li>${link('/pulse', `<span>${t("Pulse 权益")}</span><small>${t("绑定后")}</small>`)}</li><li>${external('/users/logout', `<span>${t("退出登录")}</span>`)}</li></ul></section></aside></div>${footer()}`;
+    return `<div class="content-grid profile-layout"><div class="stack profile-main"><section class="card prod-user-card"><div class="between wrap">${avatar(profile, 'large')}<div class="profile-header-actions"${isActiveUser(currentUser) ? ' data-profile-checkin' : ''}>${isActiveUser(currentUser) ? `<button type="button" class="btn primary" disabled>${t("正在读取签到状态…")}</button>` : ''}${link('/me?studio=profile',t('创作者空间'),'btn')}${external(profileHref(username), t("公开主页"), 'btn')}${isActiveUser(currentUser) ? '<small class="profile-checkin-status muted" role="status"></small>' : ''}</div></div><h1 class="mt16">${esc(displayName(profile))}</h1><p class="muted mt8">@${esc(profile.username || username)}${profile.location ? ` · ${esc(profile.location)}` : ''}</p><p class="mt16">${esc(profile.bio || t("这位成员暂未填写个人简介。"))}</p><div class="profile-numbers"><div><strong>${number(questions?.count)}</strong><span>${t("发布问题")}</span></div><div><strong>${number(profile.answer_count)}</strong><span>${t("参与回答")}</span></div><div><strong>${number(profile.rank)}</strong><span>${t("社区声望")}</span></div></div>${currentUser.mail_status === 2 ? `<div class="prod-status error mt16">${I('shield')}<div><strong>${t("邮箱尚未激活")}</strong><p>${t("请先验证邮箱，或在登录页面重新发送激活邮件。")}</p></div></div>` : ''}</section><div data-profile-growth>${experience}</div><section class="card prod-feed"><div class="section-heading"><h2>${t("最近发布")}</h2>${link('/me/replies',t('我回过的帖'),'btn')}</div>${list.length ? list.map((item) => questionRow({ ...item, user_info: profile })).join('') : empty(t("还没有发布问题"), t("从一个具体、可复现的问题开始。"), external(config.answerAskPath, t("发起问题"), 'btn primary'), 'chat')}</section></div><aside class="stack"><section class="card card-pad"><h3>${t("账号快捷入口")}</h3><ul class="mini-list"><li>${link('/me/bookmarks', `<span>${t("我的收藏")}</span>`)}</li><li>${external('/users/notifications/inbox', `<span>${t("通知中心")}</span>`)}</li><li>${link('/settings/binding', `<span>${t("元衡账号绑定")}</span><small>${t("可选")}</small>`)}</li><li>${link('/settings/binding?view=assistant', I('link', 'sm') + t('小衡 Bot 绑定'), 'btn primary assistant-shortcut')}</li><li>${link('/pulse', `<span>${t("Pulse 权益")}</span><small>${t("绑定后")}</small>`)}</li><li>${external('/users/logout', `<span>${t("退出登录")}</span>`)}</li></ul></section></aside></div>${footer()}`;
   }
 
   function checkinReceiptText(summary, compact = false) {
@@ -1306,7 +1410,7 @@
     const totalPages = Math.max(1, Math.ceil((Number(result?.count) || 0) / 20));
     const pager = totalPages > 1 ? `<div class="prod-pager">${page > 1 ? link(`/me/bookmarks?page=${page - 1}`, t("上一页"), 'btn small') : ''}<span>${t("第 {page} / {total} 页", { page: number(page), total: number(totalPages) })}</span>${page < totalPages ? link(`/me/bookmarks?page=${page + 1}`, t("下一页"), 'btn small') : ''}</div>` : '';
     const list = Array.isArray(result?.list) ? result.list : [];
-    return `${pageTitle(t("我的收藏"))}<section class="card prod-feed">${list.length ? list.map(questionRow).join('') : empty(t("还没有收藏内容"), t("在讨论页收藏感兴趣的话题，方便以后继续阅读。"), link('/latest', t("浏览问题"), 'btn primary'), 'bookmark')}</section>${pager}${footer()}`;
+    return `${pageTitle(t("我的收藏"))}${link('/me?studio=bookmarks', t('管理收藏夹'), 'btn small')}<section class="card prod-feed">${list.length ? list.map(questionRow).join('') : empty(t("还没有收藏内容"), t("在讨论页收藏感兴趣的话题，方便以后继续阅读。"), link('/latest', t("浏览问题"), 'btn primary'), 'bookmark')}</section>${pager}${footer()}`;
   }
 
   async function bindingPage() {
@@ -1717,7 +1821,7 @@
     return `<section class="card">${empty(t("没有找到这个页面"), t("请检查地址，或返回社区继续浏览。"), link('/latest', '← ' + t("返回发现"), 'page-back'), 'compass')}</section>${footer()}`;
   }
 
-  async function resolveView() {
+  async function resolveView(submittedSearch) {
     const { path } = route();
     if (/^\/(?:me|settings|admin|pulse|chat)(?:\/|$)/.test(path)) await identityReady;
     if (path === '/admin/ads') {
@@ -1765,6 +1869,7 @@
         if (!isActiveUser(currentUser)) return accountUnavailable(title);
         if (path === '/admin/marketplace' && !isCommunityAdministrator(currentUser)) return empty(t('需要管理员权限'), '', link('/marketplace', '← ' + t('返回集市'), 'page-back'), 'shield');
       }
+      featureStyle('marketplace-v2');
       await loadFeatureScript('marketplace', 'MetarMarketplace');
       marketplaceView = new window.MetarMarketplace.View(answer, new AnswerAdapter({answerApiBase:'/answer/admin/api'}));
       return await marketplaceView.page(path, currentUser, route().query);
@@ -1835,6 +1940,7 @@
       if (!chatView || chatView.user !== String(currentUser.id)) chatView = new window.MetarChat.View(answer, new AnswerAdapter({answerApiBase:'/answer/admin/api'}), currentUser);
       return chatView.shell();
     }
+    if (creatorRoute(path,route().query)) return creatorPage();
     if (path === '/latest') return questionsPage();
     if (path === '/topics') return topicsPage();
     if (path === '/admin/taxonomy') {
@@ -1845,7 +1951,7 @@
       return `${pageTitle(title)}${await taxonomy.orderPage(answer)}${taxonomy.adminPage()}${footer()}`;
     }
     if (path === '/knowledge') return knowledgePage();
-    if (path === '/search') return searchPage();
+    if (path === '/search') return searchPage(submittedSearch);
     if (['/me/settings','/me/badges','/me/notifications'].includes(path)) return personalNativePage();
     if (path === '/me') return profilePage();
     if (path === '/me/replies') { await identityReady; return repliedThreadsPage(); }
@@ -2092,7 +2198,35 @@
     document.getElementById('toast-root').append(message);
   }
 
-  async function navigate({restore = null, preservePublicView = false} = {}) {
+  let stopHistoryRestore;
+  // A column or knowledge page starts with a short shell. Restore only while
+  // this navigation is current and never fight the reader's next gesture.
+  function restorePosition(position, sequence, asynchronous) {
+    const apply = () => window.scrollTo({top:position.y, left:position.x, behavior:'instant'});
+    apply();
+    if (!asynchronous || position.y < 1 || !window.ResizeObserver || Math.abs(window.scrollY-position.y) < 2) return;
+    const view = document.getElementById('view');
+    if (!view) return;
+    const control = new AbortController();
+    const observer = new window.ResizeObserver(() => {
+      if (sequence !== navigationSequence || !view.isConnected || control.signal.aborted) return stop();
+      if (document.documentElement.scrollHeight - window.innerHeight + 1 < position.y) return;
+      apply(); stop();
+    });
+    const timer = setTimeout(stop, 12000);
+    function stop() {
+      observer.disconnect(); clearTimeout(timer); control.abort();
+      if (stopHistoryRestore === stop) stopHistoryRestore = undefined;
+    }
+    stopHistoryRestore = stop;
+    for (const event of ['pagehide','wheel','pointerdown','touchstart','keydown']) {
+      window.addEventListener(event, stop, {capture:true,passive:true,signal:control.signal});
+    }
+    observer.observe(view);
+  }
+
+  async function navigate({restore = null, preservePublicView = false, submittedSearch = ''} = {}) {
+    stopHistoryRestore?.();
     discussionStream?.dispose();
     discussionStream = null;
     const destination = nativeDestination(location, config);
@@ -2115,12 +2249,14 @@
     const sequence = ++navigationSequence;
     const key = location.pathname + location.search;
     const session = answer.token();
-    const restorePublic = preservePublicView && shellReady && window.MetarLoading.canRetain(route().path, key, renderedKey, getLanguage(), renderedLanguage, session === renderedSession);
+    const specialView = creatorRoute(route().path,route().query) || route().path === '/knowledge';
+    const restorePublic = !specialView && preservePublicView && shellReady && window.MetarLoading.canRetain(route().path, key, renderedKey, getLanguage(), renderedLanguage, session === renderedSession);
     // bfcache restores the complete stream: do not truncate it to the first 50.
     if (restorePublic && restore && document.querySelector('#view [data-discussion-stream]')) {
       clearTimeout(navigationNoticeTimer);
       pendingListTransition = null;
       document.getElementById('view-refresh-message')?.remove();
+      if (!extensionCleanup) mountCommunityView(document.getElementById('view'));
       mountDiscussionStream(restore);
       void mountLobby();
       if (!tagDirectory) void loadTagDirectory().then(() => {
@@ -2135,7 +2271,10 @@
     clearTimeout(navigationNoticeTimer);
     pendingListTransition = switchingLists ? {sequence, source:renderedKey, target:key} : null;
     document.getElementById('view-refresh-message')?.remove();
-    if (!retain) renderedKey = null;
+    if (!retain) {
+      extensionCleanup?.(); extensionCleanup = undefined;
+      renderedKey = null;
+    }
     clearTimeout(pulseStatusTimer);
     pulseStatusAttempts = 0;
     pulseHasPendingRewards = false;
@@ -2152,7 +2291,7 @@
     } else if (retain) refreshMessage();
     else window.scrollTo({top:0, left:0, behavior:'auto'});
     try {
-      const html = await resolveView();
+      const html = await resolveView(submittedSearch);
       if (sequence !== navigationSequence) return;
       clearTimeout(navigationNoticeTimer);
       pendingListTransition = null;
@@ -2167,6 +2306,7 @@
       if (sequence !== navigationSequence) return;
       clearTimeout(navigationNoticeTimer);
       if (retain && ![401, 403].includes(error?.status)) {
+        mountDiscussionStream(null, renderedKey);
         void mountLobby();
         app.setAttribute('aria-busy', 'false');
         refreshMessage(true, switchingLists);
@@ -2176,7 +2316,7 @@
         renderError(error);
       }
     }
-    if (restore && !retain) window.scrollTo({top:restore.y, left:restore.x, behavior:'auto'});
+    if (restore && !retain && renderedKey === key) restorePosition(restore,sequence,specialView);
   }
 
   function syncThemeControl() {
@@ -2196,9 +2336,10 @@
   }
 
   function initializeIdentity() {
+    window.MetarSearchV2?.clear();
     disposeLobby();
     lobbyDraft = {};
-    tagDirectory = null;
+    tagDirectory = null; tagFollowBusy = false; tagFollowError = '';
     closeTaxonomy(false);
     navigationCatalog = null; navigationCatalogScope = null;
     document.querySelectorAll('[data-taxonomy-inline]').forEach(node => updateTaxonomyInline(node, taxonomy.inlineItems(null, node.dataset.taxonomyInline)));
@@ -2274,8 +2415,14 @@
     const form = event.target.closest('form[data-form="search"]');
     if (!form) return;
     event.preventDefault();
-    const query = new FormData(form).get('q')?.toString().trim() || '';
-    if (query) { answer.clearContentCache(); const destination = `/search?q=${encodeURIComponent(query)}`; if (router.go(destination) || location.pathname + location.search === destination) navigate(); }
+    const data = new FormData(form);
+    const query = data.get('q')?.toString().trim() || '';
+    if (!query) return;
+    answer.clearContentCache();
+    const search = window.MetarSearchV2;
+    const destination = search && form.hasAttribute('data-advanced-search')
+      ? search.href(search.parse(data)) : `/search?q=${encodeURIComponent(query)}`;
+    if (router.go(destination) || location.pathname + location.search === destination) navigate({submittedSearch:query});
   });
 
   document.addEventListener('click', (event) => {
@@ -2301,6 +2448,14 @@
     const action = target?.dataset.action;
     if (!action) return;
     if (action.startsWith('admin-')) { pulseAdmin?.action(action, target); return; }
+    if (action === 'clear-recent') { window.MetarSearchV2?.clear(); target.closest('[data-recent]')?.remove(); return; }
+    if (action === 'retry-followed') {
+      const seq = navigationSequence;
+      target.disabled = true;
+      void loadTagDirectory().then(() => { if (seq === navigationSequence) { tagFollowError = ''; refreshTagPanel(); } })
+        .finally(() => { target.disabled = false; });
+      return;
+    }
     if (action === 'toggle-tags') { event.preventDefault(); toggleTagPanel(); return; }
     if (action === 'skip') {
       event.preventDefault();

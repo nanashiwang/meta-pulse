@@ -1,3 +1,9 @@
+import { installCreatorNative } from './creator-native.js';
+import { EditorView } from '@codemirror/view';
+import { installAssistantNative } from './assistant-native.js';
+import './assistant-native.css';
+import './intent-native.js';
+import './intent-native.css';
 import { installAdminUserScroll } from './admin-user-scroll.js';
 installAdminUserScroll();
 import { installAwardTitles } from './award-titles.js';
@@ -10,7 +16,6 @@ import './account-switch.js';
 import { installTopicPolls } from './topic-polls.js';
 import './topic-polls.css';
 import { installReadingProgress } from './reading-progress.js';
-installReadingProgress();
 import { installNativeFavicon } from './native-favicon';
 import './analytics-client.js';
 import ImageImportEditor from './image-import-editor';
@@ -37,6 +42,30 @@ import './theme-tokens.css';
 import './native-shell.css';
 import './back-button.css';
 import { installAccountMenu } from './account-menu';
+
+installReadingProgress(window, {
+  getUserId: () => loggedUserInfoStore.getState().user?.id,
+  subscribeUser: (handler: () => void) => loggedUserInfoStore.subscribe(handler),
+});
+
+installCreatorNative({
+  getUser: () => loggedUserInfoStore.getState().user,
+  getLanguage: () => i18n.language,
+  subscribeUser: (handler: () => void) => loggedUserInfoStore.subscribe(handler),
+  onLanguageChanged: (handler: () => void) => {
+    i18n.on('languageChanged', handler);
+    return () => i18n.off('languageChanged', handler);
+  },
+});
+
+installAssistantNative({
+  getLanguage: () => i18n.language,
+  findEditor: (node: HTMLElement) => EditorView.findFromDOM(node),
+  onLanguageChanged: (handler: () => void) => {
+    i18n.on('languageChanged', handler);
+    return () => i18n.off('languageChanged', handler);
+  },
+});
 
 installRanking({
   getUser: () => loggedUserInfoStore.getState().user,

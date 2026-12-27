@@ -27,24 +27,34 @@ var numericHostTail = regexp.MustCompile(`^(?:[0-9]+|0x[0-9a-f]+)$`)
 
 // Entry contains only discovery/run metadata; post bodies stay in Answer.
 type Entry struct {
-	DisplayMode    string `json:"display_mode,omitempty"`
-	CoverURL       string `json:"cover_url,omitempty"`
-	QuestionID     string `json:"question_id"`
-	Kind           string `json:"kind"`
-	Summary        string `json:"summary"`
-	UseCase        string `json:"use_case"`
-	GitHubURL      string `json:"github_url"`
-	DemoURL        string `json:"demo_url"`
-	Relation       string `json:"relation"`
-	OriginalAuthor string `json:"original_author"`
-	License        string `json:"license"`
-	TechStack      string `json:"tech_stack"`
-	Pricing        string `json:"pricing"`
-	DataNote       string `json:"data_note"`
-	AccessNote     string `json:"access_note"`
-	EmbedRequested bool   `json:"embed_requested"`
-	SourceIdeaID   string `json:"source_idea_id"`
-	IdeaStage      string `json:"idea_stage"`
+	// Keep optional fields absent from legacy serialized commands: their
+	// normalized JSON is also the fingerprint of an outstanding receipt.
+	WorkType         string `json:"work_type,omitempty"`
+	Topic            string `json:"topic,omitempty"`
+	ReleaseVersion   string `json:"release_version,omitempty"`
+	Changelog        string `json:"changelog,omitempty"`
+	Rights           string `json:"rights,omitempty"`
+	RightsNote       string `json:"rights_note,omitempty"`
+	ContentConfirmed bool   `json:"content_confirmed,omitempty"`
+	DiscussionID     string `json:"discussion_id,omitempty"`
+	DisplayMode      string `json:"display_mode,omitempty"`
+	CoverURL         string `json:"cover_url,omitempty"`
+	QuestionID       string `json:"question_id"`
+	Kind             string `json:"kind"`
+	Summary          string `json:"summary"`
+	UseCase          string `json:"use_case"`
+	GitHubURL        string `json:"github_url"`
+	DemoURL          string `json:"demo_url"`
+	Relation         string `json:"relation"`
+	OriginalAuthor   string `json:"original_author"`
+	License          string `json:"license"`
+	TechStack        string `json:"tech_stack"`
+	Pricing          string `json:"pricing"`
+	DataNote         string `json:"data_note"`
+	AccessNote       string `json:"access_note"`
+	EmbedRequested   bool   `json:"embed_requested"`
+	SourceIdeaID     string `json:"source_idea_id"`
+	IdeaStage        string `json:"idea_stage"`
 }
 
 type Author struct {
@@ -54,43 +64,79 @@ type Author struct {
 }
 
 type Item struct {
-	ID           string `json:"id"`
-	Entry        Entry  `json:"entry"`
-	Title        string `json:"title"`
-	Author       Author `json:"author"`
-	AnswerCount  int    `json:"answer_count"`
-	ViewCount    int    `json:"view_count"`
-	Status       string `json:"status"`
-	Version      int64  `json:"version"`
-	ReviewNote   string `json:"review_note,omitempty"`
-	EmbedAllowed bool   `json:"embed_allowed"`
-	DemoStatus   string `json:"demo_status"`
-	Featured     bool   `json:"featured"`
-	HasPublished bool   `json:"has_published"`
-	CreatedAt    int64  `json:"created_at"`
-	UpdatedAt    int64  `json:"updated_at"`
-	PublishedAt  int64  `json:"published_at"`
+	LiveEntry    *Entry       `json:"live_entry,omitempty"`  // private review and maintenance only
+	Interaction  *Interaction `json:"interaction,omitempty"` // private command receipt only
+	ID           string       `json:"id"`
+	Entry        Entry        `json:"entry"`
+	Title        string       `json:"title"`
+	Author       Author       `json:"author"`
+	AnswerCount  int          `json:"answer_count"`
+	ViewCount    int          `json:"view_count"`
+	Status       string       `json:"status"`
+	Version      int64        `json:"version"`
+	ReviewNote   string       `json:"review_note,omitempty"`
+	EmbedAllowed bool         `json:"embed_allowed"`
+	DemoStatus   string       `json:"demo_status"`
+	Featured     bool         `json:"featured"`
+	HasPublished bool         `json:"has_published"`
+	CreatedAt    int64        `json:"created_at"`
+	UpdatedAt    int64        `json:"updated_at"`
+	PublishedAt  int64        `json:"published_at"`
+}
+
+type Release struct {
+	Version     string `json:"version"`
+	Changelog   string `json:"changelog"`
+	PublishedAt int64  `json:"published_at"`
+}
+
+type Discussion struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	AnswerCount int    `json:"answer_count"`
+}
+
+type Interaction struct {
+	Following   bool   `json:"following"`
+	Feedback    string `json:"feedback"`
+	CanFeedback bool   `json:"can_feedback"`
+}
+
+type Counts struct {
+	Followers  int `json:"followers"`
+	Useful     int `json:"useful"`
+	Suggestion int `json:"suggestion"`
+	Issue      int `json:"issue"`
 }
 
 type Detail struct {
-	Item     Item   `json:"item"`
-	Source   *Item  `json:"source,omitempty"`
-	Projects []Item `json:"projects"`
+	Releases   []Release   `json:"releases"`
+	Discussion *Discussion `json:"discussion,omitempty"`
+	Counts     Counts      `json:"counts"`
+	Item       Item        `json:"item"`
+	Source     *Item       `json:"source,omitempty"`
+	Projects   []Item      `json:"projects"`
 }
 
 type Command struct {
-	Op           string `json:"op"`
-	ID           string `json:"id"`
-	Version      int64  `json:"version"`
-	Entry        Entry  `json:"entry"`
-	Decision     string `json:"decision"`
-	Reason       string `json:"reason"`
-	EmbedAllowed bool   `json:"embed_allowed"`
-	DemoStatus   string `json:"demo_status"`
-	Featured     bool   `json:"featured"`
+	ReviewConfirmed bool   `json:"review_confirmed,omitempty"`
+	Feedback        string `json:"feedback,omitempty"`
+	Op              string `json:"op"`
+	ID              string `json:"id"`
+	Version         int64  `json:"version"`
+	Entry           Entry  `json:"entry"`
+	Decision        string `json:"decision"`
+	Reason          string `json:"reason"`
+	EmbedAllowed    bool   `json:"embed_allowed"`
+	DemoStatus      string `json:"demo_status"`
+	Featured        bool   `json:"featured"`
 }
 
 type Query struct {
+	Creator    string
+	Topic      string
+	WorkType   string
+	ID         string
 	Kind       string
 	Text       string
 	UseCase    string
@@ -115,6 +161,25 @@ func ValidStatus(v string) bool {
 }
 func validUseCase(v string) bool {
 	return v == "productivity" || v == "content" || v == "development" || v == "education" || v == "experiment" || v == "other"
+}
+
+// Answer permits interior spaces in usernames. Names are exact values, not LIKE patterns.
+var creatorPattern = regexp.MustCompile(`^[\p{L}\p{N}_. -]{1,50}$`)
+var releasePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$`)
+
+func validWorkType(v string) bool {
+	switch v {
+	case "tool", "visual", "animation", "game", "workflow", "prompt", "model_practice", "other":
+		return true
+	}
+	return false
+}
+func validTopic(v string) bool {
+	switch v {
+	case "build", "art", "play", "automation", "learning", "research":
+		return true
+	}
+	return false
 }
 func validStage(v string) bool {
 	return v == "feedback" || v == "building" || v == "launched" || v == "paused"
@@ -200,7 +265,7 @@ func ValidateEntry(v Entry, submitting bool) (Entry, error) {
 	fields := []struct {
 		p   *string
 		max int
-	}{{&v.Summary, 280}, {&v.OriginalAuthor, 120}, {&v.License, 64}, {&v.TechStack, 255}, {&v.DataNote, 500}, {&v.AccessNote, 300}}
+	}{{&v.Summary, 280}, {&v.OriginalAuthor, 120}, {&v.License, 64}, {&v.TechStack, 255}, {&v.DataNote, 500}, {&v.AccessNote, 300}, {&v.RightsNote, 300}, {&v.ReleaseVersion, 40}, {&v.Changelog, 1000}}
 	for _, f := range fields {
 		*f.p = strings.TrimSpace(*f.p)
 		if !utf8.ValidString(*f.p) || utf8.RuneCountInString(*f.p) > f.max {
@@ -223,7 +288,9 @@ func ValidateEntry(v Entry, submitting bool) (Entry, error) {
 		return Entry{}, ErrInvalid
 	}
 	v.CoverURL, err = normalizeCover(v.CoverURL)
-	if err != nil || (v.DisplayMode == "" && v.CoverURL != "") || (v.DisplayMode == "play" && submitting && (v.CoverURL == "" || v.DemoURL == "")) {
+	if err != nil || (v.DisplayMode == "" && v.WorkType == "" && v.CoverURL != "") ||
+		(v.DisplayMode == "play" && submitting && (v.CoverURL == "" || v.DemoURL == "")) ||
+		(v.WorkType != "" && v.CoverURL == tokenFarmCover && (v.DisplayMode != "play" || v.DemoURL != TokenFarmURL)) {
 		return Entry{}, ErrInvalid
 	}
 	if !(v.DisplayMode == "play" && v.DemoURL == TokenFarmURL) {
@@ -241,8 +308,13 @@ func ValidateEntry(v Entry, submitting bool) (Entry, error) {
 	if v.SourceIdeaID != "" && (!validID(v.SourceIdeaID) || v.Kind != "project") {
 		return Entry{}, ErrInvalid
 	}
+	if err := validateWork(v, submitting); err != nil {
+		return Entry{}, err
+	}
 	if v.Kind == "project" {
-		if submitting && v.GitHubURL == "" && v.DemoURL == "" {
+		// Text and media may live entirely in the Answer post. The old link
+		// contract still applies to untyped projects and runnable tools/games.
+		if submitting && (v.WorkType == "" || v.WorkType == "tool" || v.WorkType == "game") && v.GitHubURL == "" && v.DemoURL == "" {
 			return Entry{}, ErrInvalid
 		}
 		if v.Pricing != "" && v.Pricing != "free" && v.Pricing != "freemium" && v.Pricing != "paid" {
@@ -262,8 +334,37 @@ func ValidateEntry(v Entry, submitting bool) (Entry, error) {
 	}
 	return v, nil
 }
+func validateWork(e Entry, submit bool) error {
+	if e.WorkType == "" {
+		if e.Topic != "" || e.ReleaseVersion != "" || e.Changelog != "" || e.DiscussionID != "" || e.Rights != "" || e.RightsNote != "" || e.ContentConfirmed {
+			return ErrInvalid
+		}
+		return nil
+	}
+	if e.Kind != "project" || !validWorkType(e.WorkType) || (e.Topic != "" && !validTopic(e.Topic)) ||
+		(e.DiscussionID != "" && (!validID(e.DiscussionID) || e.DiscussionID == e.QuestionID)) ||
+		(e.ReleaseVersion != "" && !releasePattern.MatchString(e.ReleaseVersion)) {
+		return ErrInvalid
+	}
+	if e.Rights != "" && !((e.Rights == "original" && e.Relation == "self") || (e.Rights == "authorized" && e.Relation == "recommendation")) {
+		return ErrInvalid
+	}
+	if submit && (e.Rights == "" || !e.ContentConfirmed || (e.Rights == "authorized" && e.RightsNote == "") || e.ReleaseVersion == "" || e.Changelog == "") {
+		return ErrInvalid
+	}
+	return nil
+}
+
 func (q Query) Validate(admin bool) error {
-	if q.Page < 1 || q.Page > 1000 || utf8.RuneCountInString(q.Text) > 80 || (q.Kind != "" && q.Kind != "project" && q.Kind != "idea") || (q.UseCase != "" && !validUseCase(q.UseCase)) || (q.Capability != "" && q.Capability != "demo" && q.Capability != "github") || (q.Order != "" && q.Order != "newest" && q.Order != "featured") || (q.Status != "" && (!admin || !ValidStatus(q.Status))) {
+	if (q.Creator != "" && (strings.TrimSpace(q.Creator) != q.Creator || !creatorPattern.MatchString(q.Creator))) ||
+		(q.ID != "" && !validID(q.ID)) || (q.WorkType != "" && !validWorkType(q.WorkType)) ||
+		(q.Topic != "" && !validTopic(q.Topic)) || (q.Kind == "idea" && (q.WorkType != "" || q.Topic != "" || q.Creator != "")) {
+		return ErrInvalid
+	}
+	if q.Page < 1 || q.Page > 1000 || utf8.RuneCountInString(q.Text) > 80 ||
+		(q.Kind != "" && q.Kind != "project" && q.Kind != "idea") || (q.UseCase != "" && !validUseCase(q.UseCase)) ||
+		(q.Capability != "" && q.Capability != "demo" && q.Capability != "github") ||
+		(q.Order != "" && q.Order != "newest" && q.Order != "featured") || (q.Status != "" && (!admin || !ValidStatus(q.Status))) {
 		return ErrInvalid
 	}
 	return nil
