@@ -4,11 +4,11 @@ Status: implemented
 
 ## Problem
 
-main 推送运行八项 CI，随后标签发布再次运行同一套检查，增加资源与排队成本。独立标签仍须有完整验证，不能只删除 Release verify。
+main 推送运行完整 CI，随后标签发布再次运行同一套检查，增加资源与排队成本。独立标签仍须有完整验证，不能只删除 Release verify。
 
 ## Decision
 
-复用本仓库 ci.yml、main push、完整相同 SHA 的最新运行成功结果。正在运行时最多等待三十分钟，暂不可见时等待一分钟；缺失、失败、超时、API 异常均回退已有 workflow_call。preflight 始终检查标签元数据，publish 仅在 preflight 成功且复用成功或补跑成功时运行。仅查询任务获得 actions:read；发布写权限仍限于 publish。
+复用本仓库 ci.yml、main push、完整相同 SHA 的最新运行成功结果。正在运行时最多等待三十分钟，暂不可见时等待一分钟；缺失、失败、超时、API 异常均回退已有 workflow_call。preflight 始终检查标签元数据，publish 仅在 preflight 成功且复用成功或补跑成功时运行。仅查询任务获得 actions:read；发布写权限仍限于 publish。[上线前分支](../bug-fix/2026-12-27-rollout-runtime-revision.md)也能独立执行 CI 和笔记校验，但既不触发 Release，也不能替代 main 的同提交成功记录。
 
 ## Existing capabilities and note audit
 

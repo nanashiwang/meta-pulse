@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-复用现有 Dockerfile 和部署前构建顺序，按服务选择只读补丁及独立摘要。先核对输入并应用补丁，再验证最终程序，失败不得切换。公共构建无需外部文件。
+复用现有 Dockerfile 和部署前构建顺序，按服务选择只读补丁及独立摘要。先核对输入并应用补丁，再验证最终程序，失败不得切换。公共构建无需外部文件。额外注册的功能避开已承诺兼容的路由上下文，[合成补丁](../../../../deploy/test-site-patch.sh)在真实插件源文件上检查两组入口，私有输入仅在本地核对。构建未完成时按[运行版本恢复](../bug-fix/2026-12-27-rollout-runtime-revision.md)处理。
 
 ## Alternatives considered
 

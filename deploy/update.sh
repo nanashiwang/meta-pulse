@@ -21,7 +21,7 @@ usage() {
   cat <<'USAGE'
 用法：deploy/update.sh [选项]
 
-默认先检查远程分支；提交相同则直接退出，有更新才备份、快进、构建、迁移、重启服务。
+默认核对远端提交和运行镜像；确认落后时最多自动补建一次，无法确认或重试失败需人工核对。
 .env 只读校验，不会初始化或轮换凭据；缺失配置时停止。脚本使用 Git 锁避免并发更新。
 
 选项：
@@ -149,7 +149,7 @@ if (( SKIP_WORKER == 0 )); then
 fi
 validate_intel_environment
 
-# Also maintain cache on same-commit polling; no backup/build is needed then.
+# Maintain the cache even when a verified, current installation needs no work.
 python3 "$SCRIPT_DIR/build-cache.py" "$REPO_ROOT"
 
 CURRENT_BRANCH="$(git -C "$REPO_ROOT" symbolic-ref --quiet --short HEAD || true)"
@@ -183,12 +183,88 @@ else
   if [[ "$CURRENT_BRANCH" != "$REF" ]] && git -C "$REPO_ROOT" show-ref --verify --quiet "refs/heads/$REF"; then
     git -C "$REPO_ROOT" merge-base --is-ancestor "refs/heads/$REF" "$TARGET_COMMIT" || die "目标本地分支超前或分叉，不能快进到远程分支"
   fi
-  if [[ "$OLD_COMMIT" == "$TARGET_COMMIT" && "$CURRENT_BRANCH" == "$REF" ]] && (( FORCE == 0 )); then
-    log "当前代码已是最新版本：${OLD_COMMIT:0:7}（origin/${REF}），跳过备份和部署。"
-    log "如需重试失败部署或应用配置变更，请执行 metar update --force（并保留原有选项）。"
-    exit 0
-  fi
 fi
+
+# A successful fetch/merge says nothing about the live containers. Use the same
+# Compose project and selected services as the rollout, never mutable image tags.
+services_to_start=(pulse-api)
+(( SKIP_WORKER == 0 )) && services_to_start+=(pulse-worker)
+(( SKIP_FORUM == 0 )) && services_to_start+=(forum)
+check_revisions() {
+  local phase="$1" service container revision version
+  for service in "${services_to_start[@]}"; do
+    container="$(compose ps -q "$service")" || die "无法查询 $service 运行容器"
+    [[ -n "$container" && "$container" != *$'\n'* ]] || die "$service 未运行或有多个实例，请人工核对"
+    revision="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$container")" \
+      || die "无法读取 $service 版本"
+    if [[ "$phase" == installed ]]; then
+      [[ "$revision" == "$TARGET_COMMIT" ]] || die "$service 实际镜像与目标提交不一致"
+      if [[ -n "$RELEASE_TAG" ]]; then
+        version="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$container")" \
+          || die "无法读取 $service 发布版本"
+        [[ "$version" == "${RELEASE_TAG#v}" ]] || die "$service 实际镜像与发布版本不一致"
+      fi
+    elif [[ "$revision" != "$OLD_COMMIT" ]]; then
+      # Do not silently downgrade an unrelated image or restart a stopped site.
+      [[ ${#revision} == ${#OLD_COMMIT} && "$revision" =~ ^[0-9a-f]+$ ]] &&
+        [[ "$(git -C "$REPO_ROOT" cat-file -t "$revision" 2>/dev/null)" == commit ]] &&
+        git -C "$REPO_ROOT" merge-base --is-ancestor "$revision" "$OLD_COMMIT" \
+        || die "$service 运行版本未知或不是当前代码的祖先，请核对后显式重试"
+      warn "$service 仍运行旧提交 ${revision:0:12}，当前源码 ${OLD_COMMIT:0:12}"
+      STALE=1
+    fi
+  done
+}
+
+# Keep one small, atomic checkpoint under the existing checkout lock. It is not
+# a success receipt: every no-op still reads the actual serving revisions.
+ROLLOUT_FILE="$GIT_DIR/meta-pulse-rollout"
+record_rollout() {
+  local temporary
+  temporary="$(mktemp "$GIT_DIR/meta-pulse-rollout.XXXXXXXX")"
+  printf '%s %s\n' "$TARGET_COMMIT" "$1" >"$temporary"
+  mv -fT -- "$temporary" "$ROLLOUT_FILE"
+}
+previous=''
+if [[ -e "$ROLLOUT_FILE" || -L "$ROLLOUT_FILE" ]]; then
+  [[ -f "$ROLLOUT_FILE" && ! -L "$ROLLOUT_FILE" ]] || die '更新状态不是普通文件'
+  previous="$(cat "$ROLLOUT_FILE")"
+  state_pattern="^[0-9a-f]{${#TARGET_COMMIT}} (pending|retry|manual|partial)$"
+  [[ "$previous" =~ $state_pattern ]] || die '更新状态损坏，请人工核对'
+fi
+
+STALE=0
+FULL_REFRESH=0
+attempt=pending
+if [[ -n "$RELEASE_TAG" ]] || (( FORCE == 1 )); then
+  FULL_REFRESH=1
+  attempt=manual
+else
+  check_revisions before
+  if [[ "$CURRENT_BRANCH" == "$REF" && "$OLD_COMMIT" == "$TARGET_COMMIT" ]]; then
+    case "$previous" in
+      "$TARGET_COMMIT retry"|"$TARGET_COMMIT manual")
+        die '上次补建或显式更新未完成，停止自动重试。请核对后执行 metar update --force' ;;
+      "$TARGET_COMMIT partial")
+        if (( STALE == 1 )); then die '上次为局部更新，不能自动扩大范围，请核对后显式更新'; fi ;;
+      "$TARGET_COMMIT pending")
+        if (( STALE == 0 )); then die '镜像版本一致但上次验收未完成，请核对后显式重试'; fi ;;
+    esac
+    if (( STALE == 0 )); then
+      log "当前代码已是最新版本：${OLD_COMMIT:0:7}（origin/${REF}），所选运行镜像版本一致，跳过备份和部署。"
+      exit 0
+    fi
+    (( SKIP_WORKER == 0 && SKIP_FORUM == 0 && NO_BUILD == 0 )) || die '运行版本落后，局部更新不自动补建'
+    attempt=retry
+    warn '源码已快进但运行版本落后，将按原流程补建一次并重新验收'
+  fi
+  # The delta from the failed checkout may omit frontend or gateway changes.
+  if (( STALE == 1 )) || [[ -n "$previous" ]]; then FULL_REFRESH=1; fi
+fi
+if (( SKIP_WORKER || SKIP_FORUM || NO_BUILD )); then attempt=manual; fi
+# Spend the retry before creating another backup. A failed retry must not fill
+# the volume even if it fails while dumping the database.
+if [[ "$attempt" == retry ]]; then record_rollout retry; fi
 
 BACKUP_NAME="$(date -u +%Y%m%dT%H%M%SZ)-$OLD_COMMIT-$$"
 BACKUP_DIR="$REPO_ROOT/.data/deploy-backups/$BACKUP_NAME"
@@ -248,6 +324,8 @@ if intel_enabled; then
   fi
 fi
 
+# A failure during preflight or backup has not advanced the checkout yet.
+if [[ "$attempt" != retry ]]; then record_rollout "$attempt"; fi
 if [[ -z "$RELEASE_TAG" && "$CURRENT_BRANCH" != "$REF" ]]; then
   if git -C "$REPO_ROOT" show-ref --verify --quiet "refs/heads/$REF"; then
     git -C "$REPO_ROOT" checkout "$REF"
@@ -265,13 +343,14 @@ GATEWAY_ENABLED=0
 BLOG_CHANGED=0
 COMMUNITY_CHANGED=0
 GATEWAY_CONFIG_CHANGED=0
-if compose config --services | grep -Fx gateway >/dev/null; then
-  GATEWAY_ENABLED=1
-fi
-if ! git -C "$REPO_ROOT" diff --quiet "$OLD_COMMIT" HEAD -- sites/blog; then
+configured_services="$(compose config --services)"
+if grep -Fxq gateway <<<"$configured_services"; then GATEWAY_ENABLED=1; fi
+if ! git -C "$REPO_ROOT" diff --quiet "$OLD_COMMIT" HEAD -- sites/blog deploy/build-blog.sh; then
   BLOG_CHANGED=1
 fi
-if ! git -C "$REPO_ROOT" diff --quiet "$OLD_COMMIT" HEAD -- metar-frontend/production metar-frontend/src/styles.css deploy/build-community.sh; then
+if ! git -C "$REPO_ROOT" diff --quiet "$OLD_COMMIT" HEAD -- metar-frontend/production metar-frontend/src/styles.css \
+    metar-frontend/shared deploy/build-community.sh 'services/forum-plugin/user-center-pulse/*.js' \
+    'services/forum-plugin/user-center-pulse/*.css'; then
   COMMUNITY_CHANGED=1
 fi
 # 网关直接挂载 Nginx 文件。Git 快进可能替换源文件 inode，已有容器会继续
@@ -279,19 +358,16 @@ fi
 if ! git -C "$REPO_ROOT" diff --quiet "$OLD_COMMIT" HEAD -- deploy/nginx/meta-pulse.conf; then
   GATEWAY_CONFIG_CHANGED=1
 fi
-if [[ -n "$RELEASE_TAG" ]]; then
-  # Reinstalling a tag also refreshes host-local static builds.
+if (( FULL_REFRESH == 1 )); then
+  # Covers a missed blog replacement, stale METAR shell and gateway bind mounts.
   BLOG_CHANGED=1
   COMMUNITY_CHANGED=1
 fi
 # Check the built artifacts before touching either live static files or services.
 if (( NO_BUILD == 0 )); then
   python3 "$SCRIPT_DIR/build-cache.py" --check-only "$REPO_ROOT"
-  build_services=(pulse-api)
-  (( SKIP_WORKER == 0 )) && build_services+=(pulse-worker)
-  (( SKIP_FORUM == 0 )) && build_services+=(forum)
-  log "构建服务镜像：${build_services[*]}"
-  compose build "${build_services[@]}"
+  log "构建服务镜像：${services_to_start[*]}"
+  compose build "${services_to_start[@]}"
 fi
 validate_site candidate
 
@@ -328,9 +404,6 @@ compose run --rm --no-deps --entrypoint meta-pulse-tool pulse-api migrate-up
 log "发布签到及抽奖升级规则（保留已发券的有效期）"
 compose run --rm --no-deps --entrypoint meta-pulse-tool pulse-api apply-checkin-reward-policy
 
-services_to_start=(pulse-api)
-(( SKIP_WORKER == 0 )) && services_to_start+=(pulse-worker)
-(( SKIP_FORUM == 0 )) && services_to_start+=(forum)
 log "重建服务：${services_to_start[*]}"
 compose up -d "${services_to_start[@]}"
 wait_for_service pulse-api 180
@@ -359,6 +432,14 @@ if (( GATEWAY_ENABLED == 1 )); then
   compose exec -T gateway test -s /var/www/blog/metar/index.html
   compose exec -T --user nginx gateway test -r /var/www/blog/metar/index.html
   compose exec -T --user nginx gateway test -r /var/www/blog/metar/assets/app.js
+  # Checking existence alone accepts a bind mount still serving an old build.
+  if (( NO_BUILD == 0 && (BLOG_CHANGED == 1 || COMMUNITY_CHANGED == 1) )); then
+    for file in index.html assets/app.js; do
+      local_hash="$(sha256sum <"$REPO_ROOT/sites/blog/docs/.vitepress/dist/metar/$file")"
+      served_hash="$(compose exec -T --user nginx gateway sha256sum "/var/www/blog/metar/$file")"
+      [[ "${local_hash%% *}" == "${served_hash%% *}" ]] || die '网关读取的社区静态版本与本次构建不一致'
+    done
+  fi
   compose exec -T gateway nginx -t
   compose exec -T gateway nginx -s reload
 fi
@@ -393,14 +474,8 @@ fi
 
 if ! rollout_dnsprobe; then warn "DNS 探测服务更新失败，论坛与 Pulse 不受影响"; fi
 
+check_revisions installed
 if [[ -n "$RELEASE_TAG" ]]; then
-  for service in pulse-api pulse-worker forum; do
-    container="$(compose ps -q "$service")"
-    [[ -n "$container" ]] || die "$service 容器不存在"
-    actual_revision="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$container")"
-    actual_version="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$container")"
-    [[ "$actual_revision" == "$TARGET_COMMIT" && "$actual_version" == "${RELEASE_TAG#v}" ]] || die "$service 实际镜像与发布版本不一致"
-  done
   printf '%s\n%s\n' "$RELEASE_TAG" "$TARGET_COMMIT" >"$BACKUP_DIR/deployed-release.txt"
   chmod 600 "$BACKUP_DIR/deployed-release.txt"
   cp "$BACKUP_DIR/deployed-release.txt" "$REPO_ROOT/.data/deployed-release.txt"
@@ -414,6 +489,11 @@ if (( ACCEPT_INGEST == 1 )); then
 fi
 
 # No success marker or deletion until every requested acceptance step has passed.
+if (( SKIP_WORKER || SKIP_FORUM || NO_BUILD )); then
+  record_rollout partial
+else
+  rm -f -- "$ROLLOUT_FILE"
+fi
 trap - ERR
 log "更新及验收完成：$(git -C "$REPO_ROOT" rev-parse --short HEAD)"
 case "$INTEL_RESULT" in

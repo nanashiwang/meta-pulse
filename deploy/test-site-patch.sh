@@ -47,4 +47,37 @@ reject require bin MissingFeature
 sed '/^Verify:/d' input >no-checks
 pin no-checks
 reject verify bin no-checks
+# A synthetic site built against the existing public route groups must still
+# apply to the real plugin. Never load or copy an actual site's extension in CI.
+file=user-center-pulse/pulse_user_center.go
+mkdir -p user-center-pulse
+sed 's/\r$//' "$(dirname "$hook")/../services/forum-plugin/$file" >"$file"
+tab=$'\t'
+cat >route-input <<PATCH
+Verify: FixtureOnly
+
+diff --git a/user-center-pulse/pulse_user_center.go b/user-center-pulse/pulse_user_center.go
+--- a/user-center-pulse/pulse_user_center.go
++++ b/user-center-pulse/pulse_user_center.go
+@@ -361,4 +361,5 @@
+ ${tab}uc.registerPublicExperience(r)
+ ${tab}uc.registerAwards(r, nil, false, plugin.SiteURL)
+ ${tab}uc.registerPolls(r, nil, plugin.SiteURL)
++${tab}// FixtureOnly: public
+ ${tab}uc.registerMarketplacePublic(r)
+@@ -377,5 +378,6 @@
+ ${tab}uc.registerAwards(r, answerSessionUserID, false, plugin.SiteURL)
+ ${tab}uc.registerEvents(r, answerSessionUserID, false, plugin.SiteURL)
+ ${tab}uc.registerImageImport(r, answerSessionUserID, plugin.SiteURL)
++${tab}// FixtureOnly: member
+ ${tab}uc.registerMarketplaceUser(r, answerSessionUserID, plugin.SiteURL)
+ }
+PATCH
+pin route-input
+sh "$hook" apply - route-input
+[[ "$(grep -c 'FixtureOnly:' "$file")" == 2 ]]
+for feature in Creators Spotlight; do
+  grep -Fq "uc.register$feature(r, nil, plugin.SiteURL)" "$file"
+  grep -Fq "uc.register$feature(r, answerSessionUserID, plugin.SiteURL)" "$file"
+done
 printf 'Site patch checks passed\n'

@@ -136,6 +136,30 @@ class ProductionBuildTest(unittest.TestCase):
             for name in ('app.js', 'intents.js', 'home-v2.js', 'adapters.js', 'app.css'):
                 self.assertIn(name + '?v=' + hashlib.sha256((dist / 'assets' / name).read_bytes()).hexdigest()[:16], index)
 
+    def test_rollout_rejects_stale_entry_and_missing_or_changed_lazy_resources(self):
+        sys.path.insert(0, str(ROOT))
+        try:
+            from build import verify_build
+        finally:
+            sys.path.pop(0)
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp) / 'site'
+            subprocess.run([sys.executable, str(ROOT / 'build.py'), '--output', str(site), '--verify'], check=True)
+            for name in ('index.html', 'seo/knowledge.html', 'shell.html', 'assets/creators.js', 'assets/knowledge-v2.css'):
+                with self.subTest(file=name):
+                    target = site / name
+                    original = target.read_bytes()
+                    if name.endswith('.html'):
+                        target.write_bytes(original.replace(b'app.js?v=', b'app.js?v=stale-'))
+                    elif name.endswith('.css'):
+                        target.unlink()
+                    else:
+                        target.write_bytes(original + b'// stale')
+                    with self.assertRaises(ValueError):
+                        verify_build(site)
+                    target.write_bytes(original)
+            verify_build(site)
+
     def test_javascript_syntax(self):
         subprocess.run(["node", "--check", str(ROOT / "src/loading.js")], check=True)
         subprocess.run(["node", "--check", str(ROOT / "src/i18n.js")], check=True)

@@ -6,6 +6,7 @@ import argparse
 import base64
 import hashlib
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -30,6 +31,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
     parser.add_argument("--config", type=Path, default=ROOT / "config.production.json")
+    parser.add_argument("--verify", action="store_true", help="Check shipped entry points and lazy assets")
     return parser.parse_args()
 
 
@@ -50,7 +52,32 @@ def load_config(path: Path) -> dict:
     return config
 
 
-def build(output: Path, config_path: Path) -> None:
+def verify_build(output: Path) -> None:
+    """Verify the public files from disk, including scripts loaded after navigation."""
+    assets = output / "assets"
+    script = (assets / "app.js").read_bytes()
+    manifest = re.search(rb"const assetVersions = (\{[^;]+\});", script)
+    if manifest is None:
+        raise ValueError("missing community asset manifest")
+    versions = json.loads(manifest.group(1))
+    files = {p.name for p in assets.iterdir() if p.suffix in (".js", ".css")}
+    if not versions or files != set(versions) | {"app.js"}:
+        raise ValueError("incomplete community assets")
+    for name, expected in versions.items():
+        data = (assets / name).read_bytes()
+        if not data or hashlib.sha256(data).hexdigest()[:16] != expected:
+            raise ValueError("community asset digest mismatch")
+    versions["app.js"] = hashlib.sha256(script).hexdigest()[:16]
+    for entry in [output / "index.html", output / "shell.html", *sorted((output / "seo").glob("*.html"))]:
+        page = entry.read_text(encoding="utf-8")
+        links = re.findall(r'\b(?:href|src)="/metar-assets/([^"?]+\.(?:js|css))(?:\?v=([^"&]+))?"', page)
+        if not {"app.js", "app.css"} <= {name for name, _ in links} or any(
+            versions.get(name) != version for name, version in links
+        ):
+            raise ValueError("stale community entry point")
+
+
+def build(output: Path, config_path: Path, verify: bool = False) -> None:
     config = load_config(config_path)
     sources = {
         "analytics": (ROOT / "src/analytics.js").read_text(encoding="utf-8"),
@@ -202,9 +229,11 @@ def build(output: Path, config_path: Path) -> None:
     assets.chmod(0o755)
     for path in output.rglob("*"):
         path.chmod(0o755 if path.is_dir() else 0o644)
+    if verify:
+        verify_build(output)
     print(f"Built production METAR frontend: {output}")
 
 
 if __name__ == "__main__":
     args = parse_args()
-    build(args.output.resolve(), args.config.resolve())
+    build(args.output.resolve(), args.config.resolve(), args.verify)

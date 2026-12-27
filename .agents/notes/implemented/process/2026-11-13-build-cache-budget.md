@@ -12,7 +12,7 @@ Status: implemented
 
 ## Existing capabilities and note audit
 
-备份保留笔记负责成功三份及失败/pin 保护，本篇部分重叠但不改变其规则；版本预检查负责同提交跳过构建，本篇保留该行为，仅增加维护。服务器迁移笔记为历史磁盘事故，不是现有缓存策略 owner。复用现有 Python 与更新锁，不独立实现备份清理。
+备份保留笔记负责成功三份及失败/pin 保护，本篇部分重叠但不改变其规则；[版本复核](../bug-fix/2026-12-27-rollout-runtime-revision.md)负责同提交且运行版本相同时跳过构建，本篇保留该行为，仅增加维护。服务器迁移笔记为历史磁盘事故，不是现有缓存策略 owner。复用现有 Python 与更新锁，不独立实现备份清理。
 
 ## Alternatives considered
 

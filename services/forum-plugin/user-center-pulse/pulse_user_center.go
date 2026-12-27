@@ -356,13 +356,13 @@ func (uc *UserCenter) AfterLogin(externalID, _ string) {
 }
 
 func (uc *UserCenter) RegisterUnAuthRouter(r *gin.RouterGroup) {
+	uc.registerCreators(r, nil, plugin.SiteURL)
+	uc.registerSpotlight(r, nil, plugin.SiteURL)
 	uc.registerTaxonomyOrder(r, false)
 	uc.registerShareStatistics(r, plugin.SiteURL)
 	uc.registerPublicExperience(r)
 	uc.registerAwards(r, nil, false, plugin.SiteURL)
 	uc.registerPolls(r, nil, plugin.SiteURL)
-	uc.registerCreators(r, nil, plugin.SiteURL)
-	uc.registerSpotlight(r, nil, plugin.SiteURL)
 	uc.registerMarketplacePublic(r)
 	uc.registerOperations(r, nil, false)
 	r.GET("/metar/ads", uc.homeAds("list", plugin.SiteURL))
@@ -370,6 +370,8 @@ func (uc *UserCenter) RegisterUnAuthRouter(r *gin.RouterGroup) {
 	r.GET("/metar/events", uc.eventHandler("list", nil, false, plugin.SiteURL))
 }
 func (uc *UserCenter) RegisterAuthUserRouter(r *gin.RouterGroup) {
+	uc.registerCreators(r, answerSessionUserID, plugin.SiteURL)
+	uc.registerSpotlight(r, answerSessionUserID, plugin.SiteURL)
 	uc.registerCommunityRoutes(r, answerSessionUserID, plugin.SiteURL)
 	uc.registerPolls(r, answerSessionUserID, plugin.SiteURL)
 	uc.startCommunityTickets()
@@ -379,8 +381,6 @@ func (uc *UserCenter) RegisterAuthUserRouter(r *gin.RouterGroup) {
 	uc.registerAwards(r, answerSessionUserID, false, plugin.SiteURL)
 	uc.registerEvents(r, answerSessionUserID, false, plugin.SiteURL)
 	uc.registerImageImport(r, answerSessionUserID, plugin.SiteURL)
-	uc.registerCreators(r, answerSessionUserID, plugin.SiteURL)
-	uc.registerSpotlight(r, answerSessionUserID, plugin.SiteURL)
 	uc.registerMarketplaceUser(r, answerSessionUserID, plugin.SiteURL)
 }
 

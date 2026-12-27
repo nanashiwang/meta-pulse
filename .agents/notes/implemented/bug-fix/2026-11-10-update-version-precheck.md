@@ -8,7 +8,7 @@ metar update 透传 deploy/update.sh，原流程在 fetch 前备份，提交相�
 
 ## Decision
 
-复用部署锁、Git 与备份流程，在备份前 fetch 并固定目标 SHA、检查快进关系。同分支同提交默认退出；--force 用于失败重试、配置变更或手动拉取后的重建。显式 --release 保持完整重建，但提前核验发布元数据。无需新增 UI、接口或数据库。
+复用部署锁、Git 与备份流程，在备份前 fetch 并固定目标 SHA、检查快进关系。同分支同提交在[运行版本复核](2026-12-27-rollout-runtime-revision.md)通过后退出；--force 用于失败重试、配置变更或手动拉取后的重建。显式 --release 保持完整重建，但提前核验发布元数据。无需新增 UI、接口或数据库。
 
 ## Existing capabilities and note audit
 
@@ -26,4 +26,4 @@ metar update 透传 deploy/update.sh，原流程在 fetch 前备份，提交相�
 
 ## Consequences
 
-首次仍由旧脚本执行升级，后续调用才生效。代码最新不证明服务已运行新版；同提交重试需要 --force。fetch/发布核验失败在创建备份前退出，不伪造备份失败状态；真实部署仍由运维执行。
+首次仍由旧脚本执行升级，后续调用才生效。代码最新不证明服务已运行新版；已确认的落后版本可补建一次，继续失败才需人工检查与 --force。fetch/发布核验失败在创建备份前退出，不伪造备份失败状态；真实部署仍由运维执行。
