@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'none'; connect-src 'none'; form-action 'none'; object-src 'none'; base-uri 'none'"
+    />
+    <link rel="icon" href="data:," />
+    <title>METAR 3.0 · 界面评审</title>
+    <link rel="stylesheet" href="studio.css" />
+  </head>
+  <body>
+    <header id="controls" aria-label="界面评审工具"></header>
+    <main id="stage" aria-label="交互样机"></main>
+    <footer id="legend"></footer>
+    <div id="feedback" role="status" aria-live="polite" hidden></div>
+    <noscript>请在允许 JavaScript 的浏览器中打开此离线样机。</noscript>
+    <script src="artwork.js"></script>
+    <script src="studio.js"></script>
+  </body>
+</html>

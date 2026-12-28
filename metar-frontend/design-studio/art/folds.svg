@@ -1,0 +1,285 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="420" viewBox="0 0 600 420" fill="none">
+  <defs>
+    <linearGradient id="folds-paper" x2=".85" y2="1">
+      <stop stop-color="#edf3fc"/>
+      <stop offset=".55" stop-color="#e5edfc"/>
+      <stop offset="1" stop-color="#dbe6f9"/>
+    </linearGradient>
+    <radialGradient id="folds-halo">
+      <stop stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="folds-grid" width="44" height="44" patternUnits="userSpaceOnUse" patternTransform="matrix(1 -.6 1 .46 8 151)">
+      <path d="M22 0v44M0 22h44" stroke="#7695db" stroke-width=".72"/>
+    </pattern>
+    <filter id="folds-ambient" x="-40%" y="-50%" width="180%" height="200%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+    <filter id="folds-soft" x="-35%" y="-60%" width="170%" height="220%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="8"/>
+    </filter>
+    <filter id="folds-focus" x="-40%" y="-90%" width="180%" height="280%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="3"/>
+    </filter>
+
+    <path id="folds-sheet" d="M72 136 247 31C259 23.8 275 22.68 287 28.2L527 138.6C540 144.58 540 152 527 159.8L352 264.8C340 272 324 273.12 312 267.6L72 157.2C59 151.22 59 143.8 72 136Z"/>
+    <path id="folds-rim" d="M62.25 147.28C62.25 150.86 65.5 154.21 72 157.2L312 267.6C324 273.12 340 272 352 264.8L527 159.8C533.5 155.9 536.75 152.1 536.75 148.52"/>
+    <path id="folds-edge" d="M62.25 147.28C62.25 150.86 65.5 154.21 72 157.2L312 267.6C324 273.12 340 272 352 264.8L527 159.8C533.5 155.9 536.75 152.1 536.75 148.52v11C536.75 163.1 533.5 166.9 527 170.8L352 275.8C340 283 324 284.12 312 278.6L72 168.2C65.5 165.21 62.25 161.86 62.25 158.28Z"/>
+    <clipPath id="folds-sheet-clip"><use href="#folds-sheet"/></clipPath>
+    <linearGradient id="folds-glass" x1=".1" y1=".46" x2=".95" y2=".61">
+      <stop stop-color="#8ddaff" stop-opacity=".75"/>
+      <stop offset=".31" stop-color="#4a95ff" stop-opacity=".85"/>
+      <stop offset=".56" stop-color="#3965ff" stop-opacity=".94"/>
+      <stop offset=".8" stop-color="#4a47ff" stop-opacity=".93"/>
+      <stop offset="1" stop-color="#9376ff" stop-opacity=".8"/>
+    </linearGradient>
+    <linearGradient id="folds-depth">
+      <stop stop-color="#2648df"/>
+      <stop offset=".008" stop-color="#78d7ff"/>
+      <stop offset=".03" stop-color="#3d9dff"/>
+      <stop offset=".13" stop-color="#3c76ff"/>
+      <stop offset=".27" stop-color="#2459fc"/>
+      <stop offset=".42" stop-color="#1b34ec"/>
+      <stop offset=".51" stop-color="#375fff"/>
+      <stop offset=".544" stop-color="#74b4ff"/>
+      <stop offset=".56" stop-color="#4f76ff"/>
+      <stop offset=".584" stop-color="#2b24e8"/>
+      <stop offset=".65" stop-color="#1c0ec9"/>
+      <stop offset=".89" stop-color="#4324e4"/>
+      <stop offset=".972" stop-color="#5c3eff"/>
+      <stop offset=".992" stop-color="#a38bff"/>
+      <stop offset="1" stop-color="#4231db"/>
+    </linearGradient>
+    <linearGradient id="folds-bevel">
+      <stop stop-color="white"/>
+      <stop offset=".09" stop-color="#c5f5ff"/>
+      <stop offset=".36" stop-color="#8ec9ff" stop-opacity=".55"/>
+      <stop offset=".55" stop-color="white"/>
+      <stop offset=".75" stop-color="#a5a3ff" stop-opacity=".45"/>
+      <stop offset=".98" stop-color="#f0faff"/>
+      <stop offset="1" stop-color="#acbdff"/>
+    </linearGradient>
+    <linearGradient id="folds-ice" x1="0" y1=".7" x2="1" y2=".45">
+      <stop stop-color="#ddfdff" stop-opacity=".93"/>
+      <stop offset=".32" stop-color="#95c9ff" stop-opacity=".89"/>
+      <stop offset=".61" stop-color="#699fff" stop-opacity=".72"/>
+      <stop offset=".9" stop-color="#868fff" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#e2ecff" stop-opacity=".93"/>
+    </linearGradient>
+    <linearGradient id="folds-refraction" x1=".03" y1=".5" x2=".94" y2=".02">
+      <stop stop-color="#e9fdff" stop-opacity="0"/>
+      <stop offset=".15" stop-color="#e9fdff" stop-opacity=".56"/>
+      <stop offset=".29" stop-color="#e9fdff" stop-opacity=".1"/>
+      <stop offset=".43" stop-color="#b0e8ff" stop-opacity="0"/>
+      <stop offset=".61" stop-color="#a9daff" stop-opacity=".35"/>
+      <stop offset=".74" stop-color="#afaaff" stop-opacity="0"/>
+      <stop offset=".97" stop-color="#ffffff" stop-opacity=".5"/>
+    </linearGradient>
+    <linearGradient id="folds-leaf">
+      <stop stop-color="#a9caff"/>
+      <stop offset=".025" stop-color="#f4fdff"/>
+      <stop offset=".32" stop-color="#a9cdff"/>
+      <stop offset=".56" stop-color="#f0f8ff"/>
+      <stop offset=".6" stop-color="#aabfff"/>
+      <stop offset=".88" stop-color="#899cfe"/>
+      <stop offset=".99" stop-color="#dae5ff"/>
+      <stop offset="1" stop-color="#88a6ff"/>
+    </linearGradient>
+    <linearGradient id="folds-white" x1=".3" y1=".84" x2=".83" y2=".54">
+      <stop stop-color="#fafdff"/>
+      <stop offset=".43" stop-color="#e2ebff"/>
+      <stop offset=".73" stop-color="#d7dcff"/>
+      <stop offset="1" stop-color="#ffffff"/>
+    </linearGradient>
+
+    <path id="folds-cover" d="M72 136 247 31C259 23.8 275 22.68 287 28.2L437 97.2C452 104.1 461 111 462 127L466 177C467 192 461 199.4 447 207.8L352 264.8C340 272 324 273.12 312 267.6L72 157.2C59 151.22 59 143.8 72 136Z"/>
+    <clipPath id="folds-cover-clip"><use href="#folds-cover"/></clipPath>
+    <linearGradient id="folds-cobalt" x1=".18" y1=".04" x2=".69" y2=".94">
+      <stop stop-color="#64baff"/>
+      <stop offset=".24" stop-color="#347fff"/>
+      <stop offset=".5" stop-color="#2959ff"/>
+      <stop offset=".77" stop-color="#253bf5"/>
+      <stop offset="1" stop-color="#3519d6"/>
+    </linearGradient>
+    <linearGradient id="folds-sheen" gradientUnits="userSpaceOnUse" x1="101" y1="163" x2="419" y2="74">
+      <stop stop-color="#8be5ff" stop-opacity="0"/>
+      <stop offset=".26" stop-color="#a6eaff" stop-opacity=".19"/>
+      <stop offset=".38" stop-color="#d0faff" stop-opacity=".05"/>
+      <stop offset=".49" stop-color="#a6deff" stop-opacity="0"/>
+      <stop offset=".8" stop-color="#799bff" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#b5b5ff" stop-opacity=".35"/>
+    </linearGradient>
+    <linearGradient id="folds-spine" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="29" y2="0">
+      <stop stop-color="#267bff"/>
+      <stop offset=".12" stop-color="#7ccaff"/>
+      <stop offset=".3" stop-color="#51abff"/>
+      <stop offset=".55" stop-color="#367dff"/>
+      <stop offset=".87" stop-color="#1544ee"/>
+      <stop offset="1" stop-color="#164fff"/>
+    </linearGradient>
+    <linearGradient id="folds-prism" x1="0" y1=".85" x2="1" y2=".5">
+      <stop stop-color="#f1ffff" stop-opacity="0"/>
+      <stop offset=".26" stop-color="#f1ffff" stop-opacity=".32"/>
+      <stop offset=".34" stop-color="#f1ffff" stop-opacity="0"/>
+      <stop offset=".5" stop-color="#f1ffff" stop-opacity=".09"/>
+      <stop offset=".86" stop-color="#f1ffff" stop-opacity=".59"/>
+      <stop offset="1" stop-color="#f1ffff" stop-opacity="0"/>
+    </linearGradient>
+    <path id="folds-facets" d="M57 208l86-86h45l-86 86zm51 0 86-86h9l-86 86zM173 292l120-120h56L229 292zM371 280l145-145h28L399 280zm43 0 145-145h8L422 280z" fill="url(#folds-prism)"/>
+    <linearGradient id="folds-line" x2=".8" y2=".2">
+      <stop stop-color="#e0f4ff"/>
+      <stop offset=".48" stop-color="#fff"/>
+      <stop offset="1" stop-color="#e6f1ff"/>
+    </linearGradient>
+    <g id="folds-rules">
+      <rect x="52" y="37" width="87" height="17" rx="8.5"/>
+      <rect x="52" y="85" width="127" height="10.5" rx="5.25"/>
+      <rect x="52" y="117" width="127" height="10.5" rx="5.25"/>
+      <rect x="52" y="149" width="65" height="10.5" rx="5.25"/>
+    </g>
+    <path id="folds-curl" d="M349 122C373 110 389 94 406 85 429 72.8 449 81 458 103 465 120 466 158 466 178 466 192 461 199.4 447 207.8 452 194 442 185 422 175L350 140C339 134.6 338 127.5 349 122Z"/>
+    <linearGradient id="folds-lip" gradientUnits="userSpaceOnUse" x1="342" y1="145" x2="465" y2="145">
+      <stop stop-color="#f7ffff"/>
+      <stop offset=".38" stop-color="#9fdfff"/>
+      <stop offset=".69" stop-color="white"/>
+      <stop offset=".83" stop-color="#e4feff" stop-opacity=".8"/>
+      <stop offset="1" stop-color="#a0eaff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="folds-fold" gradientUnits="userSpaceOnUse" x1="350" y1="139" x2="459" y2="107">
+      <stop stop-color="#fcffff"/>
+      <stop offset=".22" stop-color="#c6edff"/>
+      <stop offset=".47" stop-color="#6baaff"/>
+      <stop offset=".75" stop-color="#8de0ff"/>
+      <stop offset=".86" stop-color="#488bff"/>
+      <stop offset=".95" stop-color="#305afd"/>
+      <stop offset="1" stop-color="#2e32de"/>
+    </linearGradient>
+    <linearGradient id="folds-turn" x1=".42" y1="0" x2=".6" y2="1">
+      <stop stop-color="#efffff"/>
+      <stop offset=".27" stop-color="#a4dfff" stop-opacity=".16"/>
+      <stop offset=".48" stop-color="#79c4ff" stop-opacity="0"/>
+      <stop offset=".85" stop-color="#3c41f7" stop-opacity=".41"/>
+      <stop offset="1" stop-color="#4534df" stop-opacity=".8"/>
+    </linearGradient>
+    <linearGradient id="folds-ribbon" gradientUnits="userSpaceOnUse" x1="225" y1="233" x2="183" y2="325">
+      <stop stop-color="#151377"/>
+      <stop offset=".17" stop-color="#2d2aeb"/>
+      <stop offset=".29" stop-color="#659fff"/>
+      <stop offset=".35" stop-color="#416aff"/>
+      <stop offset=".5" stop-color="#252cf1"/>
+      <stop offset=".77" stop-color="#2716c6"/>
+      <stop offset="1" stop-color="#4530ff"/>
+    </linearGradient>
+    <radialGradient id="folds-flare">
+      <stop stop-color="#fafcff"/>
+      <stop offset=".2" stop-color="#c5fcff" stop-opacity=".65"/>
+      <stop offset="1" stop-color="#52aaff" stop-opacity="0"/>
+    </radialGradient>
+    <path id="folds-glint" d="M0-10C.9-2.1 1.9-1 9 0 1.9.9.9 2.1 0 10-.9 2.1-1.9.9-9 0-1.9-1-.9-2.1 0-10Z" fill="white"/>
+  </defs>
+
+  <path fill="url(#folds-paper)" d="M0 0h600v420H0z"/>
+  <ellipse cx="202" cy="152" rx="349" ry="256" fill="url(#folds-halo)"/>
+  <path fill="url(#folds-grid)" opacity=".115" d="M0 0h600v420H0z"/>
+  <path stroke="#4874f6" stroke-width="1.8" stroke-linecap="round" d="M85 71h12m-6-6v12m411-4h8m-4-4v8M534 308h12m-6-6v12M114 343h8m-4-4v8"/>
+  <g fill="#6089ff">
+    <circle cx="52" cy="298" r="2.3"/>
+    <circle cx="428" cy="38" r="1.8"/>
+    <circle cx="569" cy="188" r="1.5"/>
+    <circle cx="218" cy="389" r="1.6"/>
+  </g>
+  <use href="#folds-glint" transform="translate(149 91) scale(.76)"/>
+  <use href="#folds-glint" transform="translate(478 355) scale(.9)"/>
+  <use href="#folds-glint" transform="translate(50 197) scale(.58)"/>
+
+  <!-- Suspended glass back and the pool of light below it. -->
+  <use href="#folds-sheet" transform="translate(11 132)" filter="url(#folds-ambient)" fill="#4760d8" opacity=".42"/>
+  <use href="#folds-sheet" transform="translate(9 126)" filter="url(#folds-soft)" fill="#304de6" opacity=".21"/>
+  <path d="M149 313 305 390Q327 402 352 392L495 304" filter="url(#folds-soft)" stroke="#5491ff" stroke-width="11" opacity=".64"/>
+  <g transform="translate(0 101)">
+    <use href="#folds-edge" fill="url(#folds-depth)"/>
+    <use href="#folds-rim" y="9.8" stroke="url(#folds-bevel)" stroke-width="1.6" opacity=".65"/>
+    <use href="#folds-sheet" fill="url(#folds-glass)"/>
+    <g clip-path="url(#folds-sheet-clip)">
+      <use href="#folds-sheet" transform="translate(6 -15)" filter="url(#folds-soft)" fill="#1917c3" opacity=".86"/>
+      <use href="#folds-rim" y="-23" stroke="#1725a8" stroke-width="6" filter="url(#folds-focus)" opacity=".45"/>
+      <use href="#folds-sheet" fill="url(#folds-refraction)" opacity=".45"/>
+      <use href="#folds-facets" opacity=".3"/>
+      <use href="#folds-rim" y="-6" stroke="url(#folds-bevel)" opacity=".39"/>
+    </g>
+    <use href="#folds-sheet" stroke="url(#folds-bevel)" stroke-width="1.7"/>
+    <path d="M75 158.6 146 191.24m155 71.3 11 5.06C324 273.12 340 272 352 264.8l41-24.6" stroke="#bbfbff" stroke-width="3.5" filter="url(#folds-focus)"/>
+    <path d="M77 159.5 162 198.6M301 262.54l11 5.06C324 273.12 340 272 352 264.8l65-39" stroke="url(#folds-bevel)" stroke-width=".95"/>
+  </g>
+
+  <!-- Frosted divider, clear fore-edge and paper leaves. -->
+  <g transform="translate(0 64)">
+    <use href="#folds-sheet" y="10" fill="url(#folds-glass)" opacity=".55"/>
+    <use href="#folds-edge" fill="url(#folds-leaf)" opacity=".53"/>
+    <use href="#folds-rim" y="10.4" stroke="#edf5ff" stroke-width="1.2"/>
+    <use href="#folds-rim" y="7.5" stroke="url(#folds-bevel)" opacity=".46"/>
+    <use href="#folds-sheet" fill="url(#folds-ice)"/>
+    <g clip-path="url(#folds-sheet-clip)">
+      <use href="#folds-sheet" transform="translate(6 -11)" filter="url(#folds-soft)" fill="#2e4bec" opacity=".86"/>
+      <use href="#folds-rim" y="-16" stroke="#351ae0" stroke-width="6" filter="url(#folds-focus)" opacity=".38"/>
+      <use href="#folds-sheet" fill="url(#folds-refraction)" opacity=".67"/>
+      <use href="#folds-facets" x="7" opacity=".43"/>
+      <use href="#folds-rim" y="-4" stroke="white" opacity=".32"/>
+    </g>
+    <use href="#folds-sheet" stroke="url(#folds-bevel)" stroke-width="2"/>
+  </g>
+  <g transform="translate(0 34)">
+    <use href="#folds-edge" y="2" fill="url(#folds-leaf)"/>
+    <use href="#folds-sheet" y="2" fill="url(#folds-leaf)"/>
+    <use href="#folds-rim" y="13" stroke="#7088fb"/>
+    <use href="#folds-rim" y="10" stroke="white" stroke-width="1.6"/>
+    <use href="#folds-rim" y="6.5" stroke="#5c85fc" stroke-width="2.2" opacity=".46"/>
+    <use href="#folds-rim" y="3.3" stroke="white" stroke-width="1.2"/>
+    <use href="#folds-rim" y="4.2" stroke="#698aff" opacity=".52"/>
+    <use href="#folds-sheet" fill="url(#folds-white)"/>
+    <g clip-path="url(#folds-sheet-clip)">
+      <path transform="matrix(1 -.6 1 .46 52 148)" d="M131 220h70m-70 16h70m-70 16h70" stroke="#88a7ed" stroke-linecap="round" stroke-width="1.45" opacity=".52"/>
+      <use href="#folds-cover" transform="translate(8 -17)" fill="#3446eb" filter="url(#folds-soft)" opacity=".6"/>
+    </g>
+    <use href="#folds-sheet" stroke="white" stroke-width="1.6"/>
+  </g>
+
+  <!-- Satin page marker. -->
+  <path d="M202 253C182 272 204 290 181 310L228 333C249 314 229 293 252 272Z" filter="url(#folds-focus)" fill="#130c91" opacity=".56"/>
+  <path d="m248 216 46 21-55 33C219 282 238 315 207 349L194 321 161 328C192 294 173 261 193 249Z" fill="url(#folds-ribbon)"/>
+  <path d="M165 327C194 294 177 264 198 251L253 218M204 344C234 313 215 281 234 268L289 235" stroke="#a5ebff" stroke-width=".9" opacity=".26"/>
+  <path d="M161 328C192 294 173 261 193 249L248 216M207 349C238 315 219 282 239 270L294 237" stroke="url(#folds-bevel)" stroke-width="1.5"/>
+
+  <!-- Flexible upper leaf. -->
+  <use href="#folds-cover" y="6" fill="url(#folds-depth)" stroke="url(#folds-depth)" stroke-width="1.6"/>
+  <use href="#folds-cover" y="3.8" fill="url(#folds-depth)" stroke="url(#folds-bevel)" stroke-width=".75"/>
+  <use href="#folds-cover" y="1.9" fill="url(#folds-depth)"/>
+  <use href="#folds-cover" fill="url(#folds-cobalt)"/>
+  <g clip-path="url(#folds-cover-clip)">
+    <use href="#folds-cover" fill="url(#folds-sheen)"/>
+    <g transform="matrix(1 -.6 1 .46 52 148)">
+      <path d="M0 0h29v280H0z" fill="url(#folds-spine)"/>
+      <path d="M29 0v280" stroke="#84d7ff" stroke-width="1.45" opacity=".8"/>
+      <use href="#folds-rules" x="-2" y="2" fill="#162bcb" opacity=".62" filter="url(#folds-focus)"/>
+      <use href="#folds-rules" x="-1" y="1" fill="#86b6ff"/>
+      <use href="#folds-rules" fill="url(#folds-line)" stroke="#fff" stroke-width=".8"/>
+    </g>
+    <path d="M456 113 337 146Q329 153 345 162L448 213 481 180Z" fill="#1409a8" opacity=".81" filter="url(#folds-soft)"/>
+    <path d="M455 105 349 138Q339 144 354 151L426 187Q450 199 441 208L467 191Z" fill="#100e98" filter="url(#folds-focus)" opacity=".62"/>
+  </g>
+  <use href="#folds-cover" stroke="url(#folds-bevel)" stroke-width="1.8"/>
+
+  <!-- The lifted corner rolls from an icy cut edge into the cobalt face. -->
+  <use href="#folds-curl" y="2" fill="#5456ef"/>
+  <use href="#folds-curl" fill="url(#folds-fold)"/>
+  <use href="#folds-curl" fill="url(#folds-turn)"/>
+  <use href="#folds-curl" stroke="url(#folds-lip)" stroke-width="1.9"/>
+  <path d="M360 120C388 106 404 83 426 84" stroke="white" opacity=".39" stroke-linecap="round"/>
+  <ellipse cx="400" cy="88.5" rx="25" ry="17" fill="url(#folds-flare)" opacity=".56"/>
+  <ellipse cx="359" cy="325" rx="22" ry="13" fill="url(#folds-flare)" opacity=".66"/>
+
+  <use href="#folds-glint" transform="translate(112 112) scale(.85)"/>
+  <use href="#folds-glint" transform="translate(400 88.5) scale(.96)"/>
+  <use href="#folds-glint" transform="translate(359 325) scale(.88)"/>
+  <use href="#folds-glint" transform="translate(510 235) scale(.74)"/>
+</svg>

@@ -254,6 +254,10 @@ Pulse 抽奖卡显示对应闪电奖品的实际附加经验；已确认结果�
 - [首页、评论摘要和本机推荐](../mobile/lib/feed.dart) → [帖子与相关聊天、整理回答](../mobile/lib/post.dart) → [大厅、私聊与群组](../mobile/lib/chat.dart) → [按帖及原生通知](../mobile/lib/inbox.dart)。成员权限与上述社区讨论联动一致。会话和通知各自显示计数，系统推送为[独立可选适配器](../services/forum-plugin/user-center-pulse/mobilepush/)，不是未读来源。
 - [发现与集市](../mobile/lib/discover.dart) · [创作者与公开样本](../mobile/lib/creator.dart) · [发帖与草稿](../mobile/lib/compose.dart) · [离线阅读](../mobile/lib/local.dart) · [本机助手](../mobile/lib/assistant.dart) · [我的与隐私](../mobile/lib/me.dart)。[注销申请](../services/forum-plugin/user-center-pulse/chat/closure_request.go)走管理员私信人工处理。验证：[移动测试](../mobile/test/) · [推送集成](../services/forum-plugin/user-center-pulse/mobilepush/mysql_test.go) · [取舍](../.agents/notes/implemented/feature/2026-12-28-community-mobile.md)。
 
+## METAR 3.0 界面评审（离线设计稿）
+
+[浏览三套方案](../metar-frontend/design-studio/README.md) · [本地样机](../metar-frontend/design-studio/index.html) · [浏览器回归](../metar-frontend/design-studio/test/studio.browser.cjs) · [评审边界](../.agents/notes/implemented/feature/2026-12-29-metar-design-studio.md)。网页双栏、Android、iPhone 及手机网页共用一组合成帖子。仅用于对照首页、帖子、相关聊天、消息、发现、发布与个人页，不接入站点，不是生产入口或原生构建。
+
 ## 个人回复列表与评论提及
 
 个人空间的「我回过的帖」按本人最近一次可见回答或评论合并主题，支持标题查询和直接定位。评论和回复用原生编辑器选取参与者或搜索用户，复用通知中心；同一评论的回复、提及和作者提醒按接收人去重。只从公开已发布的评论提及发通知，不处理 AI 请求。

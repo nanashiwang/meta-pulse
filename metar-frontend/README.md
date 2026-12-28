@@ -6,6 +6,8 @@
 
 这是一份全新、独立的前端原型，不是现有仓库的补丁，也不是已经接入生产的应用。没有修改 `nanashiwang/meta-pulse` 或线上 `metarhub.com`。
 
+跨端新方案见 [METAR 3.0 界面评审](design-studio/README.md)。该目录单独构建，不取代本页介绍的原型或正式站点。
+
 ## 立即体验
 
 用现代浏览器打开 **`index.html`**。页面、样式、脚本和 SVG 图标全部内置，没有 npm 安装步骤，没有外部字体和 CDN 依赖。
