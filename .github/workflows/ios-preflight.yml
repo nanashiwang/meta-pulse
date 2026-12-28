@@ -22,7 +22,8 @@ jobs:
   device:
     if: github.repository == 'nanashiwang/meta-pulse' && github.event.repository.private == false
     name: Release for iPhone (no signing)
-    runs-on: macos-26
+    # The host CPU is independent of the arm64 iPhone deployment target.
+    runs-on: macos-26-intel
     timeout-minutes: 40
     defaults:
       run:
