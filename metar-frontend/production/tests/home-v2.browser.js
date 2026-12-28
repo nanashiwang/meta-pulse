@@ -14,7 +14,7 @@ function template(name) {
   return shell.slice(start, shell.indexOf('\n  }', start) + 4);
 }
 
-async function fixture(browser, {width = 375, height = 667, english = false, dark = false, tag = '', guest = false, ads = true} = {}) {
+async function fixture(browser, {width = 375, height = 667, english = false, dark = false, tag = '', guest = false, ads = true, fullShell = false, bound = false} = {}) {
   const page = await browser.newPage({viewport:{width,height}, isMobile:width<=580, hasTouch:width<=580, serviceWorkers:'block'});
   page.setDefaultTimeout(3000);
   const errors = [];
@@ -24,6 +24,8 @@ async function fixture(browser, {width = 375, height = 667, english = false, dar
     const url = new URL(route.request().url());
     if (url.hostname === 'example.invalid') {
       if (route.request().isNavigationRequest()) return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><body>'});
+      if (fullShell && url.pathname === '/metar-assets/pulse-core.css') return route.fulfill({path:file('pulse-core.css')});
+      if (fullShell && url.pathname === '/metar-assets/pulse-gift-hero.webp') return route.fulfill({path:file('images/pulse-gift-hero.webp')});
       if (url.pathname === '/metar-assets/brand-logo.jpg') return route.fulfill({path:file('images/brand-logo.jpg')});
       if (url.pathname === '/metar-assets/social-mark.svg') return route.fulfill({path:file('../../shared/social-mark.svg')});
       if (url.pathname === '/uploads/post/example.png') return route.fulfill({contentType:'image/png',
@@ -35,6 +37,46 @@ async function fixture(browser, {width = 375, height = 667, english = false, dar
   await page.addStyleTag({content:styles});
   for (const name of ['i18n','route-policy','router','avatars','taxonomy','intents','discussion-stream','home-v2','tag-shortcuts','lobby']) {
     await page.addScriptTag({content:read(name + '.js')});
+  }
+  if (fullShell) {
+    // Keep the real app router, account navigation, guards and destination mounts.
+    await page.evaluate(template=>{
+      document.body.innerHTML = `<div id="app"></div><div id="toast-root"></div><template id="metar-loading-template">${template}</template>`;
+    },read('loading-view.html'));
+    for (const name of ['theme','sidebar','loading','adapters','chat','home-ads','pulse-core','pulse-feed']) {
+      await page.addScriptTag({content:read(name+'.js')});
+    }
+    await page.evaluate(({english,dark,guest,bound})=>{
+      MetarI18n.setLanguage(english?'en_US':'zh_CN');
+      MetarTheme.installTheme(window).select(dark?'dark':'light');
+      window.__metarSearchSuggestions = true;
+      window.MetarGrowthPresentation = {};
+      window.MetarGrowth = {View:class {async compact(){return '';}}};
+      const user = guest ? null : {id:'7',username:'Lin',mail_status:1};
+      const list = Array.from({length:12},(_,i)=>({id:String(i+1),title:`Community post ${i+1}`,user_info:{username:'Lin'}}));
+      window.writes = 0;
+      Object.assign(MetarAdapters.AnswerAdapter.prototype,{
+        getCurrentUser:async()=>user, listQuestions:async()=>({list,count:list.length}),
+        getProfile:async()=>user, listPersonalQuestions:async()=>({list:[]}),
+        getBindingState:async()=>({status:bound?'bound':'unbound'}),
+        request:async(_,options)=>{
+          if (options?.method && options.method!=='GET') window.writes++;
+          return {list:[],count:0,checkin_amount:1};
+        },
+      });
+      Object.assign(MetarAdapters.PulseAdapter.prototype,{
+        summary:async()=>({}), rewards:async()=>({rewards:[]}),
+        rules:async()=>({selection_version:3,enabled:true,ticket_count:1,period:{continuous:true}}),
+        act:async()=>{window.writes++;},
+        request:async(_,options)=>{
+          if (options?.method && options.method!=='GET') window.writes++;
+          return {likes:0,comments:0,received:0,earned:0,delivered:0,checked_in:false};
+        },
+      });
+    },{english,dark,guest,bound});
+    await page.addScriptTag({content:shell});
+    await page.waitForSelector(guest?'.lobby-gate a':'.lobby-panel');
+    return {page,errors};
   }
   // Use the actual first-batch, native post, toolbar, header and bottom-nav markup.
   await page.addScriptTag({content:`
@@ -90,7 +132,7 @@ async function fixture(browser, {width = 375, height = 667, english = false, dar
         const button=e.target.closest('[data-lobby-share]');
         if (button) window.room.share('2','Example');
       });
-    } else if (node) node.innerHTML = '<div class="lobby-gate"><strong>Community chat</strong><a href="/login">Sign in to chat</a></div>';
+    } else if (node) node.innerHTML = `<div class="lobby-gate">${I('chat')}<strong>${t('公共聊天室')}</strong>${external(config.answerLoginPath,t('登录后参与聊天'),'textlink')}</div>`;
   },{english,dark,tag,guest,ads});
   await page.evaluate(()=>document.fonts.ready.then(()=>new Promise(resolve => requestAnimationFrame(()=>requestAnimationFrame(resolve)))));
   return {page,errors};

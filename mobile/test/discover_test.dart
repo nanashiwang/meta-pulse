@@ -18,6 +18,19 @@ class _Api implements Api {
   @override
   void dispose() {}
 
+  @override
+  Future<bool> pulseBound() async => true;
+
+  @override
+  Future<dynamic> dailySummary() async {
+    reads.add(('daily', {}));
+    return {
+      'level': {'number': 3},
+      'checkin_amount': 2,
+      'checkin_preview': {'mode': 'normal', 'day': '2026-12-29', 'tickets': 0},
+    };
+  }
+
   final reads = <(String, Json)>[];
   final writes = <(String, Json, String?)>[];
   final replies = <String, FutureOr<dynamic> Function(Json)>{};
@@ -324,7 +337,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Lv.3'), findsOneWidget);
       expect(find.text('写帖子'), findsOneWidget);
-      expect(api.reads, hasLength(1));
+      expect(api.reads.single.$1, 'daily');
       await _tap(t, '我的收藏');
       expect(find.text('只在列表展示的收藏'), findsOneWidget);
       expect(api.reads.last.$2['username'], 'mori');
@@ -341,7 +354,7 @@ void main() {
       expect(hub.showingToasts, isFalse);
       await t.pageBack();
       await t.pumpAndSettle();
-      final version = find.text('METAR 社区 · 1.1 内测版');
+      final version = find.text('METAR 社区 · 1.1.1 内测版');
       await t.scrollUntilVisible(
         version,
         230,

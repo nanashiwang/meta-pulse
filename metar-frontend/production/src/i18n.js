@@ -111,6 +111,7 @@
     "推荐方案：额度中奖率 90%，奖励 1/2/5/10/50/100 ⚡️，每券期望 2.5 ⚡️ 与 0.57 EXP；到期券平均 5.7 EXP。额度奖项按当前换算比例生成。": "Recommended pool: 90% credit win rate, prizes of 1/2/5/10/50/100 ⚡️, expected 2.5 ⚡️ and 0.57 EXP per ticket; expired tickets average 5.7 EXP. Credits use the current conversion rate.",
     "采用 2.5 ⚡️ 期望方案：额度中奖率 90%，每券期望 2.5 ⚡️，最高 100 ⚡️。": "Use the 2.5 ⚡️ preset: 90% credit win rate, expected 2.5 ⚡️ per ticket, up to 100 ⚡️.",
     "签到中…": "Checking in…",
+    "签到": "Check-in",
     "每日签到": "Daily check-in",
     "正在读取签到状态…": "Loading check-in status…",
     "重试签到": "Retry check-in",

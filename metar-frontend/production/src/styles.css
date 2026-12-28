@@ -759,7 +759,9 @@ html.community-wide:not(.preview-tools) .page{padding-bottom:calc(var(--communit
 
 .award-medal{display:inline-block;margin:8px;padding:10px 14px;color:#76540c;background:#fff1bb;border:1px solid #e4bc55;border-radius:8px}
 
-/* Personal-space check-in sits beside the public-profile action. */
+/* Mobile pairs the existing check-in button with a link to Pulse. */
+.profile-header-actions .profile-pulse { color:var(--metar-primary); background:var(--metar-tint); border-color:transparent; }
+@media(min-width:901px) { .profile-header-actions .profile-pulse { display:none; } }
 .profile-header-actions { display: grid; grid-template-columns: repeat(2, auto); align-items: start; justify-content: end; gap: 4px 10px; max-width: 100%; }
 .profile-header-actions:not([data-profile-checkin]) { grid-template-columns: auto; }
 .profile-checkin-status { grid-column: 1 / -1; justify-self: end; text-align: right; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }

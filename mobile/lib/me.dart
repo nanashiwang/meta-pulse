@@ -10,6 +10,7 @@ import 'creator.dart' show ProfileBanner;
 import 'discover.dart' show CommunityRow;
 import 'hub.dart';
 import 'post.dart';
+import 'pulse.dart';
 import 'push.dart';
 
 class MePage extends StatelessWidget {
@@ -50,6 +51,8 @@ class MePage extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 30),
           children: [
+            PulseShortcuts(hub: hub),
+            const SizedBox(height: 12),
             _MyProfile(hub),
             const SizedBox(height: 12),
             _LibraryShortcuts(offlineCount: hub.offline.length, open: list),
@@ -130,10 +133,12 @@ class _MyProfile extends StatelessWidget {
       child: Column(
         children: [
           if (user != null) ...[
-            _Growth(
-              key: ValueKey((hub.userId, name)),
-              hub: hub,
-              username: name,
+            ListenableBuilder(
+              listenable: hub.pulse,
+              builder: (context, _) => _Growth(
+                key: ValueKey((hub.userId, name)),
+                level: hub.pulse.daily?.level,
+              ),
             ),
             const SizedBox(height: 16),
             Row(
@@ -298,61 +303,48 @@ class _Group extends StatelessWidget {
   }
 }
 
-class _Growth extends StatefulWidget {
-  const _Growth({required this.hub, required this.username, super.key});
-  final AppHub hub;
-  final String username;
+class _Growth extends StatelessWidget {
+  const _Growth({required this.level, super.key});
+  final int? level;
   @override
-  State<_Growth> createState() => _GrowthState();
-}
-
-class _GrowthState extends State<_Growth> {
-  late final request = widget.hub.api.get('/metar/experience/profile', {
-    'username': widget.username,
-  });
-  @override
-  Widget build(BuildContext context) => FutureBuilder<dynamic>(
-    future: request,
-    builder: (context, snap) {
-      final level = obj(obj(snap.data)['level']);
-      if (level['number'] == null) return const SizedBox.shrink();
-      final theme = Theme.of(context);
-      final c = theme.colorScheme;
-      return Container(
-        margin: const EdgeInsets.only(top: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: ShapeDecoration(
-          shape: const StadiumBorder(),
-          color: c.primaryContainer,
-        ),
-        child: Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 5,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Icon(
-              Icons.workspace_premium_outlined,
+  Widget build(BuildContext context) {
+    if (level == null) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final c = theme.colorScheme;
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: ShapeDecoration(
+        shape: const StadiumBorder(),
+        color: c.primaryContainer,
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 5,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Icon(
+            Icons.workspace_premium_outlined,
+            color: c.onPrimaryContainer,
+            size: 16,
+          ),
+          Text(
+            '社区成长',
+            style: theme.textTheme.labelMedium?.copyWith(
               color: c.onPrimaryContainer,
-              size: 16,
             ),
-            Text(
-              '社区成长',
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: c.onPrimaryContainer,
-              ),
+          ),
+          Text(
+            'Lv.$level',
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: c.onPrimaryContainer,
+              fontWeight: FontWeight.w800,
             ),
-            Text(
-              'Lv.${numOf(level['number'])}',
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: c.onPrimaryContainer,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ],
-        ),
-      );
-    },
-  );
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _LibraryPage extends StatefulWidget {
@@ -867,7 +859,7 @@ class _SettingsState extends State<_Settings> {
           const SizedBox(height: 22),
           Center(
             child: Text(
-              'METAR 社区 · 1.1 内测版',
+              'METAR 社区 · 1.1.1 内测版',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),

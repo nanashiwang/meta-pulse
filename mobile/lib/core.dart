@@ -229,6 +229,55 @@ class Api {
   Future<dynamic> put(String path, Json data) => _write('PUT', path, data);
   Future<dynamic> delete(String path, Json data) =>
       _write('DELETE', path, data);
+
+  // Only member-facing projections. No client-supplied account or reward values.
+  Future<bool> pulseBound() async {
+    final connectors = await get('/connector/user/info');
+    if (connectors is List) {
+      final matched = connectors.whereType<Map>().where(
+        (item) => str(item['link']).contains('pulse_user_center'),
+      );
+      if (matched.length == 1 && matched.single['binding'] is bool) {
+        return matched.single['binding'] as bool;
+      }
+    }
+    throw const ApiFailure(503, 'binding_unavailable', '暂时无法确认绑定状态');
+  }
+
+  Future<dynamic> dailySummary() {
+    final request = http.Request(
+      'GET',
+      endpoint('/metar/experience/summary', {}),
+    );
+    request.headers['X-Metar-Checkin-Preview'] = '1';
+    return _send(request);
+  }
+
+  Future<dynamic> checkIn() => post('/metar/experience/checkin', const {});
+
+  // These authenticated views return a plain object, unlike Answer's envelope.
+  Future<dynamic> pulseRules() => _send(
+    http.Request('GET', endpoint('/metar/pulse/rules', {})),
+    unwrapped: true,
+  );
+  Future<dynamic> pulseHistory({String? action}) => _send(
+    http.Request(
+      'GET',
+      endpoint(
+        '/metar/pulse/rewards',
+        action == null ? {'limit': 50} : {'action_id': action},
+      ),
+    ),
+    unwrapped: true,
+  );
+  Future<dynamic> pulseOnce(String id, String choice) => _write(
+    'POST',
+    '/metar/pulse/actions',
+    {'action_id': id, 'protocol_version': 3, 'selection': choice},
+    key: id,
+    unwrapped: true,
+  );
+
   static const _actions = {
     'POST /user/login/email': 'password',
     'POST /user/register/email': 'email',
@@ -247,6 +296,7 @@ class Api {
     String path,
     Json body, {
     String? key,
+    bool unwrapped = false,
   }) async {
     final request = http.Request(method, endpoint(path, {}));
     final epoch = _revision;
@@ -260,10 +310,13 @@ class Api {
     request.headers['Content-Type'] = 'application/json; charset=utf-8';
     if (key != null) request.headers['Idempotency-Key'] = key;
     request.body = jsonEncode({...body, ...fields});
-    return _send(request);
+    return _send(request, unwrapped: unwrapped);
   }
 
-  Future<dynamic> _send(http.BaseRequest request) async {
+  Future<dynamic> _send(
+    http.BaseRequest request, {
+    bool unwrapped = false,
+  }) async {
     final epoch = _revision;
     request.followRedirects = false;
     request.headers.addAll({
@@ -316,6 +369,14 @@ class Api {
           _ => '服务暂不可用，请稍后重试',
         };
         throw ApiFailure(status, code, message);
+      }
+      if (unwrapped) {
+        if (envelope.isEmpty ||
+            envelope.containsKey('error') ||
+            envelope.containsKey('data')) {
+          throw const ApiFailure(502, 'bad_response', '服务响应异常，请稍后重试');
+        }
+        return envelope;
       }
       if (!envelope.containsKey('data') &&
           numOf(envelope['status']) != 200 &&
@@ -410,6 +471,7 @@ abstract class Hub extends ChangeNotifier {
     String tag = '',
   });
   Future<void> openMessages(BuildContext context, {bool notifications = false});
+  Future<void> openPulse(BuildContext context);
   Future<void> compose(
     BuildContext context, {
     String? questionId,

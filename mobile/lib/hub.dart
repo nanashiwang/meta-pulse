@@ -14,6 +14,8 @@ import 'feed.dart';
 import 'inbox.dart';
 import 'local.dart';
 import 'post.dart';
+import 'pulse.dart';
+import 'pulse_state.dart';
 import 'push.dart';
 
 enum _Source { inbox, chat, topics }
@@ -92,6 +94,30 @@ class AppHub extends Hub with WidgetsBindingObserver {
   @override
   final Api api;
   late final DeviceAlerts alerts;
+  PulseState? _pulse;
+  PulseState get pulse {
+    if (_pulse?.owner != userId) _resetPulse();
+    return _pulse ??= PulseState(api, library, userId);
+  }
+
+  void _resetPulse() {
+    _pulse?.dispose();
+    _pulse = null;
+  }
+
+  bool _openingPulse = false;
+  @override
+  Future<void> openPulse(BuildContext context) async {
+    if (_openingPulse || _disposed) return;
+    _openingPulse = true;
+    try {
+      if (!await requireLogin(context) || !signedIn || _disposed) return;
+      await push(PulsePage(hub: this, state: pulse));
+    } finally {
+      _openingPulse = false;
+    }
+  }
+
   Json? _user;
   @override
   Json? get user => _user;
@@ -181,6 +207,7 @@ class AppHub extends Hub with WidgetsBindingObserver {
       numOf(member['mail_status']) == 1 &&
       !['suspended', 'deleted', 'inactive'].contains(str(member['status']));
   void _setMember(Json member) {
+    _resetPulse();
     _user = Json.of(member)
       ..removeWhere(
         (k, _) =>
@@ -219,6 +246,7 @@ class AppHub extends Hub with WidgetsBindingObserver {
   }
 
   void _clear() {
+    _resetPulse();
     epoch++;
     _counts.clear();
     _poll?.cancel();
@@ -582,6 +610,7 @@ class AppHub extends Hub with WidgetsBindingObserver {
   @override
   void dispose() {
     _disposed = true;
+    _resetPulse();
     epoch++;
     WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();

@@ -36,7 +36,7 @@ const chromiumTest = (name, run) => test(name,{skip:!modulePath && 'Set METAR_PL
 
 chromiumTest('real templates: handset first paint, desktop rail, theme, bottom bar, no overflow',async check=>{
   for (const [width,height,english,dark,guest] of [
-    [320,568,true,true,false], [375,667,false,false,false], [375,667,true,true,false],
+    [320,568,true,true,false], [360,667,true,false,false], [375,667,false,false,false], [375,667,true,true,false],
     [390,844,false,true,false], [390,844,true,false,true], [580,720,false,false,true],
     [768,950,true,false,false], [901,768,true,true,false], [1280,800,false,false,false], [1440,900,true,false,false],
   ]) await check({width,height,english,dark,guest},async page=>{
@@ -54,26 +54,90 @@ chromiumTest('real templates: handset first paint, desktop rail, theme, bottom b
         desktopRail:rect('[data-lobby]').left > rect('.community-feed').right,
         visibleSearch:rect('.searchbox input').width > 0,
         share:rect('[data-lobby-share]').height,
+        shortcuts:rect('.home-benefits').height,
         reads:window.reads,
       };
     });
     assert.equal(stats.width,width); assert.ok(stats.header<=width);
     assert.equal(stats.lineCount,1); assert.ok(stats.visibleSearch);
     assert.equal(stats.desktopRail,width>900);
+    assert.equal(stats.shortcuts>0,width<=900);
     if (width<=900) assert.equal(stats.reads,0);
     if (guest) assert.equal(stats.share,0);
     if (width<=580) {
       assert.equal(stats.barItems,5); assert.ok(stats.bar>=55); assert.equal(stats.ask,0);
-      assert.ok(stats.total >= (height>=844 ? 2 : 1), `${width}x${height}: ${stats.total} complete posts`);
+      assert.ok(stats.total >= (height>=844 ? 4 : height>=667 ? 2 : 1), `${width}x${height}: ${stats.total} complete posts`);
     } else assert.ok(stats.ask>0);
   });
+});
+
+chromiumTest('mobile shortcuts open check-in and Pulse without submitting or bypassing sign-in',async check=>{
+  for (const width of [320,360,375,390]) for (const guest of [false,true]) {
+    const english = width<=360, bound = !guest && !english;
+    await check({width,height:width===320?568:667,english,dark:width===320||width===375,guest,bound,fullShell:true},async page=>{
+      const nav = page.locator('.home-benefits');
+      const checkin = nav.getByRole('link',{name:english?'Check-in':'签到',exact:true});
+      const pulse = nav.getByRole('link',{name:'Pulse',exact:true});
+      for (const link of [checkin,pulse]) {
+        assert.ok(await link.evaluate(a=>{
+          const r=a.getBoundingClientRect();
+          return r.width>=44 && r.height>=36 && r.left>=0 && r.right<=innerWidth && r.bottom<document.querySelector('.mobile-bottom').getBoundingClientRect().top &&
+            a.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+        }));
+      }
+      const chat = page.locator(guest?'.lobby-gate a':'[data-lobby-action=fold]');
+      const chatBox = await chat.boundingBox();
+      assert.ok(chatBox.x+chatBox.width <= (await nav.boundingBox()).x);
+      await page.evaluate(()=>scrollTo(0,40));
+      const direct = width===360 || width===390;
+      await (direct ? pulse : checkin).click();
+      assert.equal(new URL(page.url()).pathname,direct?'/pulse':'/me');
+      if (guest) {
+        await page.locator('.prod-login-card a.primary').waitFor();
+        assert.equal(await page.locator('[data-profile-checkin],[data-community-tasks]').count(),0);
+      } else {
+        if (!direct) {
+          const actions = page.locator('[data-profile-checkin]');
+          await actions.locator('button:enabled').waitFor();
+          assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+          const shortcut = actions.getByRole('link',{name:'Pulse'});
+          assert.ok((await shortcut.boundingBox()).y < 400);
+          await shortcut.click();
+          assert.equal(new URL(page.url()).pathname,'/pulse');
+        }
+        const core = page.locator('[data-pulse-core]');
+        await core.waitFor();
+        assert.ok((await core.boundingBox()).y < 200);
+        if (bound) {
+          assert.ok(await core.locator('.pc-primary').first().isEnabled());
+          await page.locator('[data-task-checkin]:enabled').waitFor({state:'attached'});
+        } else {
+          assert.ok(await core.locator('.pc-primary').first().isDisabled());
+          await page.locator('[data-pulse-bind]').first().waitFor({state:'attached'});
+        }
+        if (!direct) {
+          await page.goBack();
+          await page.locator('.profile-pulse').waitFor();
+        }
+      }
+      await page.goBack();
+      await nav.waitFor();
+      assert.equal(await page.evaluate(()=>scrollY),40);
+      assert.equal(await page.evaluate(()=>window.writes),0);
+    });
+  }
 });
 
 chromiumTest('all 13 menu entries are reachable above the bottom bar, including after opening chat',async check=>{
   for (const width of [320,375,390]) await check({width,height:width===320?568:667,english:width===320},async page=>{
     const menu = page.locator('.discussion-more:not(.home-following)');
     for (const expanded of [false,true]) {
-      if (expanded) await page.click('[data-lobby-action=fold]');
+      if (expanded) {
+        await page.click('[data-lobby-action=fold]');
+        const lobby = await page.locator('[data-lobby]').boundingBox();
+        const nav = await page.locator('.home-benefits').boundingBox();
+        assert.ok(lobby.y+lobby.height <= nav.y && lobby.width === nav.width);
+      }
       await menu.locator('summary').click();
       await page.waitForFunction(()=>document.querySelector('.discussion-more[open]')?.style.getPropertyValue('--menu-room'));
       assert.equal(await menu.locator('a').count(),13);

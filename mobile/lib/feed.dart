@@ -892,7 +892,10 @@ class _HomeState extends State<_Home> {
   @override
   Widget build(BuildContext context) {
     final wide =
-        MediaQuery.sizeOf(context).width >= 420 &&
+        MediaQuery.sizeOf(context).width >= 500 &&
+        MediaQuery.textScalerOf(context).scale(14) < 18;
+    final showPulse =
+        MediaQuery.sizeOf(context).width >= 375 &&
         MediaQuery.textScalerOf(context).scale(14) < 18;
     final tag = _order.canTag ? _tag : '';
     final colors = context.palette;
@@ -903,7 +906,7 @@ class _HomeState extends State<_Home> {
         appBar: AppBar(
           automaticallyImplyLeading: false,
           centerTitle: false,
-          titleSpacing: 16,
+          titleSpacing: MediaQuery.sizeOf(context).width < 360 ? 7 : 14,
           title: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -933,6 +936,36 @@ class _HomeState extends State<_Home> {
             ],
           ),
           actions: [
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: TextButton.icon(
+                onPressed: () => hub.openPulse(context),
+                style: TextButton.styleFrom(
+                  foregroundColor: colors.primary,
+                  backgroundColor: colors.primaryContainer,
+                  minimumSize: const Size(48, 36),
+                  padding: const EdgeInsets.symmetric(horizontal: 9),
+                  shape: const StadiumBorder(),
+                ),
+                icon: const Icon(Icons.bolt_rounded, size: 18),
+                label: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 80),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      showPulse ? '签到 · Pulse' : '签到',
+                      semanticsLabel: '签到与 Pulse 权益',
+                      textScaler: MediaQuery.textScalerOf(context)
+                          .clamp(maxScaleFactor: 1.25),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
             IconButton(
               tooltip: '搜索帖子和回答',
               onPressed: () => hub.openSearch(context, tag: tag),
