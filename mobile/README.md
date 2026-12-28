@@ -51,6 +51,22 @@ try {
 
 产物在 `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`。保留 `--split-per-abi`，避免其他架构仅因带有插件库就被误判为可安装。本次 `1.1.0+6` 的 ARM64 分包版本码为 `2006`。内测开关只为 Release 优化包选用本机开发签名，不能作商店包。正式发版必须移除开关并从受控分发环境单独签名，验证签名、包名、ABI 及对齐。不同签名不能直接覆盖同包名的已安装版本，卸载前请先处理草稿和离线副本。
 
+## iOS 内测导出（仅在 Mac 运行）
+
+本目录是源码，不是可安装包。网页和 Android 无需这个步骤。请在受信任的 Mac 上使用 Xcode 26+、iOS SDK、Flutter（项目验证版本 3.50.4）、Python 3.9+。完成 Xcode 首次启动、选择开发目录、安装 iOS 平台和所需依赖。在 Xcode 的 Apple Accounts 中由账户持有人自行登录并完成双重认证；受委托人员使用本人获授权的团队账号。不要提供密码、验证码、证书私钥或会话文件。
+
+1. 在开发者团队核对显式 App ID `com.metarhub.community`、Push Notifications、Associated Domains、钥匙串访问组和签名权限。如需直接安装，先在开发者后台登记目标设备并确认描述文件包含它们。要走 TestFlight，上传之前还需确认 App Store Connect 已有对应应用记录。
+2. 解压到可写目录，在 Mac 上运行 `mobile/Export-iOS.command`，或进入 `mobile` 执行 `bash Export-iOS.command`。按提示选择渠道、填写十位 Team ID（不是邮箱）并确认构建号。首次默认取 `pubspec.yaml`；同版本重复上传时使用未用过的递增构建号。脚本不修改工程里的团队配置。
+3. 默认只用现有签名资源。只有选择 `y` 才会授权 Xcode 为此构建联系 Apple 创建或更新签名资源。脚本不上传、不邀请测试者、不注册测试设备。Flutter 与 Swift 包管理器仍需联网获取依赖；未设置 `PUB_HOSTED_URL` 时使用当前锁文件所列镜像，不自动解锁升级。
+4. 只使用终端本次成功报告的 `build/ios-testing/<本次目录>/METAR-*.ipa`。失败时可能只留下 `.xcarchive`，不能将其视作可分发包。保留归档以定位问题，不向测试者转发归档、源码或未脱敏的日志。
+
+| 渠道 | 交给谁 | 如何测试 |
+|---|---|---|
+| `testflight`（默认） | 交给负责上传的团队成员，不发给测试者 | 用 Transporter 上传，在 App Store Connect 等待处理，按要求填写测试信息与合规信息，添加外部测试组；首次外测审核通过后，发邮件或 TestFlight 邀请链接。 |
+| `ad-hoc` | 已登记且在本包描述文件内的设备使用者 | 用 Apple Configurator 等受支持的工具安装。签名检查只报告设备数量，不保证指定设备已在名单中。Ad Hoc 描述文件含设备标识，不要公开分发。 |
+
+命令行等价入口：`python3 -B tool/export_ios.py testflight --team "$TEAM_ID"`（也支持 `ad-hoc`、`--build-number`）。需要管理签名资源时仅在确认授权后追加 `--allow-provisioning-updates`。本地流程测试：`python3 -B tool/test_export_ios.py`，不接入 Apple、不签名。导出检查仅用于发现常见配置错误，不能替代 App Store Connect 的验证与真机安装测试。
+
 ## iOS 在 Mac 上验证
 
 准备装有 Xcode 26 或以上、iOS SDK 和 Flutter 的 Mac，选择正确的 Xcode 开发目录并完成首次启动。工程最低 iOS 15，使用 Swift Package Manager。下面两个命令是各自独立的本地检查，无发布步骤：

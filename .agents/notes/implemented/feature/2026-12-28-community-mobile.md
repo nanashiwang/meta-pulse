@@ -27,3 +27,5 @@ Status: implemented
 [三端界面评审](2026-12-29-metar-design-studio.md)只模拟平台差异，不是 Flutter 升级或签名构建。
 
 [1.1 社交版](2026-12-29-social-blue.md)更换品牌与各页布局，底栏沿用原标签状态和独立发布路由。
+
+[Mac 上导出 iOS 内测包](../process/2026-12-29-ios-test-export.md)是后续独立步骤。离线流程测试不代表已在 Xcode 编译签名或已分发。
