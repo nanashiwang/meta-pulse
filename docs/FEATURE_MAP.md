@@ -256,6 +256,8 @@ Pulse 抽奖卡显示对应闪电奖品的实际附加经验；已确认结果�
 
 - iOS 内测：[Mac 入口](../mobile/Export-iOS.command) → [签名导出与产物校验](../mobile/tool/export_ios.py) · [离线回归](../mobile/tool/test_export_ios.py) · [签名边界](../.agents/notes/implemented/process/2026-12-29-ios-test-export.md)。TestFlight 上传包和登记设备 Ad Hoc 包分开；[无签名预检](../mobile/tool/check_ios.sh)不产出 IPA。不会自动上传或邀请测试者。
 
+- [iOS 云端无签名检查](../.github/workflows/ios-preflight.yml)：标准 macOS 主机，做真机 Release 编译和产物核对，不读取 Apple 凭据，不分发未签名应用，不走论坛部署。[运行边界](../.agents/notes/implemented/process/2026-12-29-ios-cloud.md)。
+
 ## METAR 社交版界面（B 布局、A 钴蓝）
 
 - [网页列表与作者条](../metar-frontend/production/src/home-v2.js) · [网页导航](../metar-frontend/production/src/app.js) · [公共聊天室](../metar-frontend/production/src/lobby.css) · [原生阅读和编辑页](../services/forum-plugin/user-center-pulse/native-shell.css)。宽屏默认丰富，窄屏默认紧凑，尊重个人选择。网页作者来自本页帖子，外圈不表示在线。页头「更多」保留语言和主题，排行榜、成就、审查仍受既有身份与角色限制。

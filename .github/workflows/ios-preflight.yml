@@ -1,0 +1,74 @@
+name: iOS device preflight
+
+# This branch can be checked before merging. Never trigger a forum release or
+# put a developer account, signing key, or provisioned IPA on this public job.
+on:
+  push:
+    branches: [feature/metar-ios-cloud]
+    paths:
+      - .github/workflows/ios-preflight.yml
+      - mobile/**
+      - '!mobile/**/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-preflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  device:
+    if: github.repository == 'nanashiwang/meta-pulse' && github.event.repository.private == false
+    name: Release for iPhone (no signing)
+    runs-on: macos-26
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: mobile
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      PUB_HOSTED_URL: https://pub.dev
+    steps:
+      - name: Check out mobile source only
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: mobile
+      - name: Check Xcode and install pinned Flutter
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          sdk="$RUNNER_TEMP/flutter"
+          git clone --quiet --depth 1 --branch 3.50.4 https://github.com/flutter/flutter.git "$sdk"
+          test "$(git -C "$sdk" rev-parse HEAD)" = fd84ba6db81a704a5cc59ea539c3ecc244c930b3
+          echo "$sdk/bin" >> "$GITHUB_PATH"
+          "$sdk/bin/flutter" precache --ios
+      - name: Prepare hosted dependencies without changing versions or checksums
+        run: |
+          python3 -B tool/test_export_ios.py
+          sed -i '' 's|url: "https://pub.flutter-io.cn"|url: "https://pub.dev"|g' pubspec.lock
+      - name: Analyze, test and compile for physical devices
+        run: |
+          # Xcode failures can be hidden by Flutter's generic exit code. Surface
+          # compiler diagnostics for this unsigned, credential-free check only.
+          if ! bash tool/check_ios.sh device 2>&1 | tee "$RUNNER_TEMP/ios-preflight.log"; then
+            python3 - "$RUNNER_TEMP/ios-preflight.log" <<'PY'
+          import re, sys
+          from pathlib import Path
+          lines = Path(sys.argv[1]).read_text(errors='replace').splitlines()
+          for line in [s for s in lines if re.search(r'error:|error \(Xcode\)|failed to|could not|exception:|version solving failed|requires a higher', s, re.I)][:8]:
+              print('::error::' + line[:420].replace('%', '%25'))
+          PY
+            exit 1
+          fi
+      - name: Verify the device app (not an installable IPA)
+        run: |
+          app=build/ios/iphoneos/Runner.app
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.metarhub.community
+          test "$(plutil -extract CFBundleSupportedPlatforms.0 raw "$app/Info.plist")" = iPhoneOS
+          lipo "$app/Runner" -verify_arch arm64
+          test -f "$app/Frameworks/App.framework/App"
+          echo 'Device Release compiled. No distribution signing, upload, or tester invitation.' >> "$GITHUB_STEP_SUMMARY"

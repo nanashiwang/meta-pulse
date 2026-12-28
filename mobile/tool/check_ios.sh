@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local build only. Never selects an Apple team, signs or uploads an archive.
+# Unsigned preflight only. Never selects an Apple team, signs or uploads an archive.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-device}" in
@@ -15,8 +15,11 @@ xcodebuild -version
 xcrun --sdk iphoneos --show-sdk-version
 flutter --version
 plutil -lint ios/Runner/{Info.plist,PrivacyInfo.xcprivacy,Runner.entitlements} ios/Flutter/AppFrameworkInfo.plist
-flutter pub get
+# Use the source in the checked-in lock on a local Mac. Hosted CI normalizes
+# the source to pub.dev in its disposable checkout before resolving packages.
+export PUB_HOSTED_URL="${PUB_HOSTED_URL:-https://pub.flutter-io.cn}"
+flutter pub get --enforce-lockfile
 dart format --output=none --set-exit-if-changed lib test tool
 flutter analyze --no-pub
-flutter test --no-pub
+flutter test --no-pub --concurrency=2 -r expanded
 flutter build ios --no-pub "${args[@]}"

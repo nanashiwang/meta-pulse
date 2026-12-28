@@ -25,3 +25,5 @@ Status: implemented
 ## Consequences
 
 持有开发者权益仍需受信任的 macOS 签名环境。描述文件检查不替代 Apple 验证、设备名单核对、推送验证或外测审核。构建负责人负责保护归档和 Ad Hoc 包中的设备信息，外部人员通常只需要 TestFlight 邀请。
+
+没有自有 Mac 时可先做[云端无签名预检](2026-12-29-ios-cloud.md)。该检查不使用团队签名，也不代替导出与分发。
