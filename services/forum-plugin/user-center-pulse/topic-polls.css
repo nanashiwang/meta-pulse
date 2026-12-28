@@ -2,10 +2,10 @@
 .metar-poll-composer {
   margin: 24px 0;
   padding: 22px;
-  border: 1px solid var(--metar-border, #dce2df);
+  border: 1px solid var(--metar-border, #e7eaf1);
   border-radius: 12px;
   background: var(--metar-surface, #fff);
-  color: var(--metar-text, #24312b);
+  color: var(--metar-text, #171d2a);
 }
 .metar-topic-poll[hidden] {
   display: none;
@@ -15,7 +15,7 @@
   justify-content: space-between;
   gap: 12px;
   font-size: 12px;
-  color: var(--metar-primary, #1d6549);
+  color: var(--metar-primary, #2052e7);
   margin-bottom: 8px;
 }
 .metar-topic-poll h2 {
@@ -25,7 +25,7 @@
 }
 .metar-poll-muted {
   font-size: 12px;
-  color: var(--metar-muted, #65716b);
+  color: var(--metar-muted, #606b7e);
   line-height: 1.7;
   margin: 10px 0 0;
 }
@@ -43,34 +43,34 @@
   align-items: center;
   gap: 8px 10px;
   padding: 12px 14px;
-  border: 1px solid var(--metar-border, #dce2df);
-  border-radius: 8px;
+  border: 1px solid var(--metar-border, #e7eaf1);
+  border-radius: 14px;
   cursor: pointer;
   overflow-wrap: anywhere;
 }
 .metar-poll-option input {
   width: 16px;
   height: 16px;
-  accent-color: var(--metar-primary, #1d6549);
+  accent-color: var(--metar-primary, #2052e7);
 }
 .metar-poll-option:has(input:checked) {
-  border-color: var(--metar-primary, #1d6549);
+  border-color: var(--metar-primary, #2052e7);
 }
 .metar-poll-count {
   font-size: 12px;
-  color: var(--metar-muted, #65716b);
+  color: var(--metar-muted, #606b7e);
   font-variant-numeric: tabular-nums;
 }
 .metar-poll-track {
   grid-column: 2/4;
   height: 5px;
-  background: var(--metar-soft, #f0f3ef);
+  background: var(--metar-soft, #f5f7fb);
   border-radius: 4px;
   overflow: hidden;
 }
 .metar-poll-track > div {
   height: 100%;
-  background: var(--metar-primary, #1d6549);
+  background: var(--metar-primary, #2052e7);
 }
 .metar-poll-actions {
   display: flex;
@@ -83,15 +83,15 @@
   font: inherit;
   font-size: 13px;
   padding: 7px 12px;
-  border: 1px solid var(--metar-border, #dce2df);
-  border-radius: 7px;
+  border: 1px solid var(--metar-border, #e7eaf1);
+  border-radius: 18px;
   background: var(--metar-surface, #fff);
-  color: var(--metar-text, #24312b);
+  color: var(--metar-text, #171d2a);
 }
 .metar-topic-poll button.metar-poll-primary,
 .metar-poll-composer button.metar-poll-primary {
-  background: var(--metar-primary, #1d6549);
-  color: var(--metar-on-primary, #fff);
+  background: var(--metar-button, #2153ed);
+  color: var(--metar-on-button, #fff);
   border-color: transparent;
 }
 .metar-topic-poll button:disabled,
@@ -117,10 +117,10 @@
 .metar-poll-editor select {
   width: 100%;
   padding: 9px 11px;
-  border: 1px solid var(--metar-border, #dce2df);
+  border: 1px solid var(--metar-border, #e7eaf1);
   border-radius: 6px;
   background: var(--metar-surface, #fff);
-  color: var(--metar-text, #24312b);
+  color: var(--metar-text, #171d2a);
 }
 .metar-poll-option-editor {
   display: grid;
@@ -150,7 +150,7 @@
   font-weight: 600;
 }
 .metar-poll-login {
-  color: var(--metar-primary, #1d6549);
+  color: var(--metar-primary, #2052e7);
 }
 @media (max-width: 580px) {
   .metar-topic-poll,

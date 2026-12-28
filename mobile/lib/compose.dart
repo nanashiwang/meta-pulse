@@ -1,19 +1,19 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
-import 'package:markdown/markdown.dart' as md;
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
+import 'post.dart'
+    show PostAiDisclosure, PostByline, PostMarkdown, postTitleStyle;
 
 const _kinds = {
-  'discussion': ('讨论', Icons.forum_outlined, '分享想法，邀请大家一起讨论…'),
-  'help': ('求助', Icons.help_outline_rounded, '遇到了什么问题？说说你的环境和试过的办法…'),
-  'tutorial': ('教程', Icons.menu_book_outlined, '从准备工作开始，逐步介绍你的方法…'),
-  'resource': ('资源', Icons.bookmarks_outlined, '介绍资源、来源和使用方式…'),
-  'project': ('项目', Icons.layers_outlined, '介绍你的作品、进展和想听到的反馈…'),
-  'poll': ('投票', Icons.poll_outlined, '说说发起投票的背景…'),
+  'discussion': ('讨论', '分享你的想法…'),
+  'help': ('求助', '遇到了什么问题？试过哪些办法？'),
+  'tutorial': ('教程', '写下步骤和心得…'),
+  'resource': ('资源', '介绍资源、来源和用法…'),
+  'project': ('项目', '介绍作品和最新进展…'),
+  'poll': ('投票', '说说投票的背景…'),
 };
 const _durations = [1, 3, 7, 30];
 const _maxTags = 5;
@@ -569,6 +569,7 @@ class _EditorState extends State<_Editor> with WidgetsBindingObserver {
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
+      backgroundColor: _colors.surface,
       builder: (_) => _TagSheet(
         hub: _hub,
         owner: widget.owner,
@@ -656,33 +657,61 @@ class _EditorState extends State<_Editor> with WidgetsBindingObserver {
           backgroundColor: _colors.surface,
           scrolledUnderElevation: 0,
           centerTitle: false,
-          leading: _preview
+          titleSpacing: _preview || Navigator.canPop(context) ? 0 : 18,
+          leading: _preview || Navigator.canPop(context)
               ? IconButton(
-                  tooltip: '返回编辑',
-                  icon: const Icon(Icons.arrow_back_rounded),
-                  onPressed: _busy ? null : _togglePreview,
+                  tooltip: _preview
+                      ? '返回编辑'
+                      : MaterialLocalizations.of(context).backButtonTooltip,
+                  icon: Icon(
+                    _preview
+                        ? Icons.arrow_back_ios_new_rounded
+                        : Icons.close_rounded,
+                    size: 21,
+                  ),
+                  onPressed: _busy ? null : _back,
                 )
               : null,
           title: FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
               title,
-              style: _text.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+              style: _text.titleMedium?.copyWith(fontWeight: FontWeight.w700),
             ),
           ),
           actions: [
             if (ready && !recovery)
               Padding(
-                padding: const EdgeInsets.only(right: 16),
-                child: FilledButton(
+                padding: const EdgeInsets.only(right: 14),
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _preview
+                        ? _colors.primary
+                        : _colors.primaryContainer,
+                    foregroundColor: _preview
+                        ? _colors.onPrimary
+                        : _colors.primary,
+                    minimumSize: const Size(0, 36),
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(horizontal: 15),
+                    textStyle: _text.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                   onPressed: _busy
                       ? null
                       : _preview
                       ? _submit
                       : _togglePreview,
-                  child: _submitting
+                  icon: _submitting
                       ? const _Spinner()
-                      : Text(_preview ? '发布' : '预览'),
+                      : Icon(
+                          _preview
+                              ? Icons.arrow_upward_rounded
+                              : Icons.visibility_outlined,
+                          size: 17,
+                        ),
+                  label: Text(_preview ? '发布' : '预览'),
                 ),
               ),
           ],
@@ -755,7 +784,7 @@ class _EditorState extends State<_Editor> with WidgetsBindingObserver {
           child: SingleChildScrollView(
             controller: _scroll,
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -794,13 +823,8 @@ class _EditorState extends State<_Editor> with WidgetsBindingObserver {
                       _answer ? '原帖信息或撰写设置加载失败' : '撰写设置加载失败',
                       action: _loadContext,
                     ),
-                  if (_answer)
-                    _notice('回答 · ${str(_question['title'], '帖子 #$_qid')}'),
-                  if (_appended && editing)
-                    Text(
-                      '已追加到草稿。公开前请检查引用和隐私。',
-                      style: _text.bodySmall?.copyWith(color: _colors.primary),
-                    ),
+                  if (_answer) _questionTitle(),
+                  if (_appended && editing) _notice('已追加到草稿。公开前请检查引用和隐私。'),
                   if (editing)
                     AbsorbPointer(absorbing: _busy, child: _form())
                   else
@@ -811,9 +835,43 @@ class _EditorState extends State<_Editor> with WidgetsBindingObserver {
           ),
         ),
         if (editing) _toolbar(),
+        if (_preview)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+            child: SizedBox(
+              width: double.infinity,
+              child: TextButton.icon(
+                style: TextButton.styleFrom(
+                  foregroundColor: _colors.primary,
+                  backgroundColor: _colors.primaryContainer,
+                  minimumSize: const Size(0, 46),
+                  shape: const StadiumBorder(),
+                ),
+                onPressed: _busy ? null : _togglePreview,
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                label: const Text('继续编辑'),
+              ),
+            ),
+          ),
       ],
     );
   }
+
+  Widget _questionTitle() => Container(
+    margin: const EdgeInsets.only(bottom: 18),
+    padding: const EdgeInsets.only(left: 12),
+    decoration: BoxDecoration(
+      border: Border(left: BorderSide(color: _colors.primary, width: 3)),
+    ),
+    child: Text(
+      str(_question['title'], '帖子 #$_qid'),
+      style: _text.titleMedium?.copyWith(
+        fontSize: 18,
+        height: 1.5,
+        fontWeight: FontWeight.w700,
+      ),
+    ),
+  );
 
   Widget _saveWarning() => _notice(
     _done ? '内容已提交，本机草稿尚未清除' : '草稿未能存到本机',
@@ -832,6 +890,12 @@ class _EditorState extends State<_Editor> with WidgetsBindingObserver {
       margin: const EdgeInsets.only(bottom: 12),
       child: Row(
         children: [
+          Icon(
+            warning ? Icons.error_outline_rounded : Icons.info_outline_rounded,
+            color: color,
+            size: 18,
+          ),
+          const SizedBox(width: 8),
           Expanded(
             child: Text(
               message,
@@ -848,20 +912,28 @@ class _EditorState extends State<_Editor> with WidgetsBindingObserver {
     );
   }
 
+  // Keep the writing surface borderless even when the app theme outlines
+  // focused form fields (poll options and search still use that treatment).
+  InputDecoration _writingHint(String hint, TextStyle? style) =>
+      InputDecoration.collapsed(
+        hintText: hint,
+        hintStyle: style?.copyWith(color: _colors.outline),
+      ).copyWith(
+        focusedBorder: InputBorder.none,
+        enabledBorder: InputBorder.none,
+      );
+
   Widget _form() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       if (!_answer) ...[
-        _metadata(),
-        const SizedBox(height: 10),
+        _kindPicker(),
+        const SizedBox(height: 18),
         TextFormField(
           key: const ValueKey('post-title'),
           initialValue: _draft.title,
-          style: _text.headlineSmall?.copyWith(
-            fontWeight: FontWeight.w700,
-            height: 1.35,
-          ),
-          decoration: const InputDecoration.collapsed(hintText: '写个标题'),
+          style: postTitleStyle(context),
+          decoration: _writingHint('写个标题', postTitleStyle(context)),
           keyboardType: TextInputType.text,
           textInputAction: TextInputAction.next,
           maxLines: null,
@@ -870,7 +942,10 @@ class _EditorState extends State<_Editor> with WidgetsBindingObserver {
             _change();
           },
         ),
-        const Divider(height: 32),
+        Divider(
+          height: 32,
+          color: _colors.outlineVariant.withValues(alpha: .65),
+        ),
       ],
       TextField(
         key: _editor,
@@ -880,22 +955,26 @@ class _EditorState extends State<_Editor> with WidgetsBindingObserver {
         maxLines: null,
         keyboardType: TextInputType.multiline,
         textCapitalization: TextCapitalization.sentences,
-        style: _text.bodyLarge?.copyWith(fontSize: 17, height: 1.65),
-        decoration: InputDecoration.collapsed(
-          hintText: _answer ? '写下你的回答，可以补充步骤和依据…' : _kinds[_draft.kind]!.$3,
+        style: _text.bodyLarge?.copyWith(
+          fontSize: 16,
+          height: 1.8,
+          letterSpacing: .1,
+        ),
+        decoration: _writingHint(
+          _answer ? '分享你的解决方法…' : _kinds[_draft.kind]!.$2,
+          _text.bodyLarge?.copyWith(height: 1.8),
         ),
         onChanged: (text) {
           _draft.content = text;
           _change();
         },
       ),
+      Divider(height: 28, color: _colors.outlineVariant.withValues(alpha: .65)),
+      if (!_answer) _tags(),
       if (_draft.isPoll) _pollForm(),
-      const Divider(height: 28),
-      SwitchListTile.adaptive(
-        contentPadding: EdgeInsets.zero,
+      PostAiDisclosure(
+        explain: true,
         value: _draft.ai,
-        title: const Text('包含 AI 生成内容'),
-        subtitle: const Text('如使用 AI 起草或实质改写，请标注。简单校对无需标注。'),
         onChanged: (enabled) {
           _draft.ai = enabled;
           _change();
@@ -904,78 +983,83 @@ class _EditorState extends State<_Editor> with WidgetsBindingObserver {
     ],
   );
 
-  Widget _metadata() {
-    final kind = _kinds[_draft.kind]!;
-    return Wrap(
-      spacing: 8,
-      runSpacing: 2,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        PopupMenuButton<String>(
-          tooltip: '选择帖子类型',
-          initialValue: _draft.kind,
-          position: PopupMenuPosition.under,
-          onSelected: (kind) {
-            _draft.kind = kind;
-            _change();
-          },
-          itemBuilder: (_) => [
-            for (final entry in _kinds.entries)
-              PopupMenuItem(
-                value: entry.key,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(entry.value.$2, size: 19),
-                    const SizedBox(width: 10),
-                    Text(entry.value.$1),
-                  ],
+  Widget _kindPicker() => LayoutBuilder(
+    builder: (context, constraints) {
+      final labelWidth = MediaQuery.textScalerOf(context).scale(13) * 2 + 18;
+      final columns = constraints.maxWidth >= labelWidth * 6
+          ? 6
+          : constraints.maxWidth >= labelWidth * 3
+          ? 3
+          : 2;
+      return Wrap(
+        spacing: 4,
+        runSpacing: 4,
+        children: [
+          for (final entry in _kinds.entries)
+            SizedBox(
+              width: ((constraints.maxWidth + 4) / columns - 4).floorToDouble(),
+              child: Semantics(
+                selected: entry.key == _draft.kind,
+                child: TextButton(
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(0, 36),
+                    backgroundColor: entry.key == _draft.kind
+                        ? _colors.primaryContainer
+                        : null,
+                    foregroundColor: entry.key == _draft.kind
+                        ? _colors.primary
+                        : _colors.onSurfaceVariant,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    textStyle: _text.labelLarge?.copyWith(
+                      fontSize: 13,
+                      fontWeight: entry.key == _draft.kind
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                    ),
+                  ),
+                  onPressed: () {
+                    if (entry.key == _draft.kind) return;
+                    _draft.kind = entry.key;
+                    _change();
+                  },
+                  child: Text(entry.value.$1),
                 ),
               ),
-          ],
-          child: Container(
-            decoration: BoxDecoration(
-              color: _colors.primary.withValues(alpha: .1),
-              borderRadius: BorderRadius.circular(30),
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(kind.$2, size: 18, color: _colors.primary),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    kind.$1,
-                    style: _text.labelLarge?.copyWith(color: _colors.primary),
-                  ),
-                ),
-                Icon(
-                  Icons.keyboard_arrow_down_rounded,
-                  size: 18,
-                  color: _colors.primary,
-                ),
-              ],
+        ],
+      );
+    },
+  );
+
+  Widget _tags() => Wrap(
+    spacing: 8,
+    runSpacing: 2,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      for (final tag in _draft.tags)
+        _tagChip(context, '# ${_label(tag)}', () {
+          _draft.tags.remove(tag);
+          _change();
+        }),
+      if (_draft.tags.length < _maxTags)
+        TextButton.icon(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(0, 34),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            backgroundColor: _colors.surfaceContainerLow,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
             ),
           ),
+          onPressed: _chooseTags,
+          icon: const Icon(Icons.tag_rounded, size: 17),
+          label: const Text('添加标签'),
         ),
-        for (final tag in _draft.tags)
-          InputChip(
-            label: Text('# ${_label(tag)}', overflow: TextOverflow.ellipsis),
-            onDeleted: () {
-              _draft.tags.remove(tag);
-              _change();
-            },
-          ),
-        if (_draft.tags.length < _maxTags)
-          TextButton.icon(
-            onPressed: _chooseTags,
-            icon: const Icon(Icons.add, size: 18),
-            label: const Text('添加标签'),
-          ),
-      ],
-    );
-  }
+    ],
+  );
 
   Widget _toolbar() {
     final status = _saveFailed
@@ -985,51 +1069,61 @@ class _EditorState extends State<_Editor> with WidgetsBindingObserver {
         : _restored
         ? '本机已存'
         : 'Markdown';
-    return DecoratedBox(
+    final color = _saveFailed ? _colors.error : _colors.onSurfaceVariant;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: _colors.surfaceContainerLow,
+        color: _colors.surface,
         border: Border(
-          top: BorderSide(color: _colors.outlineVariant.withValues(alpha: .5)),
+          top: BorderSide(
+            color: _colors.outlineVariant.withValues(alpha: .65),
+            width: .75,
+          ),
         ),
       ),
       child: Row(
         children: [
-          const SizedBox(width: 8),
           IconButton(
             tooltip: '插入图片',
+            style: IconButton.styleFrom(
+              foregroundColor: _colors.primary,
+              backgroundColor: _colors.primaryContainer,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
             onPressed: _busy ? null : _upload,
             icon: _uploading
                 ? const _Spinner()
-                : const Icon(Icons.image_outlined),
+                : const Icon(Icons.add_photo_alternate_outlined, size: 22),
           ),
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final tool in const [
-                    ('加粗', Icons.format_bold_rounded, '**', '**'),
-                    ('标题', Icons.title_rounded, '## ', ''),
-                    ('引用', Icons.format_quote_rounded, '> ', ''),
-                    ('代码', Icons.code_rounded, '`', '`'),
-                    ('列表', Icons.format_list_bulleted_rounded, '- ', ''),
-                  ])
-                    IconButton(
-                      tooltip: tool.$1,
-                      icon: Icon(tool.$2, size: 22),
-                      onPressed: _busy ? null : () => _insert(tool.$3, tool.$4),
-                    ),
-                ],
-              ),
+          const SizedBox(width: 4),
+          Expanded(child: LayoutBuilder(builder: _formatTools)),
+          Container(
+            margin: const EdgeInsets.only(left: 6, right: 4),
+            padding: const EdgeInsets.only(left: 10),
+            // Reserve a stable slot so autosave doesn't move the tools.
+            width: MediaQuery.textScalerOf(context)
+                .scale(76)
+                .clamp(76.0, 112.0),
+            decoration: BoxDecoration(
+              border: Border(left: BorderSide(color: _colors.outlineVariant)),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 6, 16, 6),
-            child: Text(
-              '$status\n${_draft.content.runes.length} 字',
-              textAlign: TextAlign.end,
-              style: _text.labelSmall?.copyWith(
-                color: _saveFailed ? _colors.error : _colors.onSurfaceVariant,
+            child: DefaultTextStyle(
+              style: _text.labelSmall!.copyWith(
+                color: color,
+                height: 1.5,
+                fontWeight: FontWeight.w600,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(status),
+                  Text('${_draft.content.runes.length} 字'),
+                ],
               ),
             ),
           ),
@@ -1038,23 +1132,81 @@ class _EditorState extends State<_Editor> with WidgetsBindingObserver {
     );
   }
 
+  Widget _formatTools(BuildContext context, BoxConstraints constraints) {
+    const tools = [
+      ('加粗', Icons.format_bold_rounded, '**', '**'),
+      ('代码', Icons.code_rounded, '`', '`'),
+      ('标题', Icons.title_rounded, '## ', ''),
+      ('引用', Icons.format_quote_rounded, '> ', ''),
+      ('列表', Icons.format_list_bulleted_rounded, '- ', ''),
+    ];
+    // Leave the status and image action visible without clipping the last tool.
+    final slots = (constraints.maxWidth / 42).floor().clamp(1, tools.length);
+    final visible = slots == tools.length ? slots : slots - 1;
+    return Row(
+      children: [
+        for (final tool in tools.take(visible))
+          Flexible(
+            child: IconButton(
+              tooltip: tool.$1,
+              color: _colors.onSurface,
+              icon: Icon(tool.$2, size: 22),
+              onPressed: _busy ? null : () => _insert(tool.$3, tool.$4),
+            ),
+          ),
+        if (visible < tools.length)
+          Flexible(
+            child: PopupMenuButton<int>(
+              tooltip: '更多格式',
+              enabled: !_busy,
+              icon: const Icon(Icons.more_horiz_rounded),
+              itemBuilder: (_) => [
+                for (var i = visible; i < tools.length; i++)
+                  PopupMenuItem(
+                    value: i,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(tools[i].$2, size: 20),
+                        const SizedBox(width: 10),
+                        Text(tools[i].$1),
+                      ],
+                    ),
+                  ),
+              ],
+              onSelected: (i) => _insert(tools[i].$3, tools[i].$4),
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _pollForm() {
     final poll = _draft.poll;
+    InputDecoration field(String title) => InputDecoration(
+      labelText: title,
+      filled: true,
+      fillColor: _colors.surface,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide.none,
+      ),
+    );
     return _pollPanel([
       TextFormField(
         initialValue: poll.title,
-        decoration: const InputDecoration(labelText: '投票题目'),
+        decoration: field('投票题目'),
         onChanged: (value) {
           poll.title = value;
           _change();
         },
       ),
-      for (var i = 0; i < poll.options.length; i++)
+      for (var i = 0; i < poll.options.length; i++) ...[
+        const SizedBox(height: 10),
         TextFormField(
           key: ValueKey((poll.options.length, i)),
           initialValue: poll.options[i],
-          decoration: InputDecoration(
-            labelText: '选项 ${i + 1}',
+          decoration: field('选项 ${i + 1}').copyWith(
             suffixIcon: poll.options.length == 2
                 ? null
                 : IconButton(
@@ -1076,6 +1228,7 @@ class _EditorState extends State<_Editor> with WidgetsBindingObserver {
             _change();
           },
         ),
+      ],
       if (poll.options.length < 10)
         Align(
           alignment: AlignmentDirectional.centerStart,
@@ -1088,42 +1241,57 @@ class _EditorState extends State<_Editor> with WidgetsBindingObserver {
             label: const Text('添加选项'),
           ),
         ),
-      const SizedBox(height: 10),
       Wrap(
-        spacing: 18,
+        spacing: 10,
+        runSpacing: 8,
         children: [
-          DropdownButton<int>(
-            value: poll.maxChoices,
-            items: [
-              for (var i = 1; i <= poll.options.length; i++)
-                DropdownMenuItem(value: i, child: Text(_limit(i))),
-            ],
-            onChanged: (value) {
-              poll.maxChoices = value!;
-              _change();
-            },
-          ),
-          DropdownButton<int>(
-            value: poll.days,
-            items: [
-              for (final day in _durations)
-                DropdownMenuItem(value: day, child: Text('$day 天后截止')),
-            ],
-            onChanged: (value) {
-              poll.days = value!;
-              _change();
-            },
-          ),
+          _pollMenu(poll.maxChoices, {
+            for (var i = 1; i <= poll.options.length; i++) i: _limit(i),
+          }, (value) => poll.maxChoices = value),
+          _pollMenu(poll.days, {
+            for (final day in _durations) day: '$day 天后截止',
+          }, (value) => poll.days = value),
         ],
       ),
     ]);
   }
 
+  Widget _pollMenu(
+    int value,
+    Map<int, String> labels,
+    ValueChanged<int> update,
+  ) => PopupMenuButton<int>(
+    initialValue: value,
+    onSelected: (next) {
+      update(next);
+      _change();
+    },
+    itemBuilder: (_) => [
+      for (final entry in labels.entries)
+        PopupMenuItem(value: entry.key, child: Text(entry.value)),
+    ],
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              labels[value]!,
+              style: _text.labelLarge?.copyWith(color: _colors.primary),
+            ),
+          ),
+          Icon(Icons.expand_more_rounded, size: 18, color: _colors.primary),
+        ],
+      ),
+    ),
+  );
+
   String _limit(int count) => count == 1 ? '单选' : '最多选 $count 项';
 
   Widget _pollPanel(List<Widget> children) => Container(
-    margin: const EdgeInsets.only(top: 12),
-    padding: const EdgeInsets.all(16),
+    margin: const EdgeInsets.symmetric(vertical: 12),
+    padding: const EdgeInsets.all(14),
     decoration: BoxDecoration(
       color: _colors.primary.withValues(alpha: .06),
       borderRadius: BorderRadius.circular(18),
@@ -1152,8 +1320,8 @@ class _EditorState extends State<_Editor> with WidgetsBindingObserver {
             children: [
               Icon(
                 poll.maxChoices == 1
-                    ? Icons.radio_button_unchecked
-                    : Icons.check_box_outline_blank,
+                    ? Icons.circle_outlined
+                    : Icons.check_box_outline_blank_rounded,
                 color: _colors.primary,
                 size: 18,
               ),
@@ -1171,78 +1339,55 @@ class _EditorState extends State<_Editor> with WidgetsBindingObserver {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (problem != null) _notice(problem, warning: true),
-        if (!_answer) ...[
-          Text(
-            [
-              _kinds[_draft.kind]!.$1,
-              for (final tag in _draft.tags) '#${_label(tag)}',
-            ].join('   '),
-            style: _text.labelLarge?.copyWith(color: _colors.primary),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            _draft.title.trim(),
-            style: _text.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 16),
-        ],
-        Row(
-          children: [
-            Avatar(_hub.user, size: 32),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(displayName(_hub.user), style: _text.titleSmall),
-            ),
-          ],
+        PostByline(
+          user: obj(_hub.user),
+          kind: _answer ? null : _kinds[_draft.kind]!.$1,
+          size: _answer ? 36 : 42,
+          meta: _draft.ai ? '含 AI 生成内容' : '未标注 AI 生成内容',
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 14),
+        if (!_answer) ...[
+          Text(_draft.title.trim(), style: postTitleStyle(context)),
+          const SizedBox(height: 14),
+        ],
         if (_draft.content.trim().isNotEmpty)
-          MarkdownBody(
-            data: _draft.content,
-            extensionSet: md.ExtensionSet.gitHubFlavored,
-            styleSheet:
-                MarkdownStyleSheet.fromMaterialUiTheme(Theme.of(context))
-                    .copyWith(
-                      p: _text.bodyLarge?.copyWith(height: 1.7),
-                      blockSpacing: 14,
-                    ),
-            // Never let unsubmitted Markdown fetch arbitrary external URLs or
-            // read local files. Only render images accepted by the shared policy.
-            imageBuilder: (uri, _, alt) {
-              final url = imageUrl(uri.toString());
-              if (url == null) return const Text('〔外部图片，预览时不加载〕');
-              return ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Image.network(
-                  url,
-                  fit: BoxFit.contain,
-                  cacheWidth: 1080,
-                  semanticLabel: alt,
-                  errorBuilder: (_, _, _) => const Text('〔图片暂时无法预览〕'),
-                ),
-              );
-            },
-          )
+          PostMarkdown(hub: _hub, data: _draft.content, preview: true)
         else
           Text(
             '暂无正文',
             style: _text.bodyMedium?.copyWith(color: _colors.onSurfaceVariant),
           ),
+        if (!_answer && _draft.tags.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                for (final tag in _draft.tags)
+                  Text(
+                    '# ${_label(tag)}',
+                    style: _text.labelLarge?.copyWith(color: _colors.primary),
+                  ),
+              ],
+            ),
+          ),
         if (_draft.isPoll) _pollPreview(),
-        const Divider(height: 34),
-        Text(
-          _draft.ai ? '含 AI 生成内容' : '未标注 AI 生成内容',
-          style: _text.bodySmall?.copyWith(color: _colors.onSurfaceVariant),
-        ),
-        const SizedBox(height: 14),
-        OutlinedButton.icon(
-          onPressed: _busy ? null : _togglePreview,
-          icon: const Icon(Icons.edit_outlined, size: 18),
-          label: const Text('继续编辑'),
-        ),
       ],
     );
   }
+}
+
+Widget _tagChip(BuildContext context, String label, VoidCallback remove) {
+  final colors = Theme.of(context).colorScheme;
+  return InputChip(
+    side: BorderSide.none,
+    backgroundColor: colors.primaryContainer,
+    labelStyle: TextStyle(color: colors.primary, fontWeight: FontWeight.w600),
+    label: Text(label, overflow: TextOverflow.ellipsis),
+    deleteIcon: Icon(Icons.close_rounded, color: colors.primary, size: 16),
+    onDeleted: remove,
+  );
 }
 
 class _Spinner extends StatelessWidget {
@@ -1327,6 +1472,7 @@ class _TagSheetState extends State<_TagSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     final recommended = rows(widget.settings['recommend_tags']);
     final recommendedSlugs = recommended.map(_slug).toSet();
     final reserved = rows(widget.settings['reserved_tags']).map(_slug).toSet();
@@ -1351,7 +1497,8 @@ class _TagSheetState extends State<_TagSheet> {
                     Expanded(
                       child: Text(
                         '标签  ${_selected.length}/$_maxTags',
-                        style: Theme.of(context).textTheme.titleMedium,
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w700),
                       ),
                     ),
                     TextButton(
@@ -1365,9 +1512,15 @@ class _TagSheetState extends State<_TagSheet> {
                   child: ListView(
                     children: [
                       TextField(
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           hintText: '搜索已有标签',
-                          prefixIcon: Icon(Icons.search),
+                          prefixIcon: const Icon(Icons.search_rounded),
+                          filled: true,
+                          fillColor: colors.surfaceContainerLow,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide.none,
+                          ),
                         ),
                         onChanged: _schedule,
                       ),
@@ -1377,12 +1530,10 @@ class _TagSheetState extends State<_TagSheet> {
                           spacing: 8,
                           children: [
                             for (final tag in _selected.values)
-                              InputChip(
-                                label: Text(
-                                  _label(tag),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                onDeleted: () => setState(
+                              _tagChip(
+                                context,
+                                _label(tag),
+                                () => setState(
                                   () => _selected.remove(_slug(tag)),
                                 ),
                               ),
@@ -1416,6 +1567,17 @@ class _TagSheetState extends State<_TagSheet> {
                         children: [
                           for (final entry in tags.entries)
                             FilterChip(
+                              side: BorderSide.none,
+                              backgroundColor: colors.surfaceContainerLow,
+                              selectedColor: colors.primary.withValues(
+                                alpha: .12,
+                              ),
+                              checkmarkColor: colors.primary,
+                              labelStyle: TextStyle(
+                                color: _selected.containsKey(entry.key)
+                                    ? colors.primary
+                                    : colors.onSurface,
+                              ),
                               avatar:
                                   reserved.contains(entry.key) ||
                                       entry.value['reserved'] == true

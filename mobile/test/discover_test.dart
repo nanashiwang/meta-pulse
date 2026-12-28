@@ -5,8 +5,19 @@ import 'package:material_ui/material_ui.dart';
 import 'package:metar_community/core.dart';
 import 'package:metar_community/creator.dart';
 import 'package:metar_community/discover.dart';
+import 'package:metar_community/hub.dart';
+import 'package:metar_community/local.dart';
+import 'package:metar_community/me.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _Api implements Api {
+  @override
+  void Function()? onExpired;
+  @override
+  Future<Json> Function(String)? challenge;
+  @override
+  void dispose() {}
+
   final reads = <(String, Json)>[];
   final writes = <(String, Json, String?)>[];
   final replies = <String, FutureOr<dynamic> Function(Json)>{};
@@ -47,7 +58,12 @@ class _Hub extends ChangeNotifier implements Hub {
   String get userId => str(user?['id']);
   int logins = 0;
   (String, String?)? post;
-  String? profile, web;
+  String? profile, web, image;
+
+  @override
+  Future<void> showImage(BuildContext context, String url) async {
+    image = url;
+  }
 
   void account(String? name) {
     user = name == null
@@ -92,6 +108,25 @@ class _Hub extends ChangeNotifier implements Hub {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+// Keep real local preferences and navigation, without starting a session.
+class _MeHub extends AppHub {
+  _MeHub(super.library, _Api client) : super(client: client);
+  Json? viewer;
+  void signIn() {
+    viewer = {..._author, 'id': '17', 'question_count': 22, 'answer_count': 8};
+    library.switchAccount(userId);
+    notifyListeners();
+  }
+
+  @override
+  Json? get user => viewer;
+  @override
+  String get userId => str(viewer?['id']);
+
+  @override
+  Future<bool> requireLogin(BuildContext context) async => signedIn;
+}
+
 const _author = {
   'username': 'mori',
   'display_name': '小森',
@@ -124,6 +159,8 @@ Future<void> _show(
   Widget page, {
   double scale = 1,
   double width = 390,
+  Brightness brightness = Brightness.dark,
+  GlobalKey<NavigatorState>? navigatorKey,
 }) async {
   t.view.devicePixelRatio = 1;
   t.view.physicalSize = Size(width, 850);
@@ -131,14 +168,14 @@ Future<void> _show(
   addTearDown(t.view.resetDevicePixelRatio);
   await t.pumpWidget(
     MaterialApp(
-      theme: ThemeData.dark(),
-      home: MediaQuery(
-        data: MediaQueryData(
-          size: Size(width, 850),
-          textScaler: TextScaler.linear(scale),
-        ),
-        child: page,
+      navigatorKey: navigatorKey,
+      theme: ThemeData(brightness: brightness),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(scale)),
+        child: child!,
       ),
+      home: page,
     ),
   );
   await t.pumpAndSettle();
@@ -153,6 +190,170 @@ Future<void> _tap(WidgetTester t, String text) async {
 }
 
 void main() {
+  testWidgets(
+    'work byline opens the creator, wide cover opens the work and detail preview',
+    (t) async {
+      final hub = _Hub();
+      const path = '/uploads/cover.webp';
+      final work = {
+        ..._work,
+        'entry': {...obj(_work['entry']), 'cover_url': path},
+        'featured': true,
+        'view_count': 124,
+      };
+      hub.api.replies['/metar/marketplace/items'] = (_) => {
+        'count': 1,
+        'items': [work],
+      };
+      hub.api.replies['/metar/marketplace/items/701'] = (_) => {'item': work};
+      // The feed has 16px side insets, the detail 18px. Serve both from memory.
+      for (final width in [288, 284]) {
+        final provider = ResizeImage(
+          NetworkImage(imageUrl(path)!),
+          width: width,
+        );
+        final key = await provider.obtainKey(ImageConfiguration.empty);
+        final image = await t.runAsync(
+          () => createTestImage(width: 20, height: 10),
+        );
+        imageCache.putIfAbsent(
+          key,
+          () => OneFrameImageStreamCompleter(
+            Future.value(ImageInfo(image: image!)),
+          ),
+        );
+        addTearDown(() => imageCache.evict(key));
+      }
+      await _show(
+        t,
+        DiscoverPage(hub: hub),
+        width: 320,
+        scale: 1.35,
+        brightness: Brightness.light,
+      );
+      final cover = find.byType(RawImage);
+      final title = find.text('阅读计时器');
+      expect(
+        t.getTopLeft(find.text('小森')).dy,
+        lessThan(t.getTopLeft(title).dy),
+      );
+      expect(t.getSize(cover).width, t.getSize(title).width);
+      expect(t.getSize(cover).aspectRatio, closeTo(1.96, .01));
+      await _tap(t, '小森');
+      expect(hub.profile, 'mori');
+      expect(hub.api.reads, hasLength(1));
+      await t.ensureVisible(cover);
+      await t.pumpAndSettle();
+      await t.tap(cover);
+      await t.pumpAndSettle();
+      expect(find.text('集市详情'), findsOneWidget);
+      await t.tap(find.bySemanticsLabel('查看作品封面'));
+      await t.pumpAndSettle();
+      expect(hub.image, imageUrl(path));
+      expect(hub.api.writes, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'hidden milestones stay private and invalid covers do not block profile tabs',
+    (t) async {
+      final hub = _Hub();
+      hub.api.replies['/metar/creators/profile'] = (_) => {
+        ..._author,
+        'display_name': '一个很长很长的公开昵称用来测试文字换行',
+        'background': 'photo',
+        'cover': 'not-base64!',
+        'avatar_frame': 'tide',
+        'badge_mode': 'hidden',
+        'milestones': {'accepted': 88},
+        'featured': [
+          {'title': '置顶文章', 'id': '81'},
+        ],
+        'columns': [_column],
+      };
+      await _show(
+        t,
+        CreatorPage(hub: hub, username: 'mori'),
+        width: 320,
+        scale: 1.5,
+      );
+      expect(find.textContaining('回答被采纳', findRichText: true), findsNothing);
+      expect(find.text('创作数据'), findsNothing);
+      await _tap(t, '置顶文章');
+      expect(hub.post, ('81', null));
+      await _tap(t, '专栏');
+      expect(find.text('入门笔记'), findsOneWidget);
+      expect(hub.api.writes, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'my library loads favorites only on demand, local settings and version stay reachable',
+    (t) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final api = _Api();
+      final hub = _MeHub(Library(prefs), api);
+      addTearDown(hub.dispose);
+      api.replies['/metar/experience/profile'] = (_) => {
+        'level': {'number': 3},
+      };
+      api.replies['/personal/collection/page'] = (_) => {
+        'count': 1,
+        'list': [
+          {
+            'question': {'id': '101', 'title': '只在列表展示的收藏'},
+          },
+        ],
+      };
+      await _show(
+        t,
+        ListenableBuilder(
+          listenable: hub,
+          builder: (_, _) => MePage(hub: hub),
+        ),
+        width: 320,
+        scale: 1.4,
+        brightness: Brightness.light,
+        navigatorKey: hub.nav,
+      );
+      await _tap(t, '我的收藏');
+      expect(find.text('登录 / 注册'), findsOneWidget);
+      expect(api.reads, isEmpty);
+      hub.signIn();
+      await t.pumpAndSettle();
+      expect(find.text('Lv.3'), findsOneWidget);
+      expect(find.text('写帖子'), findsOneWidget);
+      expect(api.reads, hasLength(1));
+      await _tap(t, '我的收藏');
+      expect(find.text('只在列表展示的收藏'), findsOneWidget);
+      expect(api.reads.last.$2['username'], 'mori');
+      await t.pageBack();
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('设置'));
+      await t.pumpAndSettle();
+      await _tap(t, '深色');
+      expect(hub.theme, ThemeMode.dark);
+      await _tap(t, '记录阅读历史');
+      expect(prefs.getBool('member.17.noHistory'), isTrue);
+      await _tap(t, '消息与免打扰');
+      await _tap(t, '站内新消息提示');
+      expect(hub.showingToasts, isFalse);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      final version = find.text('METAR 社区 · 1.1 内测版');
+      await t.scrollUntilVisible(
+        version,
+        230,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await t.pumpAndSettle();
+      expect(version, findsOneWidget);
+      expect(find.text('申请注销社区账号'), findsOneWidget);
+      expect(api.writes, isEmpty);
+    },
+  );
+
   testWidgets('guest sees public work, follows native links and cannot write', (
     t,
   ) async {

@@ -113,11 +113,18 @@ Future<void> _open(
   String? initialText,
   String? kind,
   double scale = 1,
+  bool dark = false,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
       key: UniqueKey(),
-      theme: ThemeData(colorSchemeSeed: const Color(0xff176b4c)),
+      theme: ThemeData(
+        brightness: dark ? Brightness.dark : Brightness.light,
+        colorSchemeSeed: const Color(0xff2052e7),
+        inputDecorationTheme: const InputDecorationThemeData(
+          focusedBorder: OutlineInputBorder(),
+        ),
+      ),
       home: MediaQuery(
         data: MediaQueryData.fromView(tester.view)
             .copyWith(textScaler: TextScaler.linear(scale)),
@@ -417,6 +424,83 @@ void main() {
   );
 
   testWidgets(
+    'narrow dark editor keeps selected Markdown and draft state across types and preview',
+    (t) async {
+      t.view.physicalSize = const Size(320, 690);
+      t.view.devicePixelRatio = 1;
+      t.view.viewInsets = const FakeViewPadding(bottom: 272);
+      addTearDown(t.view.resetViewInsets);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      final h = _Hub();
+      await _open(t, h, scale: 1.5, dark: true);
+      final bold = find.byTooltip('加粗');
+      final position = t.getCenter(bold);
+      expect(position.dy, lessThan(690 - 272));
+      await _tap(t, '项目');
+      await t.enterText(find.byKey(const ValueKey('post-title')), '我的第一份作品');
+      await t.enterText(_body, '🌱项目进度');
+      final field = t.widget<TextField>(_body);
+      expect(field.decoration?.focusedBorder, InputBorder.none);
+      field.controller!.selection = const TextSelection(
+        baseOffset: 2,
+        extentOffset: 4,
+      );
+      expect(t.getCenter(bold), position);
+      await t.tap(bold);
+      await t.pumpAndSettle();
+      expect(_content(t), '🌱**项目**进度');
+      field.controller!.selection = const TextSelection.collapsed(offset: 0);
+      await t.tap(find.byTooltip('更多格式'));
+      await t.pumpAndSettle();
+      await _tap(t, '引用');
+      expect(_content(t), '> 🌱**项目**进度');
+      await _tap(t, '投票');
+      expect(find.text('投票题目'), findsOneWidget);
+      await _tap(t, '项目');
+      expect(find.text('投票题目'), findsNothing);
+      await _tap(t, '预览');
+      expect(
+        t.getTopLeft(find.byType(Avatar)).dy,
+        lessThan(t.getTopLeft(find.text('我的第一份作品')).dy),
+      );
+      expect(
+        t.widget<MarkdownBody>(find.byType(MarkdownBody)).data,
+        '> 🌱**项目**进度',
+      );
+      expect(find.byTooltip('插入图片'), findsNothing);
+      await _tap(t, '继续编辑');
+      expect(_content(t), '> 🌱**项目**进度');
+      await t.pump(const Duration(milliseconds: 500));
+      expect(jsonDecode(h.drafts['question']!)['metar_kind'], 'project');
+      expect(h.api.writes, isEmpty);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'unpublished links stay inert and remote or local-file images are not loaded',
+    (t) async {
+      final h = _Hub();
+      await _open(t, h, questionId: _question, dark: true);
+      const content =
+          '[链接](https://example.org/)\n\n![外部](https://example.org/a.png)\n\n![文件](file:///sample.png)';
+      await t.enterText(_body, content);
+      await _tap(t, '预览');
+      expect(find.text('〔外部图片，预览时不加载〕'), findsNWidgets(2));
+      expect(find.byType(Image), findsNothing);
+      expect(
+        t.widget<MarkdownBody>(find.byType(MarkdownBody)).onTapLink,
+        isNull,
+      );
+      await _tap(t, '继续编辑');
+      expect(_content(t), content);
+      expect(h.api.uploads, 0);
+      expect(h.api.writes, isEmpty);
+    },
+  );
+
+  testWidgets(
     'failed local save blocks publishing and a rejected request keeps every editable field',
     (tester) async {
       final hub = _Hub()..saveError = true;
@@ -439,10 +523,7 @@ void main() {
       expect(find.text('资源'), findsOneWidget);
       expect(find.text('一份完整的开发记录'), findsOneWidget);
       expect(find.text('# 开发'), findsOneWidget);
-      expect(
-        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
-        isTrue,
-      );
+      expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
       expect(_content(tester), '这里是 **正文** 和代码。');
       expect(find.textContaining('上次提交结果未确认'), findsNothing);
     },

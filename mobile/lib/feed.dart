@@ -127,6 +127,8 @@ class _Entry {
   final String? answerId;
   final Json data;
   final Json author;
+  String get username =>
+      author['username'] is String ? (author['username'] as String).trim() : '';
 
   static _Entry? parse(
     Json row, {
@@ -212,6 +214,7 @@ class _Results extends StatefulWidget {
     this.tag = '',
     this.query = '',
     this.filters = _defaults,
+    this.homeFilters,
     this.refreshTags,
   }) : super(key: ValueKey((order, tag, query, filters)));
 
@@ -221,6 +224,8 @@ class _Results extends StatefulWidget {
   final String query;
   final _Filters filters;
   final ValueChanged<String> onTag;
+  // A tag-only search also reads the question stream, but is not the home feed.
+  final Widget? homeFilters;
   final VoidCallback? refreshTags;
 
   bool get search => query.isNotEmpty;
@@ -256,6 +261,9 @@ class _ResultsState extends State<_Results> {
   List<String> _scoredFor = const [];
   final _seen = <(String, String?)>{};
   final _chats = <String, int>{};
+  // Re-ranking after an interest change can interleave later pages. Keep
+  // the strip tied to the same first-page records, in current display order.
+  final _firstBatch = <_Entry>{};
   int _next = 1;
   int _total = 0;
   int _generation = 0;
@@ -386,6 +394,11 @@ class _ResultsState extends State<_Results> {
           _seen.clear();
           _chats.clear();
         }
+        if (page == 1 && widget.homeFilters != null) {
+          _firstBatch
+            ..clear()
+            ..addAll(batch);
+        }
         _entries.addAll(batch);
         if (widget.order == _Order.recommended) {
           _scoredFor = List.of(widget.hub.interests);
@@ -491,7 +504,9 @@ class _ResultsState extends State<_Results> {
   @override
   Widget build(BuildContext context) {
     final summary = widget.search && _entries.isNotEmpty;
-    final inset = summary ? 1 : 0;
+    final filters = widget.homeFilters;
+    final inset = filters != null || summary ? 1 : 0;
+    final entries = widget.order == _Order.recommended ? _ranked : _entries;
     return RefreshIndicator(
       onRefresh: () => _load(refresh: true),
       child: ListView.builder(
@@ -500,7 +515,22 @@ class _ResultsState extends State<_Results> {
         physics: const AlwaysScrollableScrollPhysics(),
         itemCount: _entries.length + inset + 1,
         itemBuilder: (context, i) {
-          if (i < inset) {
+          if (i == 0 && filters != null) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                filters,
+                if (!widget.hub.compact && _firstBatch.isNotEmpty)
+                  _AuthorStrip(
+                    hub: widget.hub,
+                    entries: entries
+                        .where(_firstBatch.contains)
+                        .take(_firstBatch.length),
+                  ),
+              ],
+            );
+          }
+          if (i == 0 && summary) {
             return Padding(
               padding: const EdgeInsets.fromLTRB(18, 10, 18, 2),
               child: Text(
@@ -510,9 +540,7 @@ class _ResultsState extends State<_Results> {
             );
           }
           if (i - inset == _entries.length) return _tail(context);
-          final entry = (widget.order == _Order.recommended
-              ? _ranked
-              : _entries)[i - inset];
+          final entry = entries[i - inset];
           return _Story(
             hub: widget.hub,
             entry: entry,
@@ -529,11 +557,88 @@ class _ResultsState extends State<_Results> {
 
 extension _FeedColors on BuildContext {
   ColorScheme get palette => Theme.of(this).colorScheme;
-  Color get accent => palette.brightness == Brightness.dark
-      ? const Color(0xff90d9b6)
-      : const Color(0xff176b4c);
-  Color get wash =>
-      Color.alphaBlend(accent.withValues(alpha: .08), palette.surface);
+  Color get accent => palette.primary;
+}
+
+class _AuthorStrip extends StatelessWidget {
+  const _AuthorStrip({required this.hub, required this.entries});
+
+  final Hub hub;
+  final Iterable<_Entry> entries;
+
+  @override
+  Widget build(BuildContext context) {
+    // Use the profile handle, not a display name or the last editor. Only
+    // authors of already visible posts belong here; this is not presence.
+    final seen = <String>{};
+    final authors = entries
+        .where(
+          (e) => e.username.isNotEmpty && seen.add(e.username.toLowerCase()),
+        )
+        .take(10)
+        .toList();
+    if (authors.isEmpty) return const SizedBox.shrink();
+    final colors = context.palette;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SingleChildScrollView(
+          key: const ValueKey('feed-authors'),
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(10, 7, 10, 12),
+          child: Row(
+            children: [
+              for (final entry in authors)
+                InkWell(
+                  onTap: () => hub.openProfile(context, entry.username),
+                  borderRadius: BorderRadius.circular(14),
+                  child: SizedBox(
+                    width: 62,
+                    child: Column(
+                      children: [
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: colors.primary,
+                              width: 1.8,
+                            ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: ExcludeSemantics(
+                              child: Avatar(entry.author, size: 40),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          displayName(entry.author),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                fontSize: 11.5,
+                                color: colors.onSurface,
+                                fontWeight: FontWeight.w500,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Divider(
+          height: 1,
+          indent: 16,
+          endIndent: 16,
+          color: colors.outlineVariant,
+        ),
+      ],
+    );
+  }
 }
 
 class _Home extends StatefulWidget {
@@ -710,35 +815,55 @@ class _HomeState extends State<_Home> {
     return SingleChildScrollView(
       key: ValueKey(_tag),
       scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Row(
         children: [
           for (final tag in choices)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: ChoiceChip(
-                selected: tag == _tag,
-                showCheckmark: false,
-                avatar: followed.contains(tag)
-                    ? Icon(Icons.star_rounded, size: 16, color: context.accent)
-                    : null,
-                label: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 148),
-                  child: Text(
-                    tag.isEmpty ? '全部标签' : tags[tag] ?? tag,
-                    overflow: TextOverflow.ellipsis,
+            Semantics(
+              button: true,
+              selected: tag == _tag,
+              child: InkWell(
+                onTap: () => setState(() => _tag = tag == _tag ? '' : tag),
+                borderRadius: BorderRadius.circular(12),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 10,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        tag.isEmpty
+                            ? Icons.sell_outlined
+                            : followed.contains(tag)
+                            ? Icons.star_rounded
+                            : Icons.tag_rounded,
+                        size: 15,
+                        color: tag == _tag || followed.contains(tag)
+                            ? context.accent
+                            : context.palette.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 3),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 148),
+                        child: Text(
+                          tag.isEmpty ? '全部标签' : tags[tag] ?? tag,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelMedium
+                              ?.copyWith(
+                                color: tag == _tag
+                                    ? context.accent
+                                    : context.palette.onSurfaceVariant,
+                                fontWeight: tag == _tag
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                              ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                labelStyle: TextStyle(
-                  color: tag == _tag
-                      ? context.accent
-                      : context.palette.onSurfaceVariant,
-                ),
-                selectedColor: context.wash,
-                side: tag == _tag
-                    ? BorderSide.none
-                    : BorderSide(color: context.palette.outlineVariant),
-                onSelected: (on) => setState(() => _tag = on ? tag : ''),
               ),
             ),
           if (_loadingTags && tags.isEmpty)
@@ -767,29 +892,64 @@ class _HomeState extends State<_Home> {
   @override
   Widget build(BuildContext context) {
     final wide =
-        MediaQuery.sizeOf(context).width >= 360 &&
+        MediaQuery.sizeOf(context).width >= 420 &&
         MediaQuery.textScalerOf(context).scale(14) < 18;
     final tag = _order.canTag ? _tag : '';
+    final colors = context.palette;
     return DefaultTabController(
       length: _Order.values.length,
       child: Scaffold(
+        backgroundColor: colors.surface,
         appBar: AppBar(
           automaticallyImplyLeading: false,
           centerTitle: false,
           titleSpacing: 16,
-          title: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              'METAR',
-              style: TextStyle(
-                fontSize: 23,
-                fontWeight: FontWeight.w900,
-                letterSpacing: 1.4,
-                color: context.accent,
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Image.asset(
+                'assets/brand.png',
+                width: 30,
+                height: 30,
+                excludeFromSemantics: true,
               ),
-            ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    'metar',
+                    textScaler: TextScaler.noScaling,
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontSize: 27,
+                      height: 1,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -1.1,
+                      color: colors.onSurface,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
           actions: [
+            IconButton(
+              tooltip: '搜索帖子和回答',
+              onPressed: () => hub.openSearch(context, tag: tag),
+              icon: const Icon(Icons.search_rounded),
+            ),
+            if (wide)
+              TextButton.icon(
+                icon: const Icon(Icons.forum_outlined, size: 19),
+                label: const Text('公共聊天室'),
+                onPressed: () => _chat(context, hub),
+              )
+            else
+              IconButton(
+                tooltip: '公共聊天室',
+                icon: const Icon(Icons.forum_outlined, size: 22),
+                onPressed: () => _chat(context, hub),
+              ),
             if (hub.signedIn)
               IconButton(
                 tooltip: '消息通知',
@@ -801,66 +961,66 @@ class _HomeState extends State<_Home> {
                   child: const Icon(Icons.notifications_none_rounded),
                 ),
               ),
-            IconButton(
-              tooltip: '搜索帖子和回答',
-              onPressed: () => hub.openSearch(context, tag: tag),
-              icon: const Icon(Icons.search_rounded),
-            ),
-            IconButton(
-              tooltip: hub.compact ? '切换到丰富模式' : '切换到紧凑模式',
-              onPressed: _toggleDensity,
-              icon: Icon(
-                hub.compact
-                    ? Icons.view_agenda_outlined
-                    : Icons.view_headline_rounded,
-              ),
-            ),
-            if (wide)
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                  backgroundColor: context.wash,
-                  foregroundColor: context.accent,
-                ),
-                icon: const Icon(Icons.forum_rounded, size: 18),
-                label: const Text('公共聊天室'),
-                onPressed: () => _chat(context, hub),
-              )
-            else
-              IconButton(
-                tooltip: '公共聊天室',
-                icon: Icon(Icons.forum_rounded, color: context.accent),
-                onPressed: () => _chat(context, hub),
-              ),
-            SizedBox(width: wide ? 14 : 4),
+            const SizedBox(width: 6),
           ],
-          bottom: TabBar(
-            isScrollable: true,
-            tabAlignment: TabAlignment.start,
-            labelColor: context.accent,
-            indicatorColor: context.accent,
-            labelPadding: const EdgeInsets.symmetric(horizontal: 14),
-            labelStyle: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(48),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TabBar(
+                    isScrollable: true,
+                    tabAlignment: TabAlignment.start,
+                    labelColor: colors.onSurface,
+                    unselectedLabelColor: colors.onSurfaceVariant,
+                    indicatorSize: TabBarIndicatorSize.label,
+                    indicator: UnderlineTabIndicator(
+                      borderSide: BorderSide(color: colors.primary, width: 4),
+                      borderRadius: BorderRadius.circular(4),
+                      insets: const EdgeInsets.fromLTRB(5, 0, 5, 4),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    labelPadding: const EdgeInsets.symmetric(horizontal: 11),
+                    labelStyle: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                    unselectedLabelStyle: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    dividerColor: Colors.transparent,
+                    onTap: (index) =>
+                        setState(() => _order = _Order.values[index]),
+                    tabs: [
+                      for (final order in _Order.values) Tab(text: order.label),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: hub.compact ? '切换到丰富模式' : '切换到紧凑模式',
+                  onPressed: _toggleDensity,
+                  icon: Icon(
+                    hub.compact
+                        ? Icons.view_agenda_outlined
+                        : Icons.view_headline_rounded,
+                    size: 21,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ],
             ),
-            unselectedLabelStyle: const TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w500,
-            ),
-            dividerColor: Colors.transparent,
-            onTap: (index) => setState(() => _order = _Order.values[index]),
-            tabs: [for (final order in _Order.values) Tab(text: order.label)],
           ),
         ),
         body: SafeArea(
           top: false,
-          child: Column(
-            children: [
-              _rail(),
-              const Divider(height: 1),
-              Expanded(
-                child: _order == _Order.following && !hub.signedIn
-                    ? Center(
+          child: _order == _Order.following && !hub.signedIn
+              ? Column(
+                  children: [
+                    _rail(),
+                    Expanded(
+                      child: Center(
                         child: SingleChildScrollView(
                           child: _Placeholder(
                             icon: Icons.people_outline_rounded,
@@ -871,23 +1031,24 @@ class _HomeState extends State<_Home> {
                             ),
                           ),
                         ),
-                      )
-                    : _Results(
-                        hub: hub,
-                        order: _order,
-                        tag: tag,
-                        onTag: (slug) {
-                          if (_order.canTag) {
-                            setState(() => _tag = slug);
-                          } else {
-                            hub.openSearch(context, tag: slug);
-                          }
-                        },
-                        refreshTags: _refreshTags,
                       ),
-              ),
-            ],
-          ),
+                    ),
+                  ],
+                )
+              : _Results(
+                  hub: hub,
+                  order: _order,
+                  tag: tag,
+                  homeFilters: _rail(),
+                  onTag: (slug) {
+                    if (_order.canTag) {
+                      setState(() => _tag = slug);
+                    } else {
+                      hub.openSearch(context, tag: slug);
+                    }
+                  },
+                  refreshTags: _refreshTags,
+                ),
         ),
       ),
     );
@@ -942,8 +1103,8 @@ class _Story extends StatelessWidget {
           TextSpan(
             text: m[0],
             style: TextStyle(
-              color: context.accent,
-              backgroundColor: context.wash,
+              color: context.palette.onPrimaryContainer,
+              backgroundColor: context.palette.primaryContainer,
               fontWeight: FontWeight.bold,
             ),
           ),
@@ -968,9 +1129,6 @@ class _Story extends StatelessWidget {
     final post = entry.data;
     final compact = hub.compact;
     final search = query.isNotEmpty;
-    final author = entry.author;
-    final username = str(author['username']);
-    final time = ago(following ? post['created'] : post['created_at']);
     final tags = rows(post['tags']).where((t) => _slug(t).isNotEmpty);
     final comments = obj(post['comments']);
     final comment = numOf(comments['count']) > 0
@@ -999,12 +1157,20 @@ class _Story extends StatelessWidget {
       answerId: _id(comments['answer_id']),
       commentId: _id(comments['comment_id']),
     );
+    final meta = _StoryMeta(
+      entry: entry,
+      hub: hub,
+      time: ago(following ? post['created'] : post['created_at']),
+      label: label,
+    );
     final title = _headline(
       context,
       str(post['title'], '社区帖子'),
       theme.titleMedium!.copyWith(
+        color: context.palette.onSurface,
         fontWeight: FontWeight.w700,
         fontSize: compact ? 16 : 18,
+        letterSpacing: -.25,
         height: 1.38,
       ),
       compact ? 2 : 3,
@@ -1014,105 +1180,28 @@ class _Story extends StatelessWidget {
       child: InkWell(
         onTap: open,
         child: Padding(
-          padding: EdgeInsets.fromLTRB(18, compact ? 9 : 16, 18, 0),
+          padding: EdgeInsets.fromLTRB(16, compact ? 10 : 16, 16, 0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: InkWell(
-                      onTap: username.isEmpty
-                          ? null
-                          : () => hub.openProfile(context, username),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Row(
-                        children: [
-                          if (author.isNotEmpty) ...[
-                            Avatar(author, size: compact ? 22 : 32),
-                            const SizedBox(width: 8),
-                          ],
-                          Flexible(
-                            child: Text(
-                              author.isEmpty ? '作者未知' : displayName(author),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.labelLarge?.copyWith(
-                                color: muted,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (label != null)
-                    Flexible(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Text(
-                          label,
-                          style: theme.labelMedium?.copyWith(
-                            color: context.accent,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                  Flexible(
-                    child: Text(
-                      time,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.bodySmall?.copyWith(color: muted),
-                    ),
+              if (compact) ...[
+                title,
+                const SizedBox(height: 5),
+                meta,
+              ] else ...[
+                meta,
+                const SizedBox(height: 10),
+                title,
+                if (excerpt.isNotEmpty) ...[
+                  const SizedBox(height: 5),
+                  _headline(
+                    context,
+                    excerpt,
+                    theme.bodyMedium!.copyWith(color: muted, height: 1.6),
+                    2,
                   ),
                 ],
-              ),
-              SizedBox(height: compact ? 5 : 10),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        title,
-                        if (!compact && excerpt.isNotEmpty) ...[
-                          const SizedBox(height: 5),
-                          _headline(
-                            context,
-                            excerpt,
-                            theme.bodyMedium!.copyWith(
-                              color: muted,
-                              height: 1.5,
-                            ),
-                            2,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  if (cover != null)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 12),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(10),
-                        child: Image.network(
-                          cover,
-                          width: 78,
-                          height: 72,
-                          cacheWidth: 240,
-                          fit: BoxFit.cover,
-                          excludeFromSemantics: true,
-                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+              ],
               if (tags.isNotEmpty ||
                   accepted ||
                   numOf(post['pin']) == 2 ||
@@ -1153,19 +1242,20 @@ class _Story extends StatelessWidget {
                     ),
                   ),
                 ),
+              if (cover != null) _Cover(cover),
               if (!compact && comment.isNotEmpty)
                 Padding(
-                  padding: const EdgeInsets.only(top: 6),
+                  padding: const EdgeInsets.only(top: 10),
                   child: Material(
-                    color: context.wash,
+                    color: context.palette.surfaceContainerLow,
                     borderRadius: BorderRadius.circular(10),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(10),
                       onTap: openComment,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 9,
+                          horizontal: 11,
+                          vertical: 8,
                         ),
                         child: Text.rich(
                           TextSpan(
@@ -1174,17 +1264,18 @@ class _Story extends StatelessWidget {
                                 text: '${str(comments['name'], '最新评论')}：',
                                 style: TextStyle(
                                   color: context.accent,
-                                  fontWeight: FontWeight.w600,
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
                               TextSpan(text: comment),
                             ],
                           ),
                           style: theme.bodySmall?.copyWith(
+                            fontSize: 13,
                             color: muted,
                             height: 1.5,
                           ),
-                          maxLines: 1,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
@@ -1193,13 +1284,15 @@ class _Story extends StatelessWidget {
                 ),
               if (!search)
                 Wrap(
-                  spacing: 16,
+                  spacing: 12,
                   alignment: WrapAlignment.spaceBetween,
                   children: [
                     if (!following) ...[
                       _Stat(
-                        icon: Icons.question_answer_outlined,
-                        text: '${numOf(post['answer_count'])} 回答',
+                        icon: Icons.reply_rounded,
+                        text: post.containsKey('answer_count')
+                            ? '${numOf(post['answer_count'])} 回答'
+                            : '回答',
                         onTap: open,
                       ),
                       _Stat(
@@ -1212,7 +1305,7 @@ class _Story extends StatelessWidget {
                     ],
                     _Stat(
                       icon: Icons.forum_outlined,
-                      text: (chatCount ?? 0) > 0 ? '$chatCount 相关聊天' : '聊聊',
+                      text: (chatCount ?? 0) > 0 ? '聊聊 $chatCount' : '聊聊',
                       onTap: () => _chat(context, hub, entry.id),
                       color: context.accent,
                     ),
@@ -1230,6 +1323,143 @@ class _Story extends StatelessWidget {
       ),
     );
   }
+}
+
+class _StoryMeta extends StatelessWidget {
+  const _StoryMeta({
+    required this.entry,
+    required this.hub,
+    required this.time,
+    required this.label,
+  });
+
+  final _Entry entry;
+  final Hub hub;
+  final String time;
+  final String? label;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.palette;
+    final text = Theme.of(context).textTheme;
+    final compact = hub.compact;
+    final author = entry.author;
+    final username = entry.username;
+    return Row(
+      children: [
+        Expanded(
+          child: Wrap(
+            spacing: 9,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              InkWell(
+                onTap: username.isEmpty
+                    ? null
+                    : () => hub.openProfile(context, username),
+                borderRadius: BorderRadius.circular(10),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (author.isNotEmpty) ...[
+                      Avatar(author, size: compact ? 22 : 34),
+                      const SizedBox(width: 8),
+                    ],
+                    Flexible(
+                      child: Text(
+                        author.isEmpty ? '作者未知' : displayName(author),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: text.labelLarge?.copyWith(
+                          color: compact
+                              ? colors.onSurfaceVariant
+                              : colors.onSurface,
+                          fontSize: compact ? 12 : 14,
+                          fontWeight: compact
+                              ? FontWeight.w500
+                              : FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (time.isNotEmpty)
+                Text(
+                  time,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (label != null) ...[
+          const SizedBox(width: 8),
+          Container(
+            constraints: const BoxConstraints(maxWidth: 128),
+            padding: EdgeInsets.symmetric(
+              horizontal: 10,
+              vertical: compact ? 2 : 4,
+            ),
+            decoration: BoxDecoration(
+              color: colors.primaryContainer,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Text(
+              label!,
+              style: text.labelMedium?.copyWith(
+                color: colors.onPrimaryContainer,
+                fontWeight: FontWeight.w600,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _Cover extends StatelessWidget {
+  const _Cover(this.url);
+  final String url;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final pixels = (bounds.maxWidth * MediaQuery.devicePixelRatioOf(context))
+          .ceil();
+      return Image(
+        // Bound very tall screenshots as well as landscape photos.
+        image: ResizeImage(
+          NetworkImage(url),
+          width: pixels.clamp(1, 1440),
+          height: 1440,
+          policy: ResizeImagePolicy.fit,
+        ),
+        fit: BoxFit.cover,
+        excludeFromSemantics: true,
+        // Reserve the frame while loading, but collapse it on a broken upload.
+        frameBuilder: (context, image, _, _) => Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(13),
+            child: AspectRatio(
+              aspectRatio: 1.96,
+              child: ColoredBox(
+                color: context.palette.surfaceContainerLow,
+                child: image,
+              ),
+            ),
+          ),
+        ),
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      );
+    },
+  );
 }
 
 class _Stat extends StatelessWidget {
@@ -1251,17 +1481,20 @@ class _Stat extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 12),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 16, color: ink),
+            Icon(icon, size: 18, color: ink),
             const SizedBox(width: 5),
             Flexible(
               child: Text(
                 text,
-                style: Theme.of(context).textTheme.labelMedium
-                    ?.copyWith(color: ink),
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: ink,
+                  fontSize: 13,
+                  fontWeight: color == null ? FontWeight.w500 : FontWeight.w700,
+                ),
               ),
             ),
           ],

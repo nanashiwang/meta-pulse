@@ -479,7 +479,8 @@ test('统一入口打开原生互动页，旧详情不再读取只读副本，�
   assert.match(view.html(), /href="\/questions\/42" class="discussion-title"/);
   assert.match(view.html(), /href="\/users\/alice" class="discussion-avatar"/);
   assert.match(view.html(), /href="\/me\/notifications"/);
-  assert.match(view.nodes.app.innerHTML, /<div class="header-actions"><a href="\/users" class="icon-btn header-ranking" aria-label="Leaderboard" title="Leaderboard">[\s\S]*?<span class="visually-hidden">Leaderboard<\/span><\/a>/);
+  assert.match(view.nodes.app.innerHTML, /<details class="account-menu header-more">[\s\S]*?<a href="\/users" class="account-menu-link header-ranking">[\s\S]*?Leaderboard<\/a>/);
+  assert.doesNotMatch(view.nodes.app.innerHTML, /class="account-menu-link account-review"/);
   await view.navigate('/question/42?commentId=9#answer-7');
   assert.equal(view.redirects.at(-1), '/questions/42?commentId=9#answer-7');
   assert.ok(!view.requests.some(({ url }) => url.includes('/question/info') || url.includes('/answer/page')));

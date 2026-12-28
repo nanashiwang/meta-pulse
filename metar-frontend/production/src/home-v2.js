@@ -24,6 +24,9 @@
   const paths = {
     compact:'M4 5h16M4 12h16M4 19h16',
     rich:'M3 5h7v6H3zM14 6h7M14 10h7M3 15h18M3 19h12',
+    views:'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z',
+    replies:'M10 6 3 12l7 6v-4c5 0 8 1 11 5-1-7-4-10-11-10Z',
+    comments:'M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-5 3v-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 9h8M8 13h5',
     tutorial:'M12 6C8 3 5 4 2 5v14c3-1 6-2 10 1 4-3 7-2 10-1V5c-3-1-6-2-10 1Zm0 0v14',
     resource:'M3 5h7l2 3h9v11H3zM3 10h18',
     project:'m12 2 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10',
@@ -124,7 +127,6 @@
     controls.setAttribute('aria-label', t('信息流显示方式','Feed layout'));
     const toggle = doc.createElement('button');
     toggle.type = 'button'; toggle.className = 'home-density-toggle';
-    toggle.setAttribute('aria-label',t('丰富模式','Rich view'));
     controls.append(toggle);
     function apply(mode) {
       home.dataset.feedMode = mode;
@@ -132,7 +134,8 @@
       const compact = mode === 'compact';
       toggle.setAttribute('aria-pressed',String(!compact));
       toggle.title = compact ? t('切换到丰富模式','Switch to rich view') : t('切换到紧凑模式','Switch to compact view');
-      toggle.innerHTML = icon(compact ? 'rich' : 'compact');
+      toggle.setAttribute('aria-label',toggle.title);
+      toggle.innerHTML = icon(compact ? 'rich' : 'compact') + (compact ? t('丰富','Rich') : t('紧凑','Compact'));
     }
     function choose(mode) { apply(mode); saveMode(host,mode); }
     listen(toggle,'click',() => choose(home.dataset.feedMode === 'rich' ? 'compact' : 'rich'));
@@ -164,10 +167,33 @@
     size?.observe(track);
     size?.observe(home);
 
-    // The title is already a native link. Keep the cover inside it so there is
-    // exactly one keyboard stop, and reserve its dimensions before it decodes.
+    // Keep this outside the stream's row/scroll bookkeeping. Append in feed
+    // order, never rebuild from viewport intersections as the reader scrolls.
+    const creators = doc.createElement('nav');
+    creators.className = 'home-creators';
+    creators.setAttribute('aria-label',t('本页创作者','Authors in this feed'));
+    toolbar.after(creators);
+    const profiles = new Set();
+    function addCreator(row) {
+      if (profiles.size >= 12 || row.hidden || row.parentElement !== list) return;
+      const author = row.querySelector('.home-byline a.home-author');
+      if (!author || profiles.has(author.href)) return;
+      profiles.add(author.href);
+      const link = author.cloneNode(true);
+      link.className = 'home-creator';
+      link.title = author.querySelector('b').textContent;
+      link.setAttribute('aria-label',link.title);
+      link.querySelector('.metar-exp-badge')?.remove();
+      creators.append(link);
+    }
+    const counters = [['view','views'],['reply','replies'],['comment','comments']];
     function decorate(row) {
       if (!row.matches?.('article.discussion-row')) return;
+      addCreator(row);
+      for (const [type,glyph] of counters) {
+        const counter = row.querySelector(`.discussion-${type}-count`);
+        if (counter && !counter.querySelector('svg')) counter.insertAdjacentHTML('afterbegin',icon(glyph));
+      }
       if (!kinds.has(row.dataset.kind)) row.dataset.kind = 'discussion';
       const badge = row.querySelector('.discussion-kind');
       if (badge && paths[row.dataset.kind] && !badge.querySelector('svg')) badge.insertAdjacentHTML('afterbegin',icon(row.dataset.kind));
@@ -178,7 +204,7 @@
       if (!src || !title) { delete row.dataset.cover; return; }
       if (title.querySelector('.home-cover')) return;
       const image = doc.createElement('img');
-      image.className = 'home-cover'; image.alt = ''; image.width = 128; image.height = 96;
+      image.className = 'home-cover'; image.alt = ''; image.width = 940; image.height = 400;
       image.loading = 'lazy'; image.decoding = 'async'; image.referrerPolicy = 'no-referrer';
       image.src = src;
       title.append(image);
@@ -192,6 +218,10 @@
     for (const row of list.children) decorate(row);
     // Observe only new direct rows, not growth/avatar enhancements or chat traffic.
     const observer = typeof host.MutationObserver === 'function' ? new host.MutationObserver(changes => {
+      if (changes.some(change => change.removedNodes.length)) {
+        creators.replaceChildren(); profiles.clear();
+        for (const row of list.children) addCreator(row);
+      }
       for (const change of changes) for (const row of change.addedNodes) decorate(row);
     }) : null;
     observer?.observe(list,{childList:true});
@@ -199,7 +229,7 @@
       if (events.signal.aborted) return;
       events.abort(); observer?.disconnect(); size?.disconnect();
       mounts.delete(view);
-      controls.remove(); shortcuts.forEach(a => a.remove());
+      controls.remove(); creators.remove(); shortcuts.forEach(a => a.remove());
       menus.forEach(clearMenuPosition);
       track.replaceWith(...track.children);
       if (compose && ask && compose.getAttribute('href') === ask.getAttribute('href')) {
@@ -207,7 +237,7 @@
       }
       home.classList.remove('home-v2','home-has-compose');
       delete home.dataset.feedMode;
-      list.querySelectorAll('.home-cover,.discussion-kind .home-glyph').forEach(el => el.remove());
+      list.querySelectorAll('.home-cover,.home-glyph').forEach(el => el.remove());
     }
     mounts.set(view,cleanup);
     return cleanup;

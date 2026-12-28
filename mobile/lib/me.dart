@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core.dart';
+import 'creator.dart' show ProfileBanner;
+import 'discover.dart' show CommunityRow;
 import 'hub.dart';
 import 'post.dart';
 import 'push.dart';
@@ -15,9 +17,8 @@ class MePage extends StatelessWidget {
   final AppHub hub;
   @override
   Widget build(BuildContext context) {
-    final c = Theme.of(context).colorScheme;
-    final user = hub.user;
-    final name = str(user?['username']);
+    final theme = Theme.of(context);
+    final c = theme.colorScheme;
     Future<void> list(String title, String type) async {
       if (type != 'offline' &&
           type != 'history' &&
@@ -26,26 +27,21 @@ class MePage extends StatelessWidget {
       await hub.push(_LibraryPage(hub: hub, title: title, type: type));
     }
 
-    Widget entry(
-      IconData icon,
-      String title,
-      VoidCallback tap, {
-      String? hint,
-    }) => ListTile(
-      leading: Icon(icon, color: c.primary),
-      title: Text(title),
-      subtitle: hint == null ? null : Text(hint),
-      trailing: const Icon(Icons.chevron_right_rounded, size: 21),
-      onTap: tap,
-    );
+    void settings() => hub.push(_Settings(hub));
     return Scaffold(
+      backgroundColor: c.surfaceContainerLow,
       appBar: AppBar(
-        title: const Text('我的'),
+        title: Text(
+          '我的',
+          style: theme.textTheme.headlineSmall?.copyWith(
+            fontWeight: FontWeight.w800,
+          ),
+        ),
         actions: [
           IconButton(
             tooltip: '设置',
             icon: const Icon(Icons.settings_outlined),
-            onPressed: () => hub.push(_Settings(hub)),
+            onPressed: settings,
           ),
         ],
       ),
@@ -54,167 +50,55 @@ class MePage extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 30),
           children: [
-            DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [c.primaryContainer, c.surfaceContainerHigh],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(23),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        if (user != null)
-                          Avatar(user, size: 58)
-                        else
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(15),
-                            child: Image.asset(
-                              'assets/brand.png',
-                              width: 54,
-                              height: 54,
-                            ),
-                          ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                user != null
-                                    ? displayName(user)
-                                    : '加入 METAR 社区',
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.titleLarge
-                                    ?.copyWith(fontWeight: FontWeight.bold),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                user != null ? '@$name' : '交流经验 · 收藏好内容',
-                                style: TextStyle(color: c.onSurfaceVariant),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (user != null)
-                          IconButton(
-                            tooltip: '查看主页',
-                            icon: const Icon(Icons.arrow_outward),
-                            onPressed: () => hub.openProfile(context, name),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-                    if (user != null)
-                      Row(
-                        children: [
-                          for (final item in const [
-                            ('question_count', '帖子'),
-                            ('answer_count', '回答'),
-                            ('rank', '声望'),
-                          ])
-                            Expanded(
-                              child: Column(
-                                children: [
-                                  Text(
-                                    str(user[item.$1], '—'),
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleLarge
-                                        ?.copyWith(fontWeight: FontWeight.bold),
-                                  ),
-                                  Text(item.$2),
-                                ],
-                              ),
-                            ),
-                        ],
-                      )
-                    else
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton(
-                          onPressed: () => hub.requireLogin(context),
-                          child: const Text('登录 / 注册'),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            if (user != null) ...[
-              const SizedBox(height: 10),
-              _Growth(hub: hub, username: name),
-            ],
-            const SizedBox(height: 16),
-            Card(
-              child: Column(
-                children: [
-                  entry(
-                    Icons.bookmarks_outlined,
-                    '我的收藏',
-                    () => list('我的收藏', 'saved'),
-                  ),
-                  entry(
-                    Icons.history_rounded,
-                    '阅读历史',
-                    () => list('阅读历史', 'history'),
-                  ),
-                  entry(
-                    Icons.download_done_outlined,
-                    '离线阅读',
-                    () => list('离线阅读', 'offline'),
-                    hint: hub.offline.isEmpty
-                        ? null
-                        : '已保存 ${hub.offline.length} 篇',
-                  ),
-                  entry(
-                    Icons.forum_outlined,
-                    '我回过的帖',
-                    () => list('我回过的帖', 'replied'),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            Card(
-              child: Column(
-                children: [
-                  entry(Icons.insights_outlined, '创作者主页与数据', () async {
+            _MyProfile(hub),
+            const SizedBox(height: 12),
+            _LibraryShortcuts(offlineCount: hub.offline.length, open: list),
+            _Group(
+              title: '创作与互动',
+              children: [
+                CommunityRow(
+                  icon: Icons.insights_rounded,
+                  title: '创作者主页与数据',
+                  onTap: () async {
                     if (await hub.requireLogin(context) && context.mounted) {
                       await hub.openProfile(
                         context,
                         str(hub.user?['username']),
                       );
                     }
-                  }),
-                  entry(
-                    Icons.edit_note_outlined,
-                    '我的草稿',
-                    () => list('我的草稿', 'drafts'),
-                  ),
-                  entry(
-                    Icons.auto_awesome_outlined,
-                    '小衡阅读助手',
-                    () => hub.assistant(context),
-                  ),
-                  entry(
-                    Icons.notifications_none_rounded,
-                    '消息与免打扰',
-                    () => hub.push(_NotificationSettings(hub)),
-                  ),
-                  entry(
-                    Icons.shield_outlined,
-                    '设置与隐私',
-                    () => hub.push(_Settings(hub)),
-                  ),
-                ],
-              ),
+                  },
+                ),
+                CommunityRow(
+                  icon: Icons.edit_note_rounded,
+                  title: '我的草稿',
+                  onTap: () => list('我的草稿', 'drafts'),
+                ),
+                CommunityRow(
+                  icon: Icons.forum_outlined,
+                  title: '我回过的帖',
+                  onTap: () => list('我回过的帖', 'replied'),
+                ),
+                CommunityRow(
+                  icon: Icons.auto_awesome_outlined,
+                  title: '小衡阅读助手',
+                  onTap: () => hub.assistant(context),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            _Group(
+              children: [
+                CommunityRow(
+                  icon: Icons.notifications_none_rounded,
+                  title: '消息与免打扰',
+                  onTap: () => hub.push(_NotificationSettings(hub)),
+                ),
+                CommunityRow(
+                  icon: Icons.shield_outlined,
+                  title: '设置与隐私',
+                  onTap: settings,
+                ),
+              ],
             ),
           ],
         ),
@@ -223,8 +107,199 @@ class MePage extends StatelessWidget {
   }
 }
 
+class _MyProfile extends StatelessWidget {
+  const _MyProfile(this.hub);
+  final AppHub hub;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = theme.colorScheme;
+    final user = hub.user;
+    final name = str(user?['username']);
+    void profile() => hub.openProfile(context, name);
+    return ProfileBanner(
+      avatar: user == null
+          ? ClipOval(
+              child: Image.asset('assets/brand.png', width: 72, height: 72),
+            )
+          : Avatar(user, size: 72),
+      name: user == null ? '加入 METAR 社区' : displayName(user),
+      subtitle: user == null ? '交流经验 · 收藏好内容' : '@$name',
+      onOpen: user == null ? null : profile,
+      child: Column(
+        children: [
+          if (user != null) ...[
+            _Growth(
+              key: ValueKey((hub.userId, name)),
+              hub: hub,
+              username: name,
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                for (final (field, label) in const [
+                  ('question_count', '帖子'),
+                  ('answer_count', '回答'),
+                  ('rank', '声望'),
+                ]) ...[
+                  if (field != 'question_count')
+                    Container(width: 1, height: 22, color: c.outlineVariant),
+                  Expanded(
+                    child: Column(
+                      children: [
+                        Text(
+                          str(user[field], '—'),
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          label,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: c.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+          const SizedBox(height: 14),
+          if (user == null)
+            FilledButton(
+              style: FilledButton.styleFrom(
+                shape: const StadiumBorder(),
+                minimumSize: const Size(152, 44),
+              ),
+              onPressed: () => hub.requireLogin(context),
+              child: const Text('登录 / 注册'),
+            )
+          else
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              children: [
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(shape: const StadiumBorder()),
+                  onPressed: () => hub.compose(context),
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  label: const Text('写帖子'),
+                ),
+                TextButton.icon(
+                  onPressed: profile,
+                  icon: const Icon(Icons.arrow_outward_rounded, size: 17),
+                  label: const Text('查看主页'),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LibraryShortcuts extends StatelessWidget {
+  const _LibraryShortcuts({required this.offlineCount, required this.open});
+  final int offlineCount;
+  final void Function(String title, String type) open;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = theme.colorScheme;
+    return _Group(
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final (icon, label, type) in const [
+              (Icons.bookmarks_rounded, '我的收藏', 'saved'),
+              (Icons.history_rounded, '阅读历史', 'history'),
+              (Icons.download_done_rounded, '离线阅读', 'offline'),
+            ])
+              Expanded(
+                child: InkWell(
+                  onTap: () => open(label, type),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 16,
+                      horizontal: 3,
+                    ),
+                    child: Column(
+                      children: [
+                        Icon(icon, size: 25, color: c.primary),
+                        const SizedBox(height: 7),
+                        Text(
+                          label,
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        if (type == 'offline' && offlineCount > 0)
+                          Text(
+                            '已保存 $offlineCount 篇',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: c.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _Group extends StatelessWidget {
+  const _Group({this.title, required this.children});
+  final String? title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (title != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 20, 4, 10),
+            child: Semantics(
+              header: true,
+              child: Text(
+                title!,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+        Material(
+          color: theme.colorScheme.surface,
+          clipBehavior: Clip.antiAlias,
+          borderRadius: BorderRadius.circular(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _Growth extends StatefulWidget {
-  const _Growth({required this.hub, required this.username});
+  const _Growth({required this.hub, required this.username, super.key});
   final AppHub hub;
   final String username;
   @override
@@ -241,14 +316,39 @@ class _GrowthState extends State<_Growth> {
     builder: (context, snap) {
       final level = obj(obj(snap.data)['level']);
       if (level['number'] == null) return const SizedBox.shrink();
-      return Card(
-        child: ListTile(
-          leading: const Icon(Icons.workspace_premium_outlined),
-          title: const Text('社区成长'),
-          trailing: Text(
-            'Lv.${numOf(level['number'])}',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
+      final theme = Theme.of(context);
+      final c = theme.colorScheme;
+      return Container(
+        margin: const EdgeInsets.only(top: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: ShapeDecoration(
+          shape: const StadiumBorder(),
+          color: c.primaryContainer,
+        ),
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 5,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Icon(
+              Icons.workspace_premium_outlined,
+              color: c.onPrimaryContainer,
+              size: 16,
+            ),
+            Text(
+              '社区成长',
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: c.onPrimaryContainer,
+              ),
+            ),
+            Text(
+              'Lv.${numOf(level['number'])}',
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: c.onPrimaryContainer,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
         ),
       );
     },
@@ -370,6 +470,7 @@ class _LibraryState extends State<_LibraryPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
+    backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
     appBar: AppBar(
       title: Text(widget.title),
       actions: [
@@ -388,7 +489,7 @@ class _LibraryState extends State<_LibraryPage> {
         onRefresh: () => load(reset: true),
         child: ListView.builder(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.only(bottom: 24),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           itemCount: items.length + 1,
           itemBuilder: (context, index) {
             if (index == items.length) {
@@ -420,36 +521,129 @@ class _LibraryState extends State<_LibraryPage> {
                     entry['preview'],
                     ago(entry['seen'] ?? entry['at'] ?? entry['create_time']),
                   );
-            return ListTile(
-              title: Text(
-                str(q['title'], '帖子'),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(18),
+                child: CommunityRow(
+                  title: str(q['title'], '帖子'),
+                  maxLines: 2,
+                  hint: hint.isEmpty ? null : plain(hint),
+                  icon: switch (type) {
+                    'saved' => Icons.bookmark_rounded,
+                    'history' => Icons.history_rounded,
+                    'offline' => Icons.download_done_rounded,
+                    'drafts' => Icons.edit_note_rounded,
+                    _ => Icons.forum_outlined,
+                  },
+                  onTap: () => open(entry),
+                  trailing: type == 'offline'
+                      ? IconButton(
+                          tooltip: '删除离线副本',
+                          onPressed: () async {
+                            await hub.library.removeOffline(str(q['id']));
+                            if (mounted) await load(reset: true);
+                          },
+                          icon: const Icon(Icons.delete_outline),
+                        )
+                      : null,
+                ),
               ),
-              subtitle: hint.isEmpty
-                  ? null
-                  : Text(
-                      plain(hint),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-              onTap: () => open(entry),
-              trailing: type == 'offline'
-                  ? IconButton(
-                      tooltip: '删除离线副本',
-                      onPressed: () async {
-                        await hub.library.removeOffline(str(q['id']));
-                        if (mounted) await load(reset: true);
-                      },
-                      icon: const Icon(Icons.delete_outline),
-                    )
-                  : const Icon(Icons.chevron_right, size: 20),
             );
           },
         ),
       ),
     ),
   );
+}
+
+class _Preference extends StatelessWidget {
+  const _Preference(this.title, this.value, this.onChanged, {this.hint});
+  final String title;
+  final String? hint;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) => MergeSemantics(
+    child: CommunityRow(
+      title: title,
+      hint: hint,
+      onTap: () => onChanged(!value),
+      trailing: Switch.adaptive(
+        value: value,
+        onChanged: onChanged,
+        activeTrackColor: Theme.of(context).colorScheme.primary,
+      ),
+    ),
+  );
+}
+
+class _Appearance extends StatelessWidget {
+  const _Appearance(this.mode, this.onChanged);
+  final ThemeMode mode;
+  final ValueChanged<ThemeMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
+          children: [
+            for (final (option, label, icon) in const [
+              (ThemeMode.system, '跟随系统', Icons.brightness_auto_outlined),
+              (ThemeMode.light, '浅色', Icons.light_mode_outlined),
+              (ThemeMode.dark, '深色', Icons.dark_mode_outlined),
+            ])
+              Expanded(
+                child: Semantics(
+                  selected: mode == option,
+                  button: true,
+                  child: Material(
+                    color: mode == option ? c.primary : c.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(15),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => onChanged(option),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              icon,
+                              size: 23,
+                              color: mode == option
+                                  ? c.onPrimary
+                                  : c.onSurfaceVariant,
+                            ),
+                            const SizedBox(height: 7),
+                            Text(
+                              label,
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                color: mode == option
+                                    ? c.onPrimary
+                                    : c.onSurface,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _Settings extends StatefulWidget {
@@ -558,96 +752,108 @@ class _SettingsState extends State<_Settings> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
+    backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
     appBar: AppBar(title: const Text('设置与隐私')),
     body: SafeArea(
       child: ListView(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 30),
         children: [
-          const ListTile(title: Text('外观模式')),
-          Center(
-            child: SegmentedButton<ThemeMode>(
-              segments: const [
-                ButtonSegment(value: ThemeMode.system, label: Text('跟随系统')),
-                ButtonSegment(value: ThemeMode.light, label: Text('浅色')),
-                ButtonSegment(value: ThemeMode.dark, label: Text('深色')),
-              ],
-              selected: {hub.theme},
-              showSelectedIcon: false,
-              onSelectionChanged: (v) async {
-                await hub.setTheme(v.first);
+          _Group(
+            title: '外观模式',
+            children: [
+              _Appearance(hub.theme, (mode) async {
+                await hub.setTheme(mode);
                 if (mounted) setState(() {});
-              },
-            ),
+              }),
+              _Preference('紧凑信息流', hub.compact, (v) async {
+                await hub.setCompact(v);
+                if (mounted) setState(() {});
+              }),
+            ],
           ),
-          SwitchListTile(
-            title: const Text('紧凑信息流'),
-            value: hub.compact,
-            onChanged: (v) async {
-              await hub.setCompact(v);
-              if (mounted) setState(() {});
-            },
-          ),
-          SwitchListTile(
-            title: const Text('记录阅读历史'),
-            subtitle: const Text('仅本机保存，用于推荐和续读。'),
-            value:
+          _Group(
+            title: '阅读与消息',
+            children: [
+              _Preference(
+                '记录阅读历史',
                 hub.library.prefs.getBool('${hub.library.scope}.noHistory') !=
-                true,
-            onChanged: (v) async {
-              await hub.library.prefs.setBool(
-                '${hub.library.scope}.noHistory',
-                !v,
-              );
-              if (mounted) setState(() {});
-            },
+                    true,
+                (v) async {
+                  await hub.library.prefs.setBool(
+                    '${hub.library.scope}.noHistory',
+                    !v,
+                  );
+                  if (mounted) setState(() {});
+                },
+                hint: '仅本机保存，用于推荐和续读。',
+              ),
+              CommunityRow(
+                title: '清除阅读记录和推荐偏好',
+                icon: Icons.cleaning_services_outlined,
+                onTap: () async {
+                  await hub.library.clearHistory();
+                  await hub.setInterests([]);
+                  if (context.mounted) toast(context, '已清除本机记录与推荐偏好');
+                },
+              ),
+              CommunityRow(
+                title: '消息与免打扰',
+                icon: Icons.notifications_none_rounded,
+                onTap: () => hub.push(_NotificationSettings(hub)),
+              ),
+            ],
           ),
-          ListTile(
-            title: const Text('清除阅读记录和推荐偏好'),
-            onTap: () async {
-              await hub.library.clearHistory();
-              await hub.setInterests([]);
-              if (context.mounted) toast(context, '已清除本机记录与推荐偏好');
-            },
+          _Group(
+            title: '关于社区',
+            children: [
+              if (Platform.isAndroid)
+                CommunityRow(
+                  icon: Icons.open_in_new,
+                  title: '打开元衡 App',
+                  hint: '仅启动已安装的应用，不传递账号或会话',
+                  onTap: () async {
+                    bool opened = false;
+                    try {
+                      opened =
+                          await const MethodChannel(
+                            'com.metarhub.community/local',
+                          ).invokeMethod<bool>('openCompanion') ??
+                          false;
+                    } catch (_) {}
+                    if (context.mounted && !opened)
+                      toast(context, '未找到已安装的元衡 App');
+                  },
+                ),
+              for (final doc in const [
+                ('社区守则', '/guidelines'),
+                ('隐私政策', '/privacy'),
+                ('服务条款', '/tos'),
+                ('帮助中心', '/support'),
+              ])
+                CommunityRow(
+                  title: doc.$1,
+                  trailing: Icon(
+                    Icons.open_in_new,
+                    size: 17,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                  onTap: () => hub.openWeb(doc.$2),
+                ),
+            ],
           ),
-          const Divider(),
-          ListTile(
-            title: const Text('消息与免打扰'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => hub.push(_NotificationSettings(hub)),
-          ),
-          if (Platform.isAndroid)
-            ListTile(
-              leading: const Icon(Icons.open_in_new),
-              title: const Text('打开元衡 App'),
-              subtitle: const Text('仅启动已安装的应用，不传递账号或会话'),
-              onTap: () async {
-                bool opened = false;
-                try {
-                  opened =
-                      await const MethodChannel('com.metarhub.community/local')
-                          .invokeMethod<bool>('openCompanion') ??
-                      false;
-                } catch (_) {}
-                if (context.mounted && !opened) toast(context, '未找到已安装的元衡 App');
-              },
-            ),
-          for (final doc in const [
-            ('社区守则', '/guidelines'),
-            ('隐私政策', '/privacy'),
-            ('服务条款', '/tos'),
-            ('帮助中心', '/support'),
-          ])
-            ListTile(
-              title: Text(doc.$1),
-              trailing: const Icon(Icons.open_in_new, size: 18),
-              onTap: () => hub.openWeb(doc.$2),
-            ),
           if (hub.signedIn) ...[
-            ListTile(
-              title: const Text('申请注销社区账号'),
-              subtitle: const Text('联系工作人员进行身份核验'),
-              onTap: busy ? null : deleteAccount,
+            _Group(
+              title: '账号',
+              children: [
+                CommunityRow(
+                  icon: Icons.manage_accounts_outlined,
+                  title: '申请注销社区账号',
+                  hint: '联系工作人员进行身份核验',
+                  onTap: busy ? null : deleteAccount,
+                ),
+              ],
             ),
+            const SizedBox(height: 16),
             OutlinedButton(
               onPressed: busy
                   ? null
@@ -659,7 +865,14 @@ class _SettingsState extends State<_Settings> {
             ),
           ],
           const SizedBox(height: 22),
-          const Center(child: Text('METAR 社区  ·  1.0 内测版')),
+          Center(
+            child: Text(
+              'METAR 社区 · 1.1 内测版',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
         ],
       ),
     ),
@@ -703,50 +916,61 @@ class _AlertState extends State<_NotificationSettings> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
+    backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
     appBar: AppBar(title: const Text('消息与免打扰')),
     body: SafeArea(
       child: ListView(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 30),
         children: [
-          SwitchListTile(
-            title: const Text('站内新消息提示'),
-            subtitle: const Text('前台有新消息时显示简短提示，不展示私信正文。'),
-            value: hub.showingToasts,
-            onChanged: (v) async {
-              await hub.library.prefs.setBool('${hub.library.scope}.toasts', v);
-              if (mounted) setState(() {});
-            },
+          _Group(
+            children: [
+              _Preference('站内新消息提示', hub.showingToasts, (v) async {
+                await hub.library.prefs.setBool(
+                  '${hub.library.scope}.toasts',
+                  v,
+                );
+                if (mounted) setState(() {});
+              }, hint: '前台有新消息时显示简短提示，不展示私信正文。'),
+            ],
           ),
-          const Divider(),
-          const ListTile(
-            title: Text('系统推送'),
-            subtitle: Text('开启后将通过系统推送服务登记本机。锁屏提示不含昵称、帖子标题及私信内容。'),
-          ),
-          if (!DeviceAlerts.configured)
-            const Card(
-              child: ListTile(
-                leading: Icon(Icons.info_outline),
-                title: Text('此内测包尚未配置系统推送'),
-                subtitle: Text('应用打开时仍可查看未读消息。'),
+          _Group(
+            title: '系统推送',
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  '开启后将通过系统推送服务登记本机。锁屏提示不含昵称、帖子标题及私信内容。',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    height: 1.6,
+                  ),
+                ),
               ),
-            )
-          else ...[
-            SwitchListTile(
-              title: const Text('聊天消息'),
-              value: chat,
-              onChanged: (v) => setState(() => chat = v),
-            ),
-            SwitchListTile(
-              title: const Text('论坛互动'),
-              value: notices,
-              onChanged: (v) => setState(() => notices = v),
-            ),
-            SwitchListTile(
-              title: const Text('夜间免打扰'),
-              subtitle: const Text('北京时间 22:00 – 次日 08:00'),
-              value: quiet,
-              onChanged: (v) => setState(() => quiet = v),
-            ),
+              if (!DeviceAlerts.configured)
+                const CommunityRow(
+                  icon: Icons.info_outline,
+                  title: '此内测包尚未配置系统推送',
+                  hint: '应用打开时仍可查看未读消息。',
+                  onTap: null,
+                )
+              else ...[
+                _Preference('聊天消息', chat, (v) => setState(() => chat = v)),
+                _Preference(
+                  '论坛互动',
+                  notices,
+                  (v) => setState(() => notices = v),
+                ),
+                _Preference(
+                  '夜间免打扰',
+                  quiet,
+                  (v) => setState(() => quiet = v),
+                  hint: '北京时间 22:00 – 次日 08:00',
+                ),
+              ],
+            ],
+          ),
+          if (DeviceAlerts.configured) ...[
+            const SizedBox(height: 18),
             FilledButton(
               onPressed: busy ? null : () => apply(true),
               child: Text(hub.alerts.enabled ? '更新提醒设置' : '允许并开启推送'),

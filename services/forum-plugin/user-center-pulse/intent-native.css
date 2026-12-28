@@ -1,6 +1,6 @@
 /* Native form controls retain their keyboard semantics and the site's colors. */
 .metar-intent {
-  --intent-accent: var(--metar-primary, #16684e);
+  --intent-accent: var(--metar-primary, #2052e7);
   min-inline-size: 0;
   padding: 0;
   border: 0;
@@ -14,7 +14,7 @@
 .metar-intent-options {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
-  gap: 6px;
+  gap: 8px;
 }
 .metar-intent-options label {
   position: relative;
@@ -39,16 +39,17 @@
   padding: 5px;
   font-size: 14px;
   line-height: 1.3;
-  border: 1px solid var(--metar-border, #d7e2dc);
-  border-radius: 9px;
-  color: var(--metar-text, #24312b);
+  border: 1px solid var(--metar-border, #e7eaf1);
+  border-radius: 13px;
+  background: var(--metar-surface, #fff);
+  color: var(--metar-text, #171d2a);
   overflow-wrap: anywhere;
 }
-.metar-intent-options input:hover + span {
+.metar-intent-options input:enabled:hover + span {
   border-color: var(--intent-accent);
 }
 .metar-intent-options input:checked + span {
-  background: var(--metar-soft, #eef8f3);
+  background: var(--metar-tint, #ecf2ff);
   color: var(--intent-accent);
   font-weight: 600;
   border-color: currentColor;
@@ -59,7 +60,7 @@
   outline-offset: 2px;
 }
 .metar-intent-options input:disabled {
-  cursor: default;
+  cursor: not-allowed;
 }
 .metar-intent-tools,
 .metar-intent-status {
@@ -67,7 +68,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 12px;
-  color: var(--metar-muted, #52665d);
+  color: var(--metar-muted, #606b7e);
   font-size: 13px;
   line-height: 1.6;
 }
@@ -90,23 +91,23 @@
   text-decoration: underline;
 }
 .metar-intent-tools button:disabled {
-  color: var(--metar-muted, #52665d);
+  color: var(--metar-muted, #606b7e);
 }
 .metar-intent-status {
   margin-bottom: 10px;
 }
 .metar-intent-type,
 .metar-intent-solved {
-  color: var(--metar-primary, #16684e);
+  color: var(--metar-primary, #2052e7);
   font-weight: 600;
 }
 .metar-intent-type {
-  background: var(--metar-soft, #eef8f3);
-  border-radius: 6px;
-  padding: 2px 9px;
+  background: var(--metar-tint, #ecf2ff);
+  border-radius: 999px;
+  padding: 3px 10px;
 }
 .questionDetailPage .answer-item:target {
-  scroll-margin-top: 88px;
+  scroll-margin-top: 12px;
 }
 .metar-poll-composer[data-intent-required] > summary,
 .metar-poll-composer[data-intent-required] > .metar-poll-enable {

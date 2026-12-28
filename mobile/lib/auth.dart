@@ -225,10 +225,11 @@ class _AccessPageState extends State<AccessPage> {
                       ),
                       const SizedBox(width: 12),
                       Text(
-                        'METAR',
+                        'metar',
                         style: theme.textTheme.titleLarge?.copyWith(
                           fontWeight: FontWeight.w900,
-                          letterSpacing: 2,
+                          fontSize: 30,
+                          letterSpacing: -1.2,
                         ),
                       ),
                     ],

@@ -201,6 +201,7 @@ def build(output: Path, config_path: Path, verify: bool = False) -> None:
     shutil.copyfile(ROOT / "src/images/pulse-gift-hero.webp", assets / "pulse-gift-hero.webp")
     (assets / "favicon.svg").write_text(sources["favicon"], encoding="utf-8")
     (assets / "brand-logo.jpg").write_bytes(brand)
+    shutil.copyfile(PROTOTYPE_ROOT / "shared/social-mark.svg", assets / "social-mark.svg")
     shutil.copyfile(ROOT / "src/favicon.ico", assets / "favicon.ico")
     (assets / "account-switch.js").write_text(sources["account-switch"], encoding="utf-8")
     (assets / "analytics-client.js").write_text(sources["analytics-client"], encoding="utf-8")

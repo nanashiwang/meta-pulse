@@ -1,10 +1,10 @@
 /* Loaded with the creator bundle. Never style the milestone wall or the shell. */
 [data-creators] [data-player-spotlight] {
-  --sp-edge: var(--metar-border, #dce7df);
-  --sp-tone: var(--metar-primary, #1d6549);
-  --sp-soft: var(--metar-soft, #f1f5ef);
-  --sp-ink: var(--metar-text, #202a26);
-  --sp-hint: var(--metar-muted, #59685f);
+  --sp-edge: var(--metar-border, #e7eaf1);
+  --sp-tone: var(--metar-primary, #2052e7);
+  --sp-soft: var(--metar-soft, #f5f7fb);
+  --sp-ink: var(--metar-text, #171d2a);
+  --sp-hint: var(--metar-muted, #606b7e);
   --sp-base: var(--metar-surface, white);
   display: grid;
   grid-template-columns: minmax(0, 1fr);

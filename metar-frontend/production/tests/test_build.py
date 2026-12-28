@@ -93,6 +93,8 @@ class ProductionBuildTest(unittest.TestCase):
             # not an independently maintained drawing or an external SVG image URL.
             brand = (ROOT / "src/images/brand-logo.jpg").read_bytes()
             self.assertEqual(brand, (output / "assets/brand-logo.jpg").read_bytes())
+            self.assertEqual((ROOT.parent / "shared/social-mark.svg").read_bytes(),
+                             (output / "assets/social-mark.svg").read_bytes())
             icon = ET.fromstring((output / "assets/favicon.svg").read_text())
             embedded = icon.find('{http://www.w3.org/2000/svg}image').get('href')
             self.assertEqual(brand, base64.b64decode(embedded.split(',', 1)[1]))

@@ -164,7 +164,13 @@ class _Hub extends ChangeNotifier implements Hub {
   Json? historyItem, saved;
   String? shared, assistantText, composed, composedFor, openedChat;
 
-  String? profile, searched;
+  String? profile, searched, image;
+
+  @override
+  Future<void> showImage(BuildContext context, String url) async {
+    image = url;
+  }
+
   (String, String?, String?)? destination;
 
   @override
@@ -337,6 +343,37 @@ void main() {
     },
   );
 
+  testWidgets(
+    'article illustration uses the reading width and only opens the allowed image',
+    (t) async {
+      const path = '/uploads/post/illustration.png';
+      final provider = NetworkImage(imageUrl(path)!);
+      final frame = await t.runAsync(
+        () => createTestImage(width: 20, height: 10),
+      );
+      imageCache.putIfAbsent(
+        provider,
+        () => OneFrameImageStreamCompleter(
+          Future.value(ImageInfo(image: frame!)),
+        ),
+      );
+      addTearDown(() => imageCache.evict(provider));
+      final h = _Hub();
+      h.api.question['content'] =
+          '![插图]($path)\n\n![外部](https://example.org/a.png)';
+      await _render(t, h);
+      final art = find.image(provider);
+      final size = t.getSize(art);
+      expect(size.width, t.getSize(find.text('如何预览排版？')).width);
+      expect(size.aspectRatio, closeTo(2, .01));
+      expect(find.text('〔外部〕'), findsOneWidget);
+      expect(h.image, isNull);
+      await _tap(t, art);
+      expect(h.image, imageUrl(path));
+      expect(h.api.writes, isEmpty);
+    },
+  );
+
   testWidgets('hidden detail does not fetch children or enter history', (
     t,
   ) async {
@@ -365,7 +402,68 @@ void main() {
       await _tap(t, find.text('赞同 7'));
       await _tap(t, find.text('评论帖子').last);
       await _tap(t, find.text('写回答'));
-      expect(h.login, 3);
+      await _tap(t, find.byTooltip('相关聊天'));
+      expect(h.openedChat, isNull);
+      expect(h.login, 4);
+      expect(h.api.writes, isEmpty);
+      expect(h.composedFor, isNull);
+    },
+  );
+
+  testWidgets(
+    'narrow dock keeps the original post in scope and restores comment drafts',
+    (t) async {
+      final h = _Hub();
+      h.api.question.addAll({
+        'created_at': '2026-01-10T00:00:00Z',
+        'content': '较长的帖子正文。' * 30,
+        'user_info': {..._author, 'display_name': '一个很长的社区昵称' * 3},
+      });
+      h.api.comments[_q] = [_comment(_q, _c, '原帖评论')];
+      await _render(t, h, dark: true, scale: 1.8);
+      expect(
+        t.getTopLeft(find.byType(Avatar).first).dy,
+        lessThan(t.getTopLeft(find.text('如何预览排版？')).dy),
+      );
+      expect(find.text(ago(h.api.question['created_at'])), findsOneWidget);
+      expect(find.widgetWithText(Badge, '1'), findsOneWidget);
+      await _tap(t, find.byTooltip('跳到回答'));
+      expect(t.getTopLeft(find.text('1 条回答')).dy, inInclusiveRange(0, 620));
+      await _tap(t, find.byTooltip('相关聊天'));
+      expect(h.openedChat, _q);
+      await _tap(t, find.byTooltip('收藏帖子'));
+      expect(h.api.writes.single.$2['object_id'], _q);
+      expect(find.byTooltip('取消收藏帖子'), findsOneWidget);
+      await _tap(t, find.byTooltip('评论帖子'));
+      await t.enterText(find.byType(TextField), '先存一下');
+      await _tap(t, find.text('包含 AI 生成内容'));
+      await _tap(t, find.byTooltip('关闭'));
+      await _tap(t, find.byTooltip('评论帖子'));
+      expect(find.text('先存一下'), findsOneWidget);
+      expect(t.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+      await _tap(t, find.text('发表评论'));
+      expect(h.api.writes.last.$2['object_id'], _q);
+      expect(h.api.writes.last.$2['contains_ai_generated'], isTrue);
+      expect(find.widgetWithText(Badge, '2'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'operation restrictions and inactive members do not expose draft or chat data',
+    (t) async {
+      final h = _Hub()..user = {..._member, 'mail_status': 2};
+      h.api.question['operation'] = {'type': 'restricted'};
+      h.api.messages = [_line(7)];
+      await _render(t, h, seq: 7, draft: true);
+      expect(find.text('写回答'), findsNothing);
+      expect(find.text('成员消息 7'), findsNothing);
+      expect(find.byType(Checkbox), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      expect(
+        h.api.reads.map((r) => r.$1),
+        isNot(contains('/metar/chat/messages')),
+      );
       expect(h.api.writes, isEmpty);
       expect(h.composedFor, isNull);
     },
@@ -754,7 +852,7 @@ void main() {
       );
       await t.pumpAndSettle();
       expect(h.destination, ('sample', 'reply', 'message'));
-      await _tap(t, find.text('继续聊聊 →'));
+      await _tap(t, find.text('继续聊聊'));
       expect(h.openedChat, _q);
       await _tap(t, find.byTooltip('分享帖子'));
       expect(h.shared, '/questions/$_q');

@@ -130,7 +130,13 @@ class _Api implements Api {
 
 class _Hub extends ChangeNotifier implements Hub {
   @override
-  ({int chats, int notices}) get unreadByTab => (chats: 0, notices: 0);
+  ({int chats, int notices}) unreadByTab = (chats: 0, notices: 0);
+
+  void setUnread(int chats, int notices) {
+    unreadByTab = (chats: chats, notices: notices);
+    notifyListeners();
+  }
+
   @override
   final _Api api = _Api();
   @override
@@ -188,9 +194,19 @@ Future<void> _show(
   WidgetTester tester,
   Widget page, {
   bool enabled = true,
+  ThemeData? theme,
+  double? textScale,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
+      theme: theme,
+      builder: textScale == null
+          ? null
+          : (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(textScale)),
+              child: child!,
+            ),
       home: TickerMode(enabled: enabled, child: page),
     ),
   );
@@ -210,6 +226,83 @@ void main() {
   setUp(() {
     hub = _Hub();
     api = hub.api;
+  });
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'directional bubbles, avatar rail and semantic ink in $brightness',
+      (t) async {
+        final theme = ThemeData(brightness: brightness);
+        final colors = theme.colorScheme;
+        api.handlers[_messages] = (_) =>
+            _history([_message(7, '别人的发言'), _message(8, '我的发言', mine: true)]);
+        await _show(t, ChatPage(hub: hub), theme: theme);
+        Material bubble(String body) => t.widget<Material>(
+          find
+              .ancestor(of: find.text(body), matching: find.byType(Material))
+              .first,
+        );
+        double avatarX(int seq) => t
+            .getCenter(
+              find.descendant(
+                of: find.byKey(ValueKey(seq)),
+                matching: find.byType(Avatar),
+              ),
+            )
+            .dx;
+        final mine = bubble('我的发言'), other = bubble('别人的发言');
+        expect(mine.color, colors.primary);
+        expect(
+          other.color,
+          brightness == Brightness.dark
+              ? colors.surfaceContainerHigh
+              : colors.surface,
+        );
+        expect(
+          t.widget<Text>(find.text('我的发言')).style!.color,
+          colors.onPrimary,
+        );
+        expect(
+          t.widget<Text>(find.text('别人的发言')).style!.color,
+          colors.onSurface,
+        );
+        final right = mine.borderRadius!.resolve(TextDirection.ltr);
+        final left = other.borderRadius!.resolve(TextDirection.ltr);
+        expect(right.topRight.x, lessThan(right.topLeft.x));
+        expect(left.topLeft.x, lessThan(left.topRight.x));
+        expect(avatarX(8), greaterThan(t.getTopRight(find.text('我的发言')).dx));
+        expect(avatarX(7), lessThan(t.getTopLeft(find.text('别人的发言')).dx));
+        expect(find.text('小林'), findsOneWidget);
+        expect(find.text('刚刚'), findsNWidgets(2));
+        final send = find.byIcon(Icons.send_rounded);
+        expect(t.widget<Icon>(send).color, colors.onPrimaryContainer);
+        await _tap(t, find.byTooltip('发送'));
+        await t.enterText(find.byKey(_input), '继续加油');
+        await t.pump();
+        expect(t.widget<Icon>(send).color, colors.onPrimary);
+        expect(api.commands, isEmpty);
+      },
+    );
+  }
+
+  testWidgets('a recalled parent also disappears from the visible quote', (
+    t,
+  ) async {
+    api.handlers[_messages] = (q) => q.containsKey('version')
+        ? _history([_message(7, '', removed: true)], cursor: 9)
+        : _history([
+            _message(7, '一棵树', question: 'Q1'),
+            _message(8, '另一棵树', question: 'Q1', mine: true)..['reply_to'] = 7,
+          ]);
+    await _show(t, ChatPage(hub: hub));
+    expect(find.text('小林：一棵树'), findsOneWidget);
+    await t.pump(const Duration(seconds: 3));
+    await t.pump();
+    expect(find.text('一棵树'), findsNothing);
+    expect(find.text('小林：一棵树'), findsNothing);
+    expect(find.text('回复了一条消息'), findsOneWidget);
+    expect(find.text('另一棵树'), findsOneWidget);
+    expect(api.commands, isEmpty);
   });
 
   testWidgets(
@@ -497,6 +590,83 @@ void main() {
     'created_at': 55,
     'title': '另一篇帖子',
   };
+
+  testWidgets(
+    'narrow inbox keeps separate live counts without changing tabs or marking read',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(320, 640);
+      addTearDown(t.view.resetDevicePixelRatio);
+      addTearDown(t.view.resetPhysicalSize);
+      hub.setUnread(0, 7);
+      api.handlers[_notifications] = (_) => {
+        'count': 1,
+        'list': [notice],
+      };
+      api.handlers[_notices] = (_) => {
+        'count': 1,
+        'items': [chat],
+      };
+      api.handlers[_inbox] = (_) => {
+        'rooms': [
+          {
+            'id': '81',
+            'kind': 'direct',
+            'peer': _peer,
+            'state': 'active',
+            'unread': 3,
+            'updated_at': 55,
+          },
+          {
+            'id': '42',
+            'kind': 'group',
+            'title': '森林读书会' * 12,
+            'state': 'invited',
+          },
+        ],
+      };
+      await _show(
+        t,
+        MessagesPage(hub: hub),
+        theme: ThemeData.dark(),
+        textScale: 1.6,
+      );
+      expect(find.text('回复我的'), findsOneWidget);
+      expect(find.text('小叶'), findsOneWidget);
+      expect(find.text('在聊天中回复了你'), findsOneWidget);
+      expect(api.queries(_inbox), isEmpty);
+      hub.setUnread(104, 7);
+      await t.pumpAndSettle();
+      final tabs = find.byType(SegmentedButton<bool>);
+      expect(
+        find.descendant(of: tabs, matching: find.text('99+')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: tabs, matching: find.text('7')),
+        findsOneWidget,
+      );
+      expect(api.queries(_inbox), isEmpty);
+      await _tap(t, find.text('会话'));
+      expect(find.text('接受'), findsOneWidget);
+      expect(find.text('3'), findsOneWidget);
+      hub.setUnread(0, 11);
+      await t.pumpAndSettle();
+      expect(find.text('99+'), findsNothing);
+      expect(find.text('11'), findsOneWidget);
+      expect(find.text('社区大厅'), findsOneWidget);
+      await t.enterText(find.byType(TextField), 'forest');
+      await t.pump();
+      expect(find.text('接受'), findsNothing);
+      expect(find.text('小林'), findsOneWidget);
+      expect(api.queries(_inbox), [<String, dynamic>{}]);
+      expect(api.queries(_notices), hasLength(1));
+      expect(api.queries(_notifications), hasLength(1));
+      expect(api.puts, isEmpty);
+      expect(api.commands, isEmpty);
+      expect(t.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'notification sources have separate read commands and correct comment / chat anchors',

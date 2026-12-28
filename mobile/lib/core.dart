@@ -135,14 +135,28 @@ class Avatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final name = displayName(user), url = imageUrl(obj(user)['avatar']);
     final theme = Theme.of(context).colorScheme;
+    // Derive a stable initial from the member, never a placeholder identity.
+    final key = str(obj(user)['id'], name);
+    final color = const [
+      Color(0xff2052e7),
+      Color(0xff6849ce),
+      Color(0xff0075a8),
+      Color(0xff4257af),
+    ][key.codeUnits.fold<int>(0, (v, unit) => v * 31 + unit) % 4];
+    final light = theme.brightness == Brightness.light;
     return CircleAvatar(
       radius: size / 2,
-      backgroundColor: theme.primaryContainer,
-      foregroundColor: theme.onPrimaryContainer,
+      backgroundColor: Color.alphaBlend(
+        color.withValues(alpha: light ? .11 : .32),
+        theme.surface,
+      ),
+      foregroundColor: light ? color : theme.onSurface,
       foregroundImage: url == null ? null : NetworkImage(url),
       onForegroundImageError: url == null ? null : (_, _) {},
       child: Text(
         name.characters.first.toUpperCase(),
+        maxLines: 1,
+        textScaler: TextScaler.noScaling,
         style: TextStyle(fontSize: size * .4, fontWeight: FontWeight.w600),
       ),
     );

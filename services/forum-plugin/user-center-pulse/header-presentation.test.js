@@ -8,14 +8,14 @@ test('header links follow actual active verified Answer role, not an administrat
  assert.deepEqual(headerAccess({username:'x',role_id:2,status:'normal',mail_status:1}),{chat:true,review:true});
 });
 test('header decorations only emit static known icon paths',()=>{
- assert.equal(headerIcon('<img src=x>'),headerIcon('target'));
- for(const name of ['bell','trophy','language','moon','sun','search'])assert.match(headerIcon(name),/aria-hidden="true"/);
+ for (const key of ['<img src=x>', 'constructor', '__proto__']) assert.equal(headerIcon(key), headerIcon('target'));
+ for(const name of ['bell','trophy','ranking','language','moon','sun','search'])assert.match(headerIcon(name),/aria-hidden="true"/);
 });
 
 import {decorateNativeHeader} from './header-presentation.js';
 import {installAccountMenu} from './account-menu.js';
 test('administrator header keeps its review shortcut stable across menu and header passes',()=>{
- const links=[];let removals=0,additions=0;const row={append(n){links.push(n);additions++},querySelector(selector){
+ const links=[];let removals=0,additions=0;const row={classList:{toggle(){}},querySelectorAll:()=>[],append(n){links.push(n);additions++},querySelector(selector){
   if(selector.includes(':not(.metar-header-review)'))return null;
   if(selector==='.navbar-nav a[href="/review"]')return links.find(n=>n.href==='/review')||null;
   if(selector==='a[href="/review"]'||selector==='.metar-header-review')return links.find(n=>n.href==='/review')||null;
@@ -32,4 +32,32 @@ test('administrator header keeps its review shortcut stable across menu and head
  for(let i=0;i<8;i++){observer();for(const fn of scheduled.splice(0))fn();decorateNativeHeader(doc,{review:true});assert.equal(row.querySelector('.metar-header-review'),original);}
  assert.equal(removals,0);assert.equal(additions,1);
  decorateNativeHeader(doc,{review:false});assert.equal(row.querySelector('.metar-header-review'),null);
+});
+
+test('only decorates create links supplied by Answer and skips admin pages', () => {
+  const toggles = [];
+  const attrs = new Map();
+  const link = {
+    href: '/questions/add?tags=css',
+    setAttribute: (k, v) => attrs.set(k, v),
+    getAttribute: k => attrs.get(k),
+  };
+  const row = {
+    classList: { toggle: (name, on) => toggles.push([name, on]) },
+    querySelector: () => null,
+    querySelectorAll: () => [link],
+  };
+  const doc = {
+    location: { pathname: '/admin/users' },
+    querySelector: s => s === '#header > .w-100' ? row : null,
+  };
+  decorateNativeHeader(doc);
+  assert.equal(attrs.size, 0);
+  doc.location.pathname = '/tags/css';
+  decorateNativeHeader(doc);
+  assert.equal(attrs.get('aria-label'), '发帖');
+  decorateNativeHeader(doc, {english: true});
+  assert.equal(attrs.get('aria-label'), 'Post');
+  assert.equal(link.href, '/questions/add?tags=css');
+  assert.deepEqual(toggles, [false, true, true].map(on => ['metar-social-nav', on]));
 });

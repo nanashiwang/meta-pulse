@@ -25,6 +25,7 @@ async function fixture(browser, {width = 375, height = 667, english = false, dar
     if (url.hostname === 'example.invalid') {
       if (route.request().isNavigationRequest()) return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><body>'});
       if (url.pathname === '/metar-assets/brand-logo.jpg') return route.fulfill({path:file('images/brand-logo.jpg')});
+      if (url.pathname === '/metar-assets/social-mark.svg') return route.fulfill({path:file('../../shared/social-mark.svg')});
       if (url.pathname === '/uploads/post/example.png') return route.fulfill({contentType:'image/png',
         body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')});
     }

@@ -16,7 +16,7 @@
 - 本人 Pulse 券、奖池、抽奖、奖励记录，以及未登录、未激活、未绑定和服务不可用状态；
 - Pulse 核心约 3.9 秒的汇聚、蓄能、裂变和奖励卡揭晓，支持翡翠/紫蓝光效、跳过、系统减少动态效果；服务端结果未返回时保持蓄能呼吸与粒子环绕，结果与到账状态分别展示。
 - 社区管理员 `/admin/pulse` 配置入口：服务连接、额度单位、运行开关、角色密钥与上一密钥轮换槽。
-- 右上角中文 / English 切换，默认中文；静态界面、无障碍标签、日期数字与 API 请求语言同步切换，帖子与用户资料保留原文。
+- 右上角「更多 → 界面语言」中文 / English 切换，默认中文；静态界面、无障碍标签、日期数字与 API 请求语言同步切换，帖子与用户资料保留原文。
 
 当前不伪造：Pulse 等级、余额、券、奖励、运营权限、工单和审核结果。它们必须在对应服务端接口完成后再开放。
 
@@ -38,20 +38,17 @@ python3 build.py
 
 部署脚本会把产物构建到 `sites/blog/docs/.vitepress/dist/metar/`，由现有社区网关静态托管。公开配置来自 `config.production.json`，只允许同源路径或无凭据的 HTTPS 外部地址，禁止写入任何密钥。稳定资源路径强制浏览器重新验证，避免更新后首页与旧版 JS/CSS 混用。
 
-站点 Logo 以用户提供的 `src/images/brand-logo.jpg` 为原稿，保留完整蓝色渐变、线条与白底，不重新绘制。主页页头、初始加载占位、原生论坛页头与知识库标题共用 `/metar-assets/brand-logo.jpg`。博客通过主题标题插槽引用根路径，避免 VitePress 自动添加 `/blog/` 前缀；原生插件通过运行时 CSS 变量引用网关资源，避免 Answer 构建器尝试将绝对路径当作源码打包。
+## 社交版界面与图标
 
-首页与知识库引用的 `/metar-assets/favicon.svg` 在构建时嵌入同一原图字节，不加载外部图片；Answer 未配置品牌图标时回退的 `/favicon.ico` 由网关返回同图案的多尺寸 ICO，也覆盖默认 manifest。保留上述现有 URL 以兼容旧页面。生产需同时更新 Forum、静态产物与网关；管理员在 Answer 指定的其他图标 URL 不受影响。若浏览器仍显示旧图标，关闭旧标签并重新打开后再验收。
+选用评审 B 的作者时间线与笑脸标记、A 的钴蓝色。丰富模式从本页实际作者生成最多 12 个去重入口；不额外读取用户资料，也不推断在线状态。封面沿用同源上传校验，出错回退到文字。宽屏默认丰富，900px 及以下默认紧凑，已选密度优先。大厅、公告、原生发帖、排序、标签和返回定位沿用既有控制器。通知、聊天和个人空间常驻已激活成员的顶栏，更多菜单容纳语言、主题及按身份显示的排行榜、成就和审查入口。
 
-换标时在仓库根目录重新导出并提交 `src/favicon.ico`；日常构建只使用 Python 标准库，不增加服务器依赖：
+[透明标记原稿](../shared/social-mark.svg)作为 `/metar-assets/social-mark.svg` 随生产构建复制。主页、初始占位和知识库标题使用 `srcset`，`src` 保留 `/metar-assets/brand-logo.jpg` 白底回退。博客用根路径避免添加 `/blog/` 前缀；原生论坛通过运行时 CSS 变量引用同一 SVG，避免打包器解析网关资源。[旧蓝色渐变原图](../shared/brand-original.jpg)仅存档，未覆盖原稿内容。
 
-```bash
-uv run --with pillow python - <<'PYTHON'
-from PIL import Image
-Image.open('metar-frontend/production/src/images/brand-logo.jpg').save(
-    'metar-frontend/production/src/favicon.ico',
-    sizes=[(n, n) for n in (16, 32, 48, 64, 128, 256)])
-PYTHON
-```
+首页与知识库的 `/metar-assets/favicon.svg` 内嵌白底 JPEG，不加载外部图片。未自定义图标的 Answer 页面与默认 manifest 使用同标记的多尺寸 ICO。管理员指定的其他 URL 不受影响。切换品牌需要协调静态资源、知识库与论坛插件版本，并考虑旧标签的图标缓存。
+
+仅在换标时用已安装 `sharp` 的本地 Node 环境从仓库根执行 `node metar-frontend/shared/export-brand.cjs`，一起检查并提交 `brand-logo.jpg`、六尺寸 ICO、原生图标版本、Flutter 图片、Android 启动图标以及 iOS AppIcon 与 LaunchImage。日常网页构建只依赖 Python 标准库。修改[共享配色](../shared/theme-tokens.css)后运行 `python3 metar-frontend/shared/generate-theme.py`，提交插件同步产物。
+
+## 加载、导航和缓存
 
 公开浏览与身份查询并行，个人、绑定、权益和管理页等待身份确认；身份返回只更新页头，避免重载已出现的内容。站内切页保留导航与搜索输入，浏览器返回恢复原列表位置，过期导航响应不改变当前内容或滚动。首次加载或跨页面类型导航显示静态骨架；同语言同会话的讨论排序、分页及类别切换保留旧内容，成功后一次替换，失败明确提示重试。320px 窄屏保留账户入口并自动露出当前筛选。
 

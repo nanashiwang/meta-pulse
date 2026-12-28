@@ -137,6 +137,8 @@ class _DetailState extends State<_Detail> {
   String get commentId => _id(page.commentId);
   late GlobalKey _answerKey;
   final _listKey = GlobalKey();
+  final _commentCount = ValueNotifier<int?>(null);
+  late GlobalKey<_RelatedState> _related;
   late GlobalKey<_CommentsState> _questionComments;
   final _busy = <String>{};
   Json question = {};
@@ -154,6 +156,12 @@ class _DetailState extends State<_Detail> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _commentCount.dispose();
+    super.dispose();
   }
 
   bool _current(int epoch) => mounted && epoch == _epoch;
@@ -175,7 +183,9 @@ class _DetailState extends State<_Detail> {
 
   Future<void> _load() async {
     final epoch = ++_epoch;
+    _commentCount.value = null;
     _questionComments = GlobalKey<_CommentsState>();
+    _related = GlobalKey<_RelatedState>();
     _answerKey = GlobalKey();
     if (!_loading) setState(() => _loading = true);
     _failed = _unavailable = _missingAnchor = false;
@@ -471,138 +481,162 @@ class _DetailState extends State<_Detail> {
     toast(context, undo ? '已取消采纳' : '已采纳回答');
   });
 
+  Widget _bookmarkButton(Json item, {bool inDock = false}) {
+    final saved = item['collected'] == true;
+    return IconButton(
+      tooltip: '${saved ? '取消收藏' : '收藏'}${inDock ? '帖子' : ''}',
+      onPressed: () => _bookmark(item),
+      isSelected: saved,
+      color: saved ? Theme.of(context).colorScheme.primary : null,
+      icon: Icon(
+        saved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+      ),
+    );
+  }
+
   Widget _actions(Json item, {bool answer = false}) {
     final id = _id(item['id']);
     final up = item['vote_status'] == 'vote_up';
     final down = item['vote_status'] == 'vote_down';
-    final saved = item['collected'] == true;
     final accepted = numOf(item['accepted']) == 2;
-    return Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        TextButton.icon(
-          style: TextButton.styleFrom(
-            padding: const EdgeInsets.symmetric(horizontal: 5),
-          ),
-          onPressed: () => _vote(item),
-          icon: Icon(up ? Icons.thumb_up : Icons.thumb_up_outlined, size: 18),
-          label: Text('${up ? '已赞' : '赞同'} ${numOf(item['vote_count'])}'),
-        ),
-        IconButton(
-          tooltip: down ? '取消反对' : '反对',
-          onPressed: () => _vote(item, down: true),
-          isSelected: down,
-          selectedIcon: const Icon(Icons.thumb_down),
-          icon: const Icon(Icons.thumb_down_outlined, size: 20),
-        ),
-        IconButton(
-          tooltip: saved ? '取消收藏' : '收藏',
-          onPressed: () => _bookmark(item),
-          isSelected: saved,
-          selectedIcon: const Icon(Icons.bookmark),
-          icon: const Icon(Icons.bookmark_border),
-        ),
-        if (answer)
-          IconButton(
-            tooltip: '分享回答',
-            icon: const Icon(Icons.ios_share, size: 21),
-            onPressed: () => _share(answer: id),
-          ),
-        if (answer &&
-            hub.signedIn &&
-            (_mine(hub, _author(question)) ||
-                const {2, 3}.contains(numOf(hub.user?['role_id']))))
-          TextButton(
-            onPressed: () => _accept(item),
-            child: Text(accepted ? '取消采纳' : '采纳'),
-          ),
-        if (!answer)
+    final followed = item['is_followed'] == true;
+    final colors = Theme.of(context).colorScheme;
+    return IconTheme.merge(
+      data: IconThemeData(size: 20, color: colors.onSurfaceVariant),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
           TextButton.icon(
             style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
+              foregroundColor: up ? colors.onPrimary : colors.primary,
+              backgroundColor: up ? colors.primary : colors.primaryContainer,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              minimumSize: const Size(0, 36),
             ),
-            onPressed: _follow,
+            onPressed: () => _vote(item),
             icon: Icon(
-              item['is_followed'] == true ? Icons.check : Icons.add,
+              up ? Icons.thumb_up_rounded : Icons.thumb_up_alt_outlined,
+              size: 17,
+            ),
+            label: Text('${up ? '已赞' : '赞同'} ${numOf(item['vote_count'])}'),
+          ),
+          IconButton(
+            tooltip: down ? '取消反对' : '反对',
+            onPressed: () => _vote(item, down: true),
+            isSelected: down,
+            color: down ? colors.primary : null,
+            icon: Icon(
+              down ? Icons.thumb_down_rounded : Icons.thumb_down_alt_outlined,
               size: 18,
             ),
-            label: Text(item['is_followed'] == true ? '已关注' : '关注帖子'),
           ),
-        IconButton(
-          tooltip: '举报${answer ? '回答' : '帖子'}',
-          onPressed: () => _report(answer ? 'answer' : 'question', id),
-          icon: const Icon(Icons.outlined_flag, size: 21),
-        ),
-      ],
-    );
-  }
-
-  Widget _byline(Json item, {bool comment = false}) {
-    final user = _author(item);
-    final name = str(user['username']);
-    final theme = Theme.of(context);
-    final time = item['created_at'] ?? item['create_time'];
-    return InkWell(
-      onTap: offline || name.isEmpty
-          ? null
-          : () => hub.openProfile(context, name),
-      borderRadius: BorderRadius.circular(12),
-      child: Row(
-        children: [
-          if (offline)
-            const CircleAvatar(
-              radius: 16,
-              child: Icon(Icons.person_outline, size: 18),
-            )
-          else
-            Avatar(user, size: comment ? 26 : 38),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 3,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(displayName(user), style: theme.textTheme.titleSmall),
-                    if (numOf(item['accepted']) == 2) const _Label('已采纳'),
-                    if (item['contains_ai_generated'] == true)
-                      const _Label('含 AI 生成内容'),
-                  ],
-                ),
-                Text(
-                  [
-                    if (numOf(time) > 0) ago(time),
-                    if (item == question && !offline) ...[
-                      '${numOf(item['view_count'])} 浏览',
-                      '${numOf(item['follow_count'])} 关注',
-                    ],
-                  ].join(' · '),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
+          if (answer) ...[
+            _bookmarkButton(item),
+            IconButton(
+              tooltip: '分享回答',
+              icon: const Icon(Icons.ios_share_rounded, size: 19),
+              onPressed: () => _share(answer: id),
             ),
+            if (hub.signedIn &&
+                (_mine(hub, _author(question)) ||
+                    const {2, 3}.contains(numOf(hub.user?['role_id']))))
+              TextButton(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  minimumSize: const Size(44, 36),
+                ),
+                onPressed: () => _accept(item),
+                child: Text(accepted ? '取消采纳' : '采纳'),
+              ),
+          ] else
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                foregroundColor: followed
+                    ? colors.onSurfaceVariant
+                    : colors.primary,
+              ),
+              onPressed: _follow,
+              icon: Icon(
+                followed ? Icons.check_rounded : Icons.add_rounded,
+                size: 18,
+              ),
+              label: Text(followed ? '已关注' : '关注帖子'),
+            ),
+          IconButton(
+            tooltip: '举报${answer ? '回答' : '帖子'}',
+            onPressed: () => _report(answer ? 'answer' : 'question', id),
+            icon: const Icon(Icons.outlined_flag_rounded, size: 19),
           ),
         ],
       ),
     );
   }
 
-  Widget _section(List<Widget> children, {Key? key, bool focus = false}) {
+  Widget _byline(Json item, {String? kind, bool comment = false}) {
+    final user = _author(item);
+    final name = str(user['username']);
+    final time = ago(item['created_at'] ?? item['create_time']);
+    return InkWell(
+      onTap: offline || name.isEmpty
+          ? null
+          : () => hub.openProfile(context, name),
+      borderRadius: BorderRadius.circular(14),
+      child: PostByline(
+        // Offline copies must never trigger an avatar request.
+        user: offline
+            ? {'display_name': displayName(user), 'id': user['id']}
+            : user,
+        size: comment
+            ? 30
+            : item == question
+            ? 42
+            : 36,
+        kind: kind,
+        accepted: numOf(item['accepted']) == 2,
+        ai: item['contains_ai_generated'] == true,
+        meta: [
+          if (time.isNotEmpty) time,
+          if (item == question && !offline) ...[
+            if (item['view_count'] != null) '${numOf(item['view_count'])} 浏览',
+            if (item['follow_count'] != null)
+              '${numOf(item['follow_count'])} 关注',
+          ],
+        ].join(' · '),
+      ),
+    );
+  }
+
+  Widget _section(
+    List<Widget> children, {
+    Key? key,
+    bool focus = false,
+    bool answer = false,
+  }) {
     final colors = Theme.of(context).colorScheme;
     return Container(
       key: key,
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 10),
+      margin: EdgeInsets.only(bottom: answer ? 0 : 8),
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
       decoration: BoxDecoration(
-        color: colors.surface,
-        border: focus
-            ? Border(left: BorderSide(color: colors.primary, width: 3))
-            : null,
+        color: focus
+            ? Color.alphaBlend(
+                colors.primary.withValues(alpha: .05),
+                colors.surface,
+              )
+            : colors.surface,
+        border: Border(
+          top: answer
+              ? BorderSide(
+                  color: colors.outlineVariant.withValues(alpha: .55),
+                  width: .75,
+                )
+              : BorderSide.none,
+          left: focus
+              ? BorderSide(color: colors.primary, width: 3)
+              : BorderSide.none,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -617,48 +651,56 @@ class _DetailState extends State<_Detail> {
       'discussion': '讨论',
       'tutorial': '教程',
       'resource': '资源',
-      'project': '作品',
+      'project': '项目',
       'poll': '投票',
     };
     final kind = kinds[question['metar_kind']];
     final tags = rows(question['tags']);
-    final theme = Theme.of(context);
+    final colors = Theme.of(context).colorScheme;
     return _section([
-      if (offline || closed || kind != null || numOf(question['pin']) == 2)
+      _byline(question, kind: kind),
+      if (offline || closed || numOf(question['pin']) == 2)
         Padding(
-          padding: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.only(top: 12),
           child: Wrap(
             spacing: 6,
             runSpacing: 4,
             children: [
               if (offline) const _Label('离线副本'),
               if (numOf(question['pin']) == 2) const _Label('置顶'),
-              if (kind != null) _Label(kind),
               if (closed) const _Label('已关闭'),
             ],
           ),
         ),
-      Text(
-        title,
-        style: theme.textTheme.headlineSmall?.copyWith(
-          fontWeight: FontWeight.w700,
-          height: 1.35,
-        ),
+      const SizedBox(height: 14),
+      Semantics(
+        header: true,
+        child: Text(title, style: postTitleStyle(context)),
       ),
-      const SizedBox(height: 16),
-      _byline(question),
-      const SizedBox(height: 20),
-      _Markdown(hub: hub, data: _body(question), offline: offline),
+      const SizedBox(height: 14),
+      PostMarkdown(hub: hub, data: _body(question), offline: offline),
       if (tags.isNotEmpty)
         Padding(
-          padding: const EdgeInsets.only(top: 10),
+          padding: const EdgeInsets.only(top: 12),
           child: Wrap(
             spacing: 8,
             children: [
               for (final tag in tags)
-                ActionChip(
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: colors.primary,
+                    disabledForegroundColor: colors.onSurfaceVariant,
+                    backgroundColor: colors.surfaceContainerLow,
+                    minimumSize: const Size(0, 32),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  icon: const Icon(Icons.tag_rounded, size: 15),
                   label: Text(
                     str(tag['display_name'], str(tag['slug_name'])),
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                   onPressed: offline || str(tag['slug_name']).isEmpty
@@ -671,10 +713,10 @@ class _DetailState extends State<_Detail> {
         ),
       if (!offline) ...[
         _Poll(hub: hub, id: qid, expected: kind == '投票'),
-        const SizedBox(height: 10),
+        const SizedBox(height: 6),
         _actions(question),
-        _Related(post: this),
-        const Divider(height: 24),
+        _Related(key: _related, post: this),
+        const SizedBox(height: 12),
         _Comments(
           key: _questionComments,
           post: this,
@@ -690,10 +732,11 @@ class _DetailState extends State<_Detail> {
     return _section(
       key: focus ? _answerKey : ValueKey(item['id']),
       focus: focus,
+      answer: true,
       [
         _byline(item),
         const SizedBox(height: 14),
-        _Markdown(hub: hub, data: _body(item), offline: offline),
+        PostMarkdown(hub: hub, data: _body(item), offline: offline),
         if (!offline) ...[
           const SizedBox(height: 8),
           _actions(item, answer: true),
@@ -707,6 +750,7 @@ class _DetailState extends State<_Detail> {
     final count = offline
         ? answers.length
         : numOf(question['answer_count'] ?? answers.length);
+    final theme = Theme.of(context);
     return Material(
       key: _listKey,
       color: Theme.of(context).colorScheme.surface,
@@ -714,10 +758,21 @@ class _DetailState extends State<_Detail> {
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
         child: Row(
           children: [
+            Container(
+              height: 16,
+              width: 4,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primary,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
                 '$count 条回答',
-                style: Theme.of(context).textTheme.titleMedium,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
             if (!offline && count > 1)
@@ -737,9 +792,23 @@ class _DetailState extends State<_Detail> {
                   ],
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Text(
-                      '${_orders[_order]} ▾',
-                      style: Theme.of(context).textTheme.labelLarge,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            _orders[_order]!,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          size: 18,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -758,60 +827,126 @@ class _DetailState extends State<_Detail> {
   };
 
   Widget _bar() {
-    final theme = Theme.of(context);
+    final colors = Theme.of(context).colorScheme;
     return Material(
-      color: theme.colorScheme.surface,
-      elevation: 3,
+      color: colors.surface,
+      shape: Border(top: BorderSide(color: colors.outlineVariant, width: .75)),
       child: SafeArea(
         top: false,
-        minimum: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-        child: Row(
-          children: [
-            if (offline)
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => hub.openPost(
-                    context,
-                    qid,
-                    answerId: page.answerId,
-                    commentId: page.commentId,
-                  ),
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('查看在线版本'),
-                ),
-              )
-            else ...[
-              Expanded(
-                child: TextButton.icon(
-                  style: TextButton.styleFrom(
-                    alignment: Alignment.centerLeft,
-                    backgroundColor: theme.colorScheme.surfaceContainer,
-                    foregroundColor: theme.colorScheme.onSurfaceVariant,
-                  ),
-                  icon: const Icon(Icons.mode_comment_outlined, size: 18),
-                  onPressed: () => _questionComments.currentState?.write(),
-                  label: const Text(
-                    '评论帖子',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: '跳到回答',
-                icon: const Icon(Icons.forum_outlined),
-                onPressed: () => _reveal(_listKey),
-              ),
-              if (!closed && str(obj(question['operation'])['type']).isEmpty)
-                Flexible(
-                  child: FilledButton(
-                    onPressed: () => _compose(),
-                    child: const Text('写回答', textAlign: TextAlign.center),
-                  ),
-                ),
-            ],
-          ],
+        minimum: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 728),
+            child: offline
+                ? TextButton.icon(
+                    onPressed: () => hub.openPost(
+                      context,
+                      qid,
+                      answerId: page.answerId,
+                      commentId: page.commentId,
+                    ),
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('查看在线版本'),
+                  )
+                : LayoutBuilder(builder: _dock),
+          ),
         ),
+      ),
+    );
+  }
+
+  Widget _dock(BuildContext context, BoxConstraints constraints) {
+    final colors = Theme.of(context).colorScheme;
+    final canAnswer =
+        !closed && str(obj(question['operation'])['type']).isEmpty;
+    final scale = MediaQuery.textScalerOf(context).scale(14);
+    final compact = constraints.maxWidth < 336 || scale > 18;
+    final showPen =
+        constraints.maxWidth - (canAnswer ? 4 : 3) * 48 >
+        (canAnswer ? 3 : 4) * scale + 44;
+    void comment() => _questionComments.currentState?.write();
+    void chat() => _related.currentState?._openChat();
+    return IconButtonTheme(
+      data: IconButtonThemeData(
+        style: IconButton.styleFrom(
+          foregroundColor: colors.onSurfaceVariant,
+          iconSize: 22,
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextButton.icon(
+              style: TextButton.styleFrom(
+                alignment: showPen ? Alignment.centerLeft : Alignment.center,
+                backgroundColor: colors.surfaceContainerLow,
+                foregroundColor: colors.onSurfaceVariant,
+                minimumSize: const Size(0, 44),
+                padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 14),
+                shape: const StadiumBorder(),
+              ),
+              onPressed: canAnswer ? () => _compose() : comment,
+              icon: showPen
+                  ? Icon(
+                      canAnswer
+                          ? Icons.edit_outlined
+                          : Icons.mode_comment_outlined,
+                      size: 18,
+                    )
+                  : null,
+              label: Text(
+                canAnswer ? '写回答' : '评论帖子',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          if (canAnswer)
+            IconButton(
+              tooltip: '评论帖子',
+              onPressed: comment,
+              icon: ValueListenableBuilder<int?>(
+                valueListenable: _commentCount,
+                builder: (context, count, icon) => (count ?? 0) > 0
+                    ? Badge(
+                        backgroundColor: colors.primaryContainer,
+                        textColor: colors.onPrimaryContainer,
+                        textStyle: Theme.of(context).textTheme.labelSmall
+                            ?.copyWith(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                            ),
+                        label: Text(count! > 99 ? '99+' : '$count'),
+                        child: icon,
+                      )
+                    : icon!,
+                child: const Icon(Icons.mode_comment_outlined),
+              ),
+            ),
+          IconButton(
+            tooltip: '跳到回答',
+            icon: const Icon(Icons.keyboard_double_arrow_down_rounded),
+            onPressed: () => _reveal(_listKey),
+          ),
+          if (compact)
+            IconButton(
+              tooltip: '相关聊天',
+              color: colors.primary,
+              icon: const Icon(Icons.forum_rounded),
+              onPressed: chat,
+            )
+          else
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+              ),
+              onPressed: chat,
+              icon: const Icon(Icons.forum_rounded, size: 20),
+              label: const Text('聊聊'),
+            ),
+          _bookmarkButton(question, inDock: true),
+        ],
       ),
     );
   }
@@ -863,10 +998,23 @@ class _DetailState extends State<_Detail> {
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
       appBar: AppBar(
-        title: Text(
-          offline ? '离线阅读' : '帖子详情',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        scrolledUnderElevation: 0,
+        backgroundColor: Theme.of(context).colorScheme.surface,
+        titleSpacing: Navigator.canPop(context) ? 0 : 18,
+        leading: Navigator.canPop(context)
+            ? IconButton(
+                tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
+                onPressed: () => Navigator.maybePop(context),
+              )
+            : null,
+        title: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            offline ? '离线阅读' : '帖子详情',
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w700),
+          ),
         ),
         actions: ready
             ? [
@@ -881,12 +1029,13 @@ class _DetailState extends State<_Detail> {
                 ),
                 IconButton(
                   tooltip: '分享帖子',
-                  icon: const Icon(Icons.ios_share),
+                  icon: const Icon(Icons.ios_share_rounded, size: 21),
                   onPressed: () => _share(),
                 ),
                 if (!offline)
                   PopupMenuButton<String>(
                     tooltip: '更多操作',
+                    icon: const Icon(Icons.more_horiz_rounded),
                     itemBuilder: (_) => const [
                       PopupMenuItem(value: 'save', child: Text('保存离线副本')),
                       PopupMenuItem(value: 'web', child: Text('打开网页版')),
@@ -914,6 +1063,148 @@ class _DetailState extends State<_Detail> {
   }
 }
 
+// Published posts and local previews share the same reading layout.
+TextStyle? postTitleStyle(BuildContext context) => Theme.of(context)
+    .textTheme
+    .headlineSmall
+    ?.copyWith(
+      fontSize: 23,
+      height: 1.42,
+      fontWeight: FontWeight.w800,
+      letterSpacing: -.3,
+    );
+
+class PostByline extends StatelessWidget {
+  const PostByline({
+    required this.user,
+    required this.meta,
+    this.size = 42,
+    this.kind,
+    this.accepted = false,
+    this.ai = false,
+    super.key,
+  });
+  final Json user;
+  final String meta;
+  final double size;
+  final String? kind;
+  final bool accepted, ai;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Row(
+      children: [
+        Avatar(user, size: size),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    displayName(user),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: colors.onSurface,
+                      fontSize: size >= 40 ? 16 : 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (accepted) const _Label('已采纳'),
+                  if (ai) const _Label('含 AI 生成内容'),
+                ],
+              ),
+              if (meta.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    meta,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      height: 1.45,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (kind != null) ...[const SizedBox(width: 8), _Label(kind!)],
+      ],
+    );
+  }
+}
+
+class PostAiDisclosure extends StatelessWidget {
+  const PostAiDisclosure({
+    required this.value,
+    required this.onChanged,
+    this.explain = false,
+    super.key,
+  });
+  final bool value, explain;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return MergeSemantics(
+      child: InkWell(
+        onTap: onChanged == null ? null : () => onChanged!(!value),
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            children: [
+              Icon(
+                Icons.auto_awesome_outlined,
+                color: value ? colors.primary : colors.onSurfaceVariant,
+                size: 19,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '包含 AI 生成内容',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (explain)
+                      Text(
+                        'AI 起草或实质改写需标注，简单校对除外。',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                          height: 1.6,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Checkbox(
+                shape: const CircleBorder(),
+                value: value,
+                onChanged: onChanged == null
+                    ? null
+                    : (next) => onChanged!(next == true),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _Label extends StatelessWidget {
   const _Label(this.text);
   final String text;
@@ -923,14 +1214,15 @@ class _Label extends StatelessWidget {
     final theme = Theme.of(context);
     return DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(6),
-        color: theme.colorScheme.primary.withValues(alpha: .10),
+        borderRadius: BorderRadius.circular(8),
+        color: theme.colorScheme.primaryContainer,
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
         child: Text(
           text,
-          style: theme.textTheme.labelSmall?.copyWith(
+          style: theme.textTheme.labelMedium?.copyWith(
+            fontWeight: FontWeight.w600,
             color: theme.colorScheme.primary,
           ),
         ),
@@ -966,16 +1258,18 @@ class _Retry extends StatelessWidget {
   );
 }
 
-class _Markdown extends StatelessWidget {
-  const _Markdown({
+class PostMarkdown extends StatelessWidget {
+  const PostMarkdown({
     required this.hub,
     required this.data,
     this.offline = false,
     this.small = false,
+    this.preview = false,
+    super.key,
   });
   final Hub hub;
   final String data;
-  final bool offline, small;
+  final bool offline, small, preview;
 
   Future<void> _open(BuildContext context, String raw) async {
     if (offline) {
@@ -1057,56 +1351,103 @@ class _Markdown extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final text = small ? theme.textTheme.bodyMedium : theme.textTheme.bodyLarge;
-    return SelectionArea(
-      child: MarkdownBody(
-        data: data,
-        extensionSet: md.ExtensionSet.gitHubFlavored,
-        styleSheet: MarkdownStyleSheet.fromMaterialUiTheme(theme).copyWith(
-          p: text?.copyWith(height: 1.6),
-          blockSpacing: small ? 6 : 12,
-          a: TextStyle(
-            color: colors.primary,
-            decoration: TextDecoration.underline,
-          ),
-          code: theme.textTheme.bodyMedium?.copyWith(
-            fontFamily: 'monospace',
-            backgroundColor: colors.surfaceContainerHigh,
-          ),
-          codeblockDecoration: BoxDecoration(
-            color: colors.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          blockquoteDecoration: BoxDecoration(
-            color: colors.surfaceContainerLow,
-            border: Border(left: BorderSide(color: colors.primary, width: 3)),
-          ),
+    final heading = theme.textTheme.titleMedium?.copyWith(
+      fontWeight: FontWeight.w700,
+      height: 1.5,
+    );
+    final body = MarkdownBody(
+      data: data,
+      extensionSet: md.ExtensionSet.gitHubFlavored,
+      styleSheet: MarkdownStyleSheet.fromMaterialUiTheme(theme).copyWith(
+        p: text?.copyWith(
+          fontSize: small ? 14 : 16,
+          height: small ? 1.65 : 1.8,
+          letterSpacing: .1,
         ),
-        onTapLink: (_, href, _) => _open(context, href ?? ''),
-        imageBuilder: (uri, title, alt) {
-          final url = offline ? null : imageUrl(uri.toString());
-          final placeholder = Text(
-            '〔${str(alt, '图片')}〕',
-            style: theme.textTheme.bodySmall,
-          );
-          if (url == null) return placeholder;
-          return InkWell(
-            onTap: () => hub.showImage(context, url),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 420),
-                child: Image.network(
-                  url,
-                  fit: BoxFit.contain,
-                  semanticLabel: alt,
-                  errorBuilder: (_, _, _) => placeholder,
-                ),
+        h1: heading?.copyWith(fontSize: small ? 17 : 21),
+        h2: heading?.copyWith(fontSize: small ? 16 : 19),
+        h3: heading?.copyWith(fontSize: small ? 15 : 17),
+        blockSpacing: small ? 8 : 15,
+        a: TextStyle(
+          color: colors.primary,
+          fontWeight: FontWeight.w600,
+          decoration: TextDecoration.underline,
+          decorationColor: colors.primary.withValues(alpha: .45),
+        ),
+        code: theme.textTheme.bodyMedium?.copyWith(
+          fontFamily: 'monospace',
+          height: 1.55,
+          backgroundColor: colors.surfaceContainerHigh,
+        ),
+        codeblockPadding: const EdgeInsets.all(14),
+        codeblockDecoration: BoxDecoration(
+          color: colors.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        blockquote: text?.copyWith(color: colors.onSurfaceVariant, height: 1.7),
+        blockquotePadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 10,
+        ),
+        blockquoteDecoration: BoxDecoration(
+          color: colors.surfaceContainerLow,
+          border: Border(left: BorderSide(color: colors.primary, width: 3)),
+        ),
+      ),
+      // Drafts have no link actions. Never let the Markdown renderer load a
+      // local file or an arbitrary host, or request any offline image.
+      onTapLink: preview ? null : (_, href, _) => _open(context, href ?? ''),
+      imageBuilder: (uri, title, alt) {
+        final url = offline ? null : imageUrl(uri.toString());
+        final placeholder = Text(
+          '〔${str(alt, '图片')}〕',
+          style: theme.textTheme.bodySmall,
+        );
+        if (url == null)
+          return preview ? const Text('〔外部图片，预览时不加载〕') : placeholder;
+        final radius = BorderRadius.circular(small ? 10 : 16);
+        final image = ClipRRect(
+          borderRadius: radius,
+          child: Container(
+            color: colors.surfaceContainerLow,
+            constraints: const BoxConstraints(maxHeight: 420),
+            child: Image.network(
+              url,
+              // The paragraph constrains this to the available reading width,
+              // including narrower lists and quotations. Don't crop tall art.
+              width: small ? null : MediaQuery.sizeOf(context).width,
+              fit: BoxFit.contain,
+              cacheWidth: preview ? 1080 : null,
+              semanticLabel: alt,
+              // Reserve space while loading so the following paragraph and
+              // reply controls don't start on top of a large illustration.
+              frameBuilder: (_, child, frame, _) => frame != null
+                  ? child
+                  : AspectRatio(
+                      aspectRatio: 16 / 9,
+                      child: Icon(
+                        Icons.landscape_outlined,
+                        size: 28,
+                        color: colors.outline,
+                      ),
+                    ),
+              errorBuilder: (_, _, _) => Padding(
+                padding: const EdgeInsets.all(12),
+                child: preview ? const Text('〔图片暂时无法预览〕') : placeholder,
               ),
             ),
-          );
-        },
-      ),
+          ),
+        );
+        return preview
+            ? image
+            : InkWell(
+                borderRadius: radius,
+                onTap: () => hub.showImage(context, url),
+                child: image,
+              );
+      },
     );
+    return preview ? body : SelectionArea(child: body);
   }
 }
 
@@ -1178,6 +1519,7 @@ class _CommentsState extends State<_Comments> {
       }
       _page = next;
       _count = numOf(obj(result)['count'] ?? _comments.length);
+      if (isQuestion) post._commentCount.value = _count;
       if (_focus.isNotEmpty && next == 1) {
         _missing = !_comments.any((c) => _same(c['comment_id'], _focus));
         _reveal(_focusKey);
@@ -1202,6 +1544,10 @@ class _CommentsState extends State<_Comments> {
         context: context,
         isScrollControlled: true,
         useSafeArea: true,
+        backgroundColor: Theme.of(context).colorScheme.surface,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
         builder: _memberModal(
           post.hub,
           _WriteComment(
@@ -1243,58 +1589,106 @@ class _CommentsState extends State<_Comments> {
     final liked = c['is_vote'] == true;
     return Container(
       key: focus ? _focusKey : ValueKey(cid),
-      padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
-      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.only(top: 12),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        color: focus
-            ? colors.primary.withValues(alpha: .12)
-            : colors.surfaceContainerLow,
+        color: focus ? colors.primary.withValues(alpha: .08) : null,
+        border: Border(
+          top: BorderSide(
+            color: colors.outlineVariant.withValues(alpha: .55),
+            width: .75,
+          ),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           post._byline(c, comment: true),
-          if (parent.isNotEmpty)
-            InkWell(
-              onTap: () => _jump(parent),
-              child: Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  '↳ 回复 ${str(c['reply_user_display_name'], str(c['reply_username'], '原评论'))}',
-                  style: TextStyle(color: colors.primary),
+          Padding(
+            padding: const EdgeInsets.only(left: 40, top: 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (parent.isNotEmpty)
+                  InkWell(
+                    onTap: () => _jump(parent),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.subdirectory_arrow_right_rounded,
+                            color: colors.primary,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              '回复 ${str(c['reply_user_display_name'], str(c['reply_username'], '原评论'))}',
+                              style: Theme.of(context).textTheme.labelMedium
+                                  ?.copyWith(color: colors.primary),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                PostMarkdown(hub: post.hub, data: _body(c), small: true),
+                Wrap(
+                  spacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        foregroundColor: liked
+                            ? colors.primary
+                            : colors.onSurfaceVariant,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        minimumSize: const Size(44, 36),
+                      ),
+                      onPressed: () => post._vote(c),
+                      icon: Icon(
+                        liked
+                            ? Icons.thumb_up_rounded
+                            : Icons.thumb_up_alt_outlined,
+                        size: 16,
+                      ),
+                      label: Text('${numOf(c['vote_count'])}'),
+                    ),
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        minimumSize: const Size(44, 36),
+                      ),
+                      onPressed: () => write(c),
+                      icon: const Icon(Icons.reply_rounded, size: 17),
+                      label: const Text('回复'),
+                    ),
+                    PopupMenuButton<String>(
+                      tooltip: '评论操作',
+                      icon: Icon(
+                        Icons.more_horiz_rounded,
+                        color: colors.onSurfaceVariant,
+                        size: 19,
+                      ),
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: 'share', child: Text('分享评论')),
+                        PopupMenuItem(value: 'report', child: Text('举报评论')),
+                      ],
+                      onSelected: (action) {
+                        if (action == 'share') {
+                          post._share(
+                            answer: isQuestion ? null : id,
+                            comment: cid,
+                          );
+                        } else {
+                          post._report('comment', cid);
+                        }
+                      },
+                    ),
+                  ],
                 ),
-              ),
+              ],
             ),
-          const SizedBox(height: 6),
-          _Markdown(hub: post.hub, data: _body(c), small: true),
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              TextButton.icon(
-                onPressed: () => post._vote(c),
-                icon: Icon(
-                  liked ? Icons.thumb_up : Icons.thumb_up_outlined,
-                  size: 16,
-                ),
-                label: Text('${numOf(c['vote_count'])}'),
-              ),
-              TextButton(onPressed: () => write(c), child: const Text('回复')),
-              PopupMenuButton<String>(
-                tooltip: '评论操作',
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'share', child: Text('分享评论')),
-                  PopupMenuItem(value: 'report', child: Text('举报评论')),
-                ],
-                onSelected: (action) {
-                  if (action == 'share') {
-                    post._share(answer: isQuestion ? null : id, comment: cid);
-                  } else {
-                    post._report('comment', cid);
-                  }
-                },
-              ),
-            ],
           ),
         ],
       ),
@@ -1303,6 +1697,7 @@ class _CommentsState extends State<_Comments> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final label = isQuestion ? '帖子评论' : '回答评论';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1312,9 +1707,17 @@ class _CommentsState extends State<_Comments> {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             TextButton.icon(
+              style: TextButton.styleFrom(
+                foregroundColor: theme.colorScheme.onSurface,
+                textStyle: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+                padding: EdgeInsets.zero,
+              ),
+              iconAlignment: IconAlignment.end,
               icon: Icon(
-                _open ? Icons.expand_less : Icons.expand_more,
-                size: 20,
+                _open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                size: 18,
               ),
               label: Text(_page > 0 ? '$label · $_count' : label),
               onPressed: () {
@@ -1325,7 +1728,21 @@ class _CommentsState extends State<_Comments> {
                 }
               },
             ),
-            TextButton(onPressed: write, child: Text(_label)),
+            TextButton.icon(
+              onPressed: write,
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: const Size(0, 34),
+                textStyle: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+                backgroundColor: theme.colorScheme.primary.withValues(
+                  alpha: .07,
+                ),
+              ),
+              icon: const Icon(Icons.edit_outlined, size: 15),
+              label: Text(_label),
+            ),
           ],
         ),
         if (_open) ...[
@@ -1438,86 +1855,110 @@ class _WriteCommentState extends State<_WriteComment> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     return PopScope(
       canPop: !_sending,
       child: SafeArea(
         top: false,
-        child: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-            18,
-            14,
-            18,
-            MediaQuery.viewInsetsOf(context).bottom + 12,
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Avatar(widget.hub.user, size: 32),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        widget.title,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '关闭',
+                      onPressed: _sending ? null : () => Navigator.pop(context),
+                      icon: const Icon(Icons.close_rounded, size: 20),
+                    ),
+                  ],
+                ),
+                if (widget.excerpt.isNotEmpty)
+                  Container(
+                    margin: const EdgeInsets.only(top: 6, bottom: 8),
+                    padding: const EdgeInsets.only(left: 10),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        left: BorderSide(color: colors.primary, width: 2),
+                      ),
+                    ),
                     child: Text(
-                      widget.title,
-                      style: theme.textTheme.titleMedium,
+                      widget.excerpt,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        height: 1.6,
+                      ),
                     ),
                   ),
-                  IconButton(
-                    tooltip: '关闭',
-                    onPressed: _sending ? null : () => Navigator.pop(context),
-                    icon: const Icon(Icons.close),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _input,
+                  autofocus: true,
+                  minLines: 3,
+                  maxLines: 7,
+                  maxLength: 600,
+                  enabled: !_sending,
+                  onChanged: (_) => _change(),
+                  style: theme.textTheme.bodyLarge?.copyWith(height: 1.6),
+                  decoration: InputDecoration(
+                    hintText: '支持 Markdown 和 @用户名',
+                    hintMaxLines: 2,
+                    filled: true,
+                    fillColor: colors.surfaceContainerLow,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide.none,
+                    ),
+                    errorText: _error,
+                    errorMaxLines: 4,
                   ),
-                ],
-              ),
-              if (widget.excerpt.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Text(
-                    widget.excerpt,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall,
+                ),
+                PostAiDisclosure(
+                  value: _ai,
+                  onChanged: _sending
+                      ? null
+                      : (value) {
+                          setState(() => _ai = value);
+                          _change();
+                        },
+                ),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 46),
+                    shape: const StadiumBorder(),
+                  ),
+                  onPressed: _sending ? null : _send,
+                  icon: const Icon(Icons.arrow_upward_rounded, size: 18),
+                  label: Text(
+                    _sending
+                        ? '正在发送…'
+                        : widget.reply.isEmpty
+                        ? '发表评论'
+                        : '发送回复',
                   ),
                 ),
-              TextField(
-                controller: _input,
-                autofocus: true,
-                minLines: 3,
-                maxLines: 7,
-                maxLength: 600,
-                enabled: !_sending,
-                onChanged: (_) => _change(),
-                decoration: InputDecoration(
-                  hintText: '写下评论，支持 Markdown 和 @用户名',
-                  border: const OutlineInputBorder(),
-                  errorText: _error,
-                  errorMaxLines: 4,
-                ),
-              ),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
-                title: const Text('包含 AI 生成内容'),
-                value: _ai,
-                onChanged: _sending
-                    ? null
-                    : (value) {
-                        setState(() => _ai = value == true);
-                        _change();
-                      },
-              ),
-              FilledButton(
-                onPressed: _sending ? null : _send,
-                child: Text(
-                  _sending
-                      ? '正在发送…'
-                      : widget.reply.isEmpty
-                      ? '发表评论'
-                      : '发送回复',
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1799,8 +2240,16 @@ class _PollState extends State<_Poll> {
                   checked: chosen,
                   child: InkWell(
                     onTap: active ? () => _toggle(i) : null,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 11),
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        color: chosen
+                            ? colors.primary.withValues(alpha: .09)
+                            : colors.surface,
+                      ),
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(12),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -1809,11 +2258,12 @@ class _PollState extends State<_Poll> {
                               Icon(
                                 _max == 1
                                     ? (chosen
-                                          ? Icons.radio_button_checked
-                                          : Icons.radio_button_off)
+                                          ? Icons.check_circle_rounded
+                                          : Icons.circle_outlined)
                                     : (chosen
-                                          ? Icons.check_box
-                                          : Icons.check_box_outline_blank),
+                                          ? Icons.check_box_rounded
+                                          : Icons
+                                                .check_box_outline_blank_rounded),
                                 size: 20,
                                 color: chosen
                                     ? colors.primary
@@ -1826,6 +2276,7 @@ class _PollState extends State<_Poll> {
                           if (_results) ...[
                             const SizedBox(height: 6),
                             LinearProgressIndicator(
+                              minHeight: 5,
                               value: fraction,
                               borderRadius: BorderRadius.circular(4),
                             ),
@@ -1875,7 +2326,7 @@ class _PollState extends State<_Poll> {
 // No lobby data in public history or offline snapshots. Only a deliberate
 // selection may be sent to the local reader; draft insertion requires review.
 class _Related extends StatefulWidget {
-  const _Related({required this.post});
+  const _Related({required this.post, super.key});
   final _DetailState post;
   @override
   State<_Related> createState() => _RelatedState();
@@ -2095,60 +2546,74 @@ class _RelatedState extends State<_Related> {
     final colors = theme.colorScheme;
     return Container(
       key: focus ? _targetKey : ValueKey(seq),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(10),
-        color: focus || selected ? colors.primary.withValues(alpha: .09) : null,
+        borderRadius: BorderRadius.circular(13),
+        color: focus || selected
+            ? colors.primary.withValues(alpha: .12)
+            : colors.surface.withValues(alpha: .72),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  displayName(line['sender']),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleSmall,
+          Avatar(line['sender'], size: 26),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  spacing: 6,
+                  runSpacing: 2,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      displayName(line['sender']),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      ago(line['created_at']),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              Flexible(
-                child: Text(
-                  ago(line['created_at']),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall,
+                const SizedBox(height: 3),
+                Text(
+                  str(line['body'], '分享了这篇帖子'),
+                  maxLines: _expanded ? null : 3,
+                  overflow: _expanded ? null : TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(height: 1.55),
                 ),
-              ),
-              if (_canSelect(line))
-                Tooltip(
-                  message: '选入回答',
-                  child: Checkbox(
-                    semanticLabel: '选入回答',
-                    value: selected,
-                    onChanged:
-                        _review ||
-                            _busy ||
-                            (!selected && _selected.length >= 10)
-                        ? null
-                        : (value) => setState(() {
-                            if (value == true) {
-                              _selected.add(seq);
-                            } else {
-                              _selected.remove(seq);
-                            }
-                          }),
-                  ),
-                ),
-            ],
+              ],
+            ),
           ),
-          Text(
-            str(line['body'], '分享了这篇帖子'),
-            maxLines: _expanded ? null : 3,
-            overflow: _expanded ? null : TextOverflow.ellipsis,
-            style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
-          ),
+          if (_canSelect(line))
+            Tooltip(
+              message: '选入回答',
+              child: Checkbox(
+                shape: const CircleBorder(),
+                semanticLabel: '选入回答',
+                value: selected,
+                onChanged:
+                    _review || _busy || (!selected && _selected.length >= 10)
+                    ? null
+                    : (value) => setState(() {
+                        if (value == true) {
+                          _selected.add(seq);
+                        } else {
+                          _selected.remove(seq);
+                        }
+                      }),
+              ),
+            ),
         ],
       ),
     );
@@ -2168,36 +2633,87 @@ class _RelatedState extends State<_Related> {
         ? ordered
         : ordered.sublist(ordered.length - 3);
     final count = numOf(_topic['count']);
+    final colors = theme.colorScheme;
     return Container(
-      margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        color: theme.colorScheme.primary.withValues(alpha: .065),
+        borderRadius: BorderRadius.circular(18),
+        color: colors.primaryContainer,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text('相关聊天', style: theme.textTheme.titleSmall),
-              TextButton(
-                onPressed: _openChat,
-                child: Text(hub.signedIn ? '继续聊聊 →' : '登录后查看'),
-              ),
-            ],
-          ),
-          if (!_eligible)
-            const _Hint('仅已激活的社区成员可见')
-          else if (_failed)
-            _Retry('相关聊天加载失败', _load)
-          else if (_topic.isNotEmpty) ...[
-            Text(
-              '$count 条 · ${numOf(_topic['speakers'])} 人参与 · 成员可见',
-              style: theme.textTheme.bodySmall,
+          InkWell(
+            onTap: _openChat,
+            borderRadius: BorderRadius.circular(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.forum_rounded,
+                          size: 19,
+                          color: colors.primary,
+                        ),
+                        const SizedBox(width: 7),
+                        Flexible(
+                          child: Text(
+                            '相关聊天',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            hub.signedIn ? '继续聊聊' : '登录后查看',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: colors.primary,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 18,
+                          color: colors.primary,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                if (!_eligible || _topic.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6, bottom: 2),
+                    child: Text(
+                      _eligible
+                          ? '$count 条 · ${numOf(_topic['speakers'])} 人参与 · 成员可见'
+                          : '仅已激活的社区成员可见',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+              ],
             ),
+          ),
+          if (_eligible && _failed)
+            _Retry('相关聊天加载失败', _load)
+          else if (_eligible && _topic.isNotEmpty) ...[
             if (_expanded &&
                 _focus > 0 &&
                 !_messages.containsKey(_focus) &&
@@ -2247,7 +2763,8 @@ class _RelatedState extends State<_Related> {
                           },
                   ),
                 if (_selected.isNotEmpty && !_review)
-                  OutlinedButton(
+                  FilledButton(
+                    style: FilledButton.styleFrom(shape: const StadiumBorder()),
                     onPressed: _busy ? null : _beginReview,
                     child: Text('整理为回答（${_selected.length}）'),
                   ),
@@ -2263,9 +2780,14 @@ class _RelatedState extends State<_Related> {
                 controller: _summary,
                 minLines: 3,
                 maxLines: 7,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: '审阅并改写',
-                  border: OutlineInputBorder(),
+                  filled: true,
+                  fillColor: colors.surface,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide.none,
+                  ),
                 ),
               ),
               const _Hint('将附上讨论链接，加入草稿不会直接发布。'),

@@ -209,7 +209,7 @@ void main() {
       );
       await t.pumpWidget(MetarApp(hub: hub));
       await t.pumpAndSettle();
-      expect(find.text('METAR'), findsOneWidget);
+      expect(find.text('metar'), findsOneWidget);
       expect(calls.where((r) => r.url.path.contains('/chat/')), isEmpty);
       await t.tap(find.text('我的').last);
       await t.pumpAndSettle();
@@ -230,6 +230,12 @@ void main() {
       await t.tap(find.text('发现').last);
       await t.pumpAndSettle();
       await t.tap(find.text('消息').last);
+      await t.pumpAndSettle();
+      expect(find.text('会话'), findsOneWidget);
+      await t.tap(find.byTooltip('发布'));
+      await t.pumpAndSettle();
+      expect(find.text('写帖子'), findsOneWidget);
+      await t.binding.handlePopRoute();
       await t.pumpAndSettle();
       expect(find.text('会话'), findsOneWidget);
       await t.tap(find.text('我的').last);

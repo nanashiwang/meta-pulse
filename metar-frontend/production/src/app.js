@@ -146,6 +146,8 @@
   let extrasUpdatedAt = 0;
 
   const ICONS = {
+    more: '<g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></g>',
+    home: '<path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/>',
     trophy:'<path d="M8 3h8v6a4 4 0 0 1-8 0V3Zm0 2H4v2a4 4 0 0 0 4 4m8-6h4v2a4 4 0 0 1-4 4m-4 2v5m-4 3h8m-6-3h4l2 3H8Z"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18"/>',
     edit: '<path d="m16 3 5 5-12 12-6 1 1-6Z M14 5l5 5"/>',
@@ -183,7 +185,7 @@
     server: '<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.1M7 17.5h.1M13 6.5h4M13 17.5h4"/>',
   };
 
-  const LOGO = '<img class="brand-logo" src="/metar-assets/brand-logo.jpg" width="36" height="36" alt="METAR">';
+  const LOGO = '<img class="brand-logo" src="/metar-assets/brand-logo.jpg" srcset="/metar-assets/social-mark.svg" width="36" height="36" alt="METAR">';
   const I = (name, className = '') => `<svg class="ico ${className}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.compass}</svg>`;
   const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 
@@ -237,7 +239,7 @@
 
   function tagName(tag) { return tag?.display_name || tag?.slug_name || t("话题"); }
 
-  function questionRow(question, withLobby = false) {
+  function questionRow(question, withLobby) {
     // Answer uses the string "0" when no answer has been accepted.
     // Keep decimal IDs as strings: real IDs can exceed JavaScript's safe integer range.
     const acceptedID = question.accepted_answer_id;
@@ -251,6 +253,13 @@
     const description = typeof question.description === 'string' ? question.description.replace(/\s+/g, ' ').trim() : '';
     const characters = Array.from(description);
     const excerpt = characters.length > 28 ? characters.slice(0, 28).join('') + '…' : description;
+    // Both stream batches pass an explicit boolean (false on a tag). Profiles
+    // omit it and bookmarks use Array.map's numeric index, not a feed option.
+    const inFeed = typeof withLobby === 'boolean';
+    const byline = inFeed && (author.username || author.display_name) ? publicAuthor(author,
+      `${avatar(author)}<b>${esc(displayName(author))}</b>`, 'home-author') : '';
+    const published = inFeed && Number(question.created_at) > 0 ? `<time>${esc(time(question.created_at))}</time>` : '';
+    const body = inFeed && description ? `<span class="home-summary">${esc(characters.length > 180 ? characters.slice(0, 180).join('') + '…' : description)}</span>` : '';
     const replyCount = Math.max(0, Number(question.answer_count) || 0);
     const summary = question.comments;
     const count = Math.max(0, Number(summary?.count) || 0);
@@ -275,8 +284,9 @@
     return `<article class="discussion-row" data-question-id="${esc(question.id || question.question_id)}" data-kind="${esc(kind || 'discussion')}"${cover ? ` data-cover="${esc(cover)}"` : ''}>
       <div class="discussion-main">
         <div class="discussion-heading">
+          ${byline || published ? `<div class="home-byline">${byline}${published}</div>` : ''}
           ${kindLabel && kind !== 'discussion' ? `<span class="discussion-kind">${esc(kindLabel)}</span>` : ''}
-          ${external(questionHref(question.id || question.question_id), `<h3>${question.pin === 2 ? I('flag', 'sm') + `<span class="visually-hidden">${t("置顶")} </span>` : ''}${esc(question.title)}</h3>`, 'discussion-title')}
+          ${external(post, `<h3>${question.pin === 2 ? I('flag', 'sm') + `<span class="visually-hidden">${t("置顶")} </span>` : ''}${esc(question.title)}</h3>${body}`, 'discussion-title')}
           ${question.contains_ai_generated === true ? `<span class="ai-content-label" title="${t('作者自行声明，非平台检测。')}">${t('含 AI 生成内容')}</span>` : ''}
           ${[...tags.filter(tag=>tag.recommend), ...tags.filter(tag=>!tag.recommend)].slice(0,1).map((tag) => link(`/topic/${encodeURIComponent(tag.slug_name || tagName(tag))}`, esc(tagName(tag)), tag.recommend ? 'badge taxonomy-category-badge' : 'badge')).join('')}
           ${hasAcceptedAnswer ? badge(I('check', 'sm') + t(kind === 'help' ? '已解决' : '已采纳'), 'green') : ''}
@@ -571,12 +581,31 @@
     const identityUnavailableState = currentUserState === 'unavailable';
     const activeUser = logged && isActiveUser(currentUser);
     const active = (prefix) => path === prefix || path.startsWith(`${prefix}/`);
+    const dark = document.documentElement.dataset.theme === 'dark';
+    const memberLinks = activeUser ? [
+      external('/users', I('target') + t('排行榜'), 'account-menu-link header-ranking'),
+      link('/me/notifications?view=achievement', I('trophy') + (getLanguage() === 'en_US' ? 'Achievements' : '成就'), 'account-menu-link account-achievements'),
+      isCommunityAdministrator(currentUser) ? external('/review', I('shield') + (getLanguage() === 'en_US' ? 'Review' : '审查'), 'account-menu-link account-review') : '',
+    ].join('') : '';
+    const more = `<details class="account-menu header-more">
+      <summary class="icon-btn" aria-label="${t('更多')}" title="${t('更多')}">${I('more')}</summary>
+      <div class="account-menu-panel">
+        ${memberLinks}
+        <div class="header-preferences">${languageControl()}<button type="button" class="icon-btn theme-btn" data-action="theme" aria-label="${dark ? t('切换到浅色主题') : t('切换到深色主题')}">${I(dark ? 'sun' : 'moon')}</button></div>
+      </div>
+    </details>`;
+    const messages = activeUser ? link('/me/notifications', I('bell') + `<span class="visually-hidden">${t('通知中心')}</span><span class="account-unread-dot" data-account-unread hidden></span>`, 'icon-btn account-notifications')
+      + `<a href="${esc(window.MetarRouter.href('/chat'))}" data-router class="icon-btn header-chat" title="${t('聊天')}">${I('chat')}<span class="visually-hidden">${t('聊天')}</span><span class="chat-unread" data-chat-unread hidden></span></a>` : '';
+    const identity = currentUserState === 'loading' ? `<span class="identity-loading" role="status">${t('正在确认身份…')}</span>`
+      : identityUnavailableState ? link('/me', I('server', 'sm') + `<span>${t('身份服务暂不可用')}</span>`, 'btn ghost identity-status')
+      : logged ? (activeUser ? '' : external('/users/login?status=inactive', t('激活账号'), 'btn primary')) + accountMenu()
+      : external(config.answerLoginPath, t('登录'), 'btn ghost') + external(config.answerRegisterPath, t('加入社区'), 'btn primary guest-register');
     return `<header class="topbar">
       <button type="button" class="page-back" data-action="back" aria-label="${getLanguage() === 'en_US' ? 'Back to home' : '返回主界面'}"${isHomePath() ? ' hidden' : ''}>← ${getLanguage() === 'en_US' ? 'Back' : '返回'}</button>
       ${link('/latest', LOGO + `<span class="brand-word" aria-hidden="true">${esc(config.siteName.toLowerCase())}</span>`, 'brand')}
       <nav class="topnav" aria-label="${t("主导航")}">${link('/latest', t("社区"), active('/latest') || active('/question') || active('/topic') || active('/topics') ? 'active' : '')}${link('/knowledge', t('发现'), active('/knowledge') ? 'active' : '')}${link('/marketplace', t('集市'), active('/marketplace') ? 'active' : '')}${link('/models', t('模型榜'), active('/models') || active('/model') ? 'active' : '')}${link('/pulse', 'Pulse', active('/pulse') ? 'active' : '')}<a class="gift-nav" data-gift-nav data-router href="/events?view=gift" hidden><span></span><time></time></a>${toolsMenu(active('/tools'))}</nav>
-      <form class="searchbox" data-form="search" role="search"><button type="submit" class="search-submit" aria-label="${t("搜索社区")}">${I('search')}</button><input type="search" name="q" maxlength="60" aria-label="${t("搜索社区")}" placeholder="${t("搜索真实问题与回答…")}" value="${path === '/search' ? esc(route().query.get('q') || '') : ''}" autocomplete="off"><kbd>⌘ K</kbd></form>
-      <div class="header-actions">${activeUser ? external('/users', I(ICONS.barChart ? 'barChart' : 'target') + `<span class="visually-hidden">${t('排行榜')}</span>`, 'icon-btn header-ranking', ` aria-label="${t('排行榜')}" title="${t('排行榜')}"`) : ''}${languageControl()}<button type="button" class="icon-btn theme-btn" data-action="theme" aria-label="${document.documentElement.dataset.theme === 'dark' ? t("切换到浅色主题") : t("切换到深色主题")}">${I(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon')}</button>${currentUserState === 'loading' ? `<span class="identity-loading" role="status">${t("正在确认身份…")}</span>` : identityUnavailableState ? link('/me', I('server', 'sm') + `<span>${t("身份服务暂不可用")}</span>`, 'btn ghost identity-status') : logged ? (activeUser ? link('/me/notifications', I('bell') + `<span class="visually-hidden">${t("通知中心")}</span><span class="account-unread-dot" data-account-unread hidden></span>`, 'icon-btn account-notifications') + link('/me/notifications?view=achievement', I('trophy') + `<span class="visually-hidden">${getLanguage() === 'en_US' ? 'Achievements' : '成就'}</span>`, 'icon-btn account-achievements') + (isCommunityAdministrator(currentUser) ? external('/review', I('shield') + `<span class="visually-hidden">${getLanguage() === 'en_US' ? 'Review' : '审查'}</span>`, 'icon-btn account-review') : '') + `<a href="${esc(window.MetarRouter.href('/chat'))}" data-router class="icon-btn header-chat" title="${t('聊天')}">${I('chat')}<span class="visually-hidden">${t('聊天')}</span><span class="chat-unread" data-chat-unread hidden></span></a>` : external('/users/login?status=inactive', t("激活账号"), 'btn primary')) + accountMenu() : external(config.answerLoginPath, t("登录"), 'btn ghost') + external(config.answerRegisterPath, t("加入社区"), 'btn primary guest-register')}</div>
+      <form class="searchbox" data-form="search" role="search"><button type="submit" class="search-submit" aria-label="${t("搜索社区")}">${I('search')}</button><input type="search" name="q" maxlength="60" aria-label="${t("搜索社区")}" placeholder="${t("搜索真实问题与回答…")}" value="${path === '/search' ? esc(route().query.get('q') || '') : ''}" autocomplete="off"><kbd>${/Mac|iPhone|iPad/.test(globalThis.navigator?.platform) ? '⌘ K' : 'Ctrl K'}</kbd></form>
+      <div class="header-actions">${messages}${more}${identity}</div>
     </header>`;
   }
 
@@ -602,7 +631,7 @@
   function mobileBottom() {
     const { path, query } = route();
     const entry = (url,label,icon) => link(url, I(icon) + esc(label) + (icon==='bell' ? '<span class="account-unread-dot" data-account-unread hidden></span>' : ''), routeMatchesNavigation(path, query.toString(), url) ? 'active' : '');
-    return `<nav class="mobile-bottom" aria-label="${t('移动端主导航')}">${entry('/latest',t('首页'),'chat')}${entry('/knowledge',t('发现'),'search')}${external(config.answerAskPath,I('plus')+t('发布'),'mobile-compose')}${entry('/me/notifications',t('消息'),'bell')}${entry('/me',t('我的'),'user')}</nav>`;
+    return `<nav class="mobile-bottom" aria-label="${t('移动端主导航')}">${entry('/latest',t('首页'),'home')}${entry('/knowledge',t('发现'),'compass')}${external(config.answerAskPath,I('plus')+t('发布'),'mobile-compose')}${entry('/me/notifications',t('消息'),'bell')}${entry('/me',t('我的'),'user')}</nav>`;
   }
 
   function syncNavigation() {

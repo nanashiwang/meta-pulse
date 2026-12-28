@@ -152,7 +152,167 @@ Future<void> _tap(WidgetTester tester, String text) async {
   await tester.pumpAndSettle();
 }
 
+final _authors = find.byKey(const ValueKey('feed-authors'));
+Finder _inAuthors(Finder finder) =>
+    find.descendant(of: _authors, matching: finder);
+
 void main() {
+  testWidgets(
+    'home uses distinct public authors, not editors or extra profile reads',
+    (tester) async {
+      final hub = _Hub();
+      hub.api.handlers['/question/page'] = (_) => _page([
+        _post('1'),
+        _post('2'),
+        {
+          ..._post('3'),
+          'user_info': {'username': 'hidden', 'display_name': '不可见作者'},
+          'show': 2,
+        },
+        {
+          ..._post('4'),
+          'operation_type': 'modified',
+          'user_info': null,
+          'operator': {'username': 'editor', 'display_name': '最后编辑者'},
+        },
+        {
+          ..._post('5'),
+          'user_info': {'display_name': '缺少用户名'},
+        },
+        {
+          ..._post('6'),
+          'operation_type': 'asked',
+          'user_info': null,
+          'operator': {'username': 'other', 'display_name': '原作者'},
+        },
+      ]);
+      await _mount(tester, HomePage(hub: hub));
+      expect(find.text('metar'), findsOneWidget);
+      final logo = tester.widget<Image>(find.byType(Image));
+      expect(logo.image, const AssetImage('assets/brand.png'));
+      expect((logo.width, logo.height), (30, 30));
+      // Same nickname, two different accounts. Repeated posts add no circles.
+      final avatars = _inAuthors(find.byType(Avatar));
+      expect(avatars, findsNWidgets(2));
+      expect(_inAuthors(find.text('原作者')), findsNWidgets(2));
+      await tester.tap(avatars.first);
+      expect(hub.profile, 'writer');
+      await tester.tap(avatars.last);
+      expect(hub.profile, 'other');
+      expect(hub.post, isNull);
+      expect(
+        hub.api.calls.map((c) => c.$1),
+        unorderedEquals(['/tags/page', '/question/page']),
+      );
+    },
+  );
+
+  testWidgets(
+    'appending a page leaves the author strip alone; refresh and login replace it',
+    (tester) async {
+      final hub = _Hub();
+      var refreshed = false;
+      hub.api.handlers['/question/page'] = (query) {
+        if (!refreshed && query['page'] == 1) return _page([_post('1')], 51);
+        final name = hub.signedIn
+            ? '已换号'
+            : refreshed
+            ? '刷新后'
+            : '下一页';
+        return _page([
+          {
+            ..._post('51'),
+            'user_info': {'username': 'second', 'display_name': name},
+          },
+        ], 51);
+      };
+      await _mount(tester, HomePage(hub: hub));
+      await _tap(tester, '加载更多');
+      expect(find.text('帖子 51'), findsOneWidget);
+      expect(_inAuthors(find.text('原作者')), findsOneWidget);
+      expect(_inAuthors(find.text('下一页')), findsNothing);
+      refreshed = true;
+      await tester.drag(find.byType(ListView), const Offset(0, 380));
+      await tester.pumpAndSettle();
+      expect(_inAuthors(find.text('刷新后')), findsOneWidget);
+      expect(find.text('原作者'), findsNothing);
+      hub.signIn(true);
+      await tester.pumpAndSettle();
+      expect(find.text('刷新后'), findsNothing);
+      expect(_inAuthors(find.text('已换号')), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'local upload fills the story width and compact mode removes rich content without a refetch',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const path = '/uploads/post/sample-cover.webp';
+      // Satisfy the actual image provider from memory; no request to a server.
+      final provider = ResizeImage(
+        NetworkImage(imageUrl(path)!),
+        width: 358,
+        height: 1440,
+        policy: ResizeImagePolicy.fit,
+      );
+      final key = await provider.obtainKey(ImageConfiguration.empty);
+      final frame = await tester.runAsync(
+        () => createTestImage(width: 20, height: 10),
+      );
+      imageCache.putIfAbsent(
+        key,
+        () => OneFrameImageStreamCompleter(
+          Future.value(ImageInfo(image: frame!)),
+        ),
+      );
+      addTearDown(() => imageCache.evict(key));
+      final hub = _Hub();
+      hub.api.handlers['/question/page'] = (_) => _page([
+        {
+          ..._post('1'),
+          'metar_kind': 'project',
+          'metar_thumbnail': path,
+          'description': '项目说明',
+          'comments': {'count': 1, 'text': '评论内容'},
+        },
+      ]);
+      await _mount(tester, HomePage(hub: hub));
+      final cover = find.descendant(
+        of: find.image(provider),
+        matching: find.byType(RawImage),
+      );
+      final size = tester.getSize(cover);
+      expect(size.width, tester.getSize(find.text('帖子 1')).width);
+      expect(size.width / size.height, closeTo(1.96, .01));
+      expect(
+        tester.getBottomLeft(find.text('项目说明')).dy,
+        lessThan(tester.getTopLeft(cover).dy),
+      );
+      expect(
+        tester.getBottomLeft(cover).dy,
+        lessThan(tester.getTopLeft(find.textContaining('评论内容')).dy),
+      );
+      await tester.tap(cover);
+      expect(hub.post, ('1', null, null));
+      await tester.tap(find.byTooltip('切换到紧凑模式'));
+      await tester.pumpAndSettle();
+      expect(_authors, findsNothing);
+      expect(cover, findsNothing);
+      expect(find.text('项目说明'), findsNothing);
+      expect(find.textContaining('评论内容'), findsNothing);
+      expect(find.text('项目'), findsOneWidget);
+      expect(find.text('1 评论'), findsOneWidget);
+      await tester.tap(find.byTooltip('切换到丰富模式'));
+      await tester.pumpAndSettle();
+      expect(_authors, findsOneWidget);
+      expect(cover, findsOneWidget);
+      expect(hub.api.forPath('/question/page'), hasLength(1));
+    },
+  );
+
   testWidgets(
     'real order and tag filters; only the help view requests unsolved help',
     (tester) async {
@@ -229,7 +389,7 @@ void main() {
       expect(find.text('已解决'), findsOneWidget);
       expect(find.text('编辑者'), findsNothing);
       expect(find.text('2 回答'), findsOneWidget);
-      await _tap(tester, '原作者');
+      await tester.tap(find.text('原作者').last);
       expect(hub.profile, 'writer');
       await _tap(tester, '7 评论');
       expect(hub.post, (id, answer, '9007199254740999'));
@@ -237,7 +397,7 @@ void main() {
       expect(hub.post, (id, null, null));
       await _tap(tester, '小青：试试这个方法');
       expect(hub.post, (id, answer, '9007199254740999'));
-      await _tap(tester, '3 相关聊天');
+      await _tap(tester, '聊聊 3');
       expect(hub.chat, ('lobby', id));
       await _tap(tester, '公共聊天室');
       expect(hub.chat, ('lobby', null));
@@ -371,7 +531,12 @@ void main() {
       await _mount(tester, HomePage(hub: hub));
       await _tap(tester, '求助');
       final scroll = tester.widget<ListView>(find.byType(ListView)).controller!;
-      scroll.jumpTo(scroll.position.maxScrollExtent);
+      // A lazy list with a shorter filter header only estimates its extent.
+      await tester.dragUntilVisible(
+        find.text('重试加载'),
+        find.byType(ListView),
+        const Offset(0, -420),
+      );
       await tester.pumpAndSettle();
       await _tap(tester, '重试加载');
       scroll.jumpTo(scroll.position.maxScrollExtent);
@@ -413,7 +578,10 @@ void main() {
           },
         },
       ]);
+      hub.api.handlers['/question/page'] = (_) => _page([_post('9')]);
       await _mount(tester, SearchPage(hub: hub, tag: 'flutter'));
+      expect(find.text('帖子 9'), findsOneWidget);
+      expect(_authors, findsNothing);
       expect(hub.api.forPath('/question/page').single['tag'], 'flutter');
       expect(hub.api.forPath('/search'), isEmpty);
       await tester.enterText(find.byType(TextField), ' API ');
@@ -447,6 +615,7 @@ void main() {
         'order': 'score',
         'page': 1,
       });
+      expect(_authors, findsNothing);
       expect(find.text('已采纳'), findsOneWidget);
       await _tap(tester, '新版 API 的讨论');
       expect(hub.post, ('Q42', 'a97', null));
@@ -514,16 +683,22 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final hub = _Hub();
+      final hub = _Hub()..signIn(true);
       hub.api.handlers['/question/page'] = (_) => _page([
         {
           ..._post('a', tag: '特别长的标签' * 15),
+          'metar_kind': 'tutorial',
           'title': '这是一条长标题' * 20,
           'user_info': {'username': 'reader', 'display_name': '读者' * 40},
           'contains_ai_generated': true,
           'comments': {'count': 123456789, 'text': '文字' * 50},
           'answer_count': 12345678,
         },
+        for (var i = 1; i < 8; i++)
+          {
+            ..._post('$i'),
+            'user_info': {'username': 'reader$i', 'display_name': '作者$i'},
+          },
       ]);
       await tester.pumpWidget(
         MaterialApp(
@@ -538,7 +713,25 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byTooltip('公共聊天室'), findsOneWidget);
+      expect(find.byTooltip('消息通知'), findsOneWidget);
+      expect(find.byTooltip('搜索帖子和回答'), findsOneWidget);
       expect(find.text('含 AI 生成内容'), findsOneWidget);
+      expect(find.text('教程'), findsOneWidget);
+      final wordmark = tester.widget<Text>(find.text('metar'));
+      final colors = Theme.of(tester.element(find.text('metar'))).colorScheme;
+      expect(wordmark.style!.color, colors.onSurface);
+      expect(
+        tester.getSize(find.image(const AssetImage('assets/brand.png'))),
+        const Size.square(30),
+      );
+      await tester.drag(_authors, const Offset(-300, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(_inAuthors(find.text('作者7')));
+      expect(hub.profile, 'reader7');
+      await tester.tap(find.byTooltip('切换到紧凑模式'));
+      await tester.pumpAndSettle();
+      expect(_authors, findsNothing);
+      expect(find.text('12345678 回答'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -569,7 +762,11 @@ void main() {
       expect(find.text('编辑者'), findsNothing);
       expect(find.text('已采纳'), findsNothing);
       expect(find.text('0 评论'), findsNothing);
-      expect(find.byType(Image), findsNothing);
+      expect(_authors, findsNothing);
+      expect(
+        tester.widget<Image>(find.byType(Image)).image,
+        const AssetImage('assets/brand.png'),
+      );
       await _tap(tester, '系统编程');
       expect(hub.api.forPath('/question/page').last['tag'], 'rust');
       expect(hub.api.forPath('/metar/creators/feed'), isEmpty);
@@ -599,7 +796,7 @@ void main() {
       await tester.pumpAndSettle();
       counts.complete({'12': 7});
       await tester.pumpAndSettle();
-      expect(find.text('7 相关聊天'), findsNothing);
+      expect(find.text('聊聊 7'), findsNothing);
       expect(find.text('帖子 11'), findsOneWidget);
       expect(hub.api.forPath('/metar/chat/topics'), hasLength(2));
     },

@@ -43,11 +43,19 @@ class DiscoverPage extends StatelessWidget {
     hub: hub,
     child: Scaffold(
       appBar: AppBar(
-        title: const Text('发现'),
+        title: Text(
+          '发现',
+          style: Theme.of(context).textTheme.headlineSmall
+              ?.copyWith(fontWeight: FontWeight.w800),
+        ),
         actions: [
-          IconButton(
+          IconButton.filledTonal(
             tooltip: '搜索社区',
-            icon: const Icon(Icons.search),
+            style: IconButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+              foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
+            ),
+            icon: const Icon(Icons.search_rounded),
             onPressed: () => hub.openSearch(context),
           ),
           IconButton(
@@ -79,53 +87,100 @@ class _Shortcuts extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final links = [
-      (Icons.menu_book_outlined, '知识库', _Reading(hub)),
-      (Icons.grid_view_outlined, '类别与标签', _Directory(hub)),
-      (Icons.collections_bookmark_outlined, '作者专栏', _Columns(hub)),
-      (Icons.calendar_month_outlined, '近期活动', _Events(hub)),
-      (Icons.leaderboard_outlined, '排行榜', _Rankings(hub)),
-      (Icons.handyman_outlined, '工具箱', _Tools(hub)),
+    final theme = Theme.of(context);
+    final c = theme.colorScheme;
+    final large = [
+      (Icons.auto_stories_rounded, '知识库', _Reading(hub)),
+      (Icons.history_edu_rounded, '作者专栏', _Columns(hub)),
     ];
-    return Material(
-      color: colors.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(22),
-      clipBehavior: Clip.antiAlias,
-      child: LayoutBuilder(
-        builder: (context, box) {
-          final width = MediaQuery.textScalerOf(context).scale(13) * 6.7;
-          final columns = (box.maxWidth / width).floor().clamp(1, 3);
-          return Wrap(
-            children: [
-              for (final (icon, title, page) in links)
-                SizedBox(
-                  width: box.maxWidth / columns,
+    final small = [
+      (Icons.tag_rounded, '类别与标签', _Directory(hub)),
+      (Icons.event_available_rounded, '近期活动', _Events(hub)),
+      (Icons.bar_chart_rounded, '排行榜', _Rankings(hub)),
+      (Icons.widgets_rounded, '工具箱', _Tools(hub)),
+    ];
+    return LayoutBuilder(
+      builder: (context, box) {
+        final scale = MediaQuery.textScalerOf(context);
+        // Keep both main entries side by side while four characters still fit.
+        final pairWidth = 128 + scale.scale(14) * 8;
+        final wide = box.maxWidth >= pairWidth;
+        final showArrow = !wide || box.maxWidth >= pairWidth + 28;
+        final columns = box.maxWidth >= scale.scale(12) * 22 ? 4 : 2;
+        return Wrap(
+          runSpacing: 8,
+          spacing: 8,
+          children: [
+            for (final (icon, label, page) in large)
+              SizedBox(
+                width: wide ? (box.maxWidth - 8) / 2 : box.maxWidth,
+                child: Material(
+                  color: c.primaryContainer,
+                  borderRadius: BorderRadius.circular(18),
+                  clipBehavior: Clip.antiAlias,
                   child: InkWell(
                     onTap: () => openDiscovery(context, hub, page),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
-                        vertical: 14,
-                        horizontal: 4,
+                        horizontal: 12,
+                        vertical: 16,
                       ),
-                      child: Column(
+                      child: Row(
                         children: [
-                          Icon(icon, color: colors.primary, size: 26),
-                          const SizedBox(height: 6),
-                          Text(
-                            title,
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.labelLarge,
+                          Icon(icon, size: 23, color: c.primary),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              label,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
+                          if (showArrow)
+                            Icon(
+                              Icons.north_east_rounded,
+                              size: 14,
+                              color: c.primary,
+                            ),
                         ],
                       ),
                     ),
                   ),
                 ),
-            ],
-          );
-        },
-      ),
+              ),
+            for (final (icon, label, page) in small)
+              SizedBox(
+                width: (box.maxWidth + 8) / columns - 8,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => openDiscovery(context, hub, page),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 9),
+                    child: Flex(
+                      direction: columns == 4 ? Axis.vertical : Axis.horizontal,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 6,
+                      children: [
+                        Icon(icon, color: c.primary, size: 23),
+                        Flexible(
+                          child: Text(
+                            label,
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
@@ -137,25 +192,162 @@ class DiscoveryChoices extends StatelessWidget {
   final ValueChanged<String> choose;
 
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    child: Row(
-      children: [
-        for (final label in labels.entries)
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: ChoiceChip(
-              label: Text(label.value),
-              showCheckmark: false,
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = theme.colorScheme;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        spacing: 10,
+        children: [
+          for (final label in labels.entries)
+            Semantics(
               selected: label.key == current,
-              onSelected: (selected) {
-                if (selected) choose(label.key);
-              },
+              button: true,
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () {
+                    if (label.key != current) choose(label.key);
+                  },
+                  child: Container(
+                    constraints: const BoxConstraints(
+                      minHeight: 48,
+                      minWidth: 48,
+                    ),
+                    padding: const EdgeInsets.fromLTRB(5, 9, 5, 5),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          label.value,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: label.key == current
+                                ? FontWeight.w800
+                                : FontWeight.w500,
+                            color: label.key == current
+                                ? c.onSurface
+                                : c.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Transform.rotate(
+                          angle: -.08,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 150),
+                            width: label.key == current ? 22 : 0,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: c.primary,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+// A shared reading/menu row. Titles can wrap independently of the trailing action.
+class CommunityRow extends StatelessWidget {
+  const CommunityRow({
+    required this.title,
+    required this.onTap,
+    this.hint,
+    this.icon,
+    this.maxLines,
+    this.leading,
+    this.trailing,
+    this.selected = false,
+    super.key,
+  });
+  final String title;
+  final String? hint;
+  final IconData? icon;
+  final int? maxLines;
+  final Widget? leading, trailing;
+  final VoidCallback? onTap;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = theme.colorScheme;
+    return Material(
+      color: selected ? c.primaryContainer : c.surface,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          child: Row(
+            children: [
+              if (leading != null)
+                leading!
+              else if (icon != null)
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: c.primaryContainer.withValues(alpha: .6),
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: Icon(icon, size: 20, color: c.primary),
+                ),
+              if (leading != null || icon != null) const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: maxLines,
+                      overflow: maxLines != null ? TextOverflow.ellipsis : null,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        height: 1.4,
+                      ),
+                    ),
+                    if (hint != null && hint!.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        hint!,
+                        maxLines: maxLines,
+                        overflow: maxLines != null
+                            ? TextOverflow.ellipsis
+                            : null,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: c.onSurfaceVariant,
+                          height: 1.5,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (trailing != null || onTap != null) ...[
+                const SizedBox(width: 6),
+                trailing ??
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: c.outline,
+                      size: 20,
+                    ),
+              ],
+            ],
           ),
-      ],
-    ),
-  );
+        ),
+      ),
+    );
+  }
 }
 
 class _Busy extends StatelessWidget {
@@ -486,7 +678,17 @@ class CreatorFollow extends StatelessWidget {
           hub,
           '/metar/creators/command',
           refresh,
-          (send) => FilledButton.tonalIcon(
+          (send) => FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: following
+                  ? Theme.of(context).colorScheme.primaryContainer
+                  : null,
+              foregroundColor: following
+                  ? Theme.of(context).colorScheme.onPrimaryContainer
+                  : null,
+              minimumSize: const Size(128, 44),
+              shape: const StadiumBorder(),
+            ),
             onPressed: send == null ? null : () => send({'op': op, ...target}),
             icon: Icon(following ? Icons.done : Icons.add),
             label: Text(following ? '取消关注' : label),
@@ -682,32 +884,45 @@ class _MarketplaceState extends State<_Marketplace> {
       header: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (widget.home) ...[_Shortcuts(hub), const SizedBox(height: 20)],
+          if (widget.home) ...[_Shortcuts(hub), const Divider(height: 20)],
           Row(
             children: [
               Expanded(
                 child: Text(
                   widget.home ? '作品集市' : '浏览集市',
-                  style: Theme.of(context).textTheme.titleLarge,
+                  style: Theme.of(context).textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w800),
                 ),
               ),
               IconButton(
                 tooltip: '搜索与筛选',
-                icon: const Icon(Icons.tune),
+                icon: Badge(
+                  isLabelVisible: _filters.isNotEmpty,
+                  backgroundColor: Theme.of(context).colorScheme.primary,
+                  child: const Icon(Icons.tune_rounded),
+                ),
                 onPressed: _filter,
               ),
-              IconButton(
-                tooltip: '网页投稿',
-                icon: const Icon(Icons.add_box_outlined),
-                onPressed: () => hub.openWeb(
-                  Uri(
-                    path: '/marketplace/publish',
-                    queryParameters: {
-                      'kind': _tab == 'idea' ? 'idea' : 'project',
-                      if (_topics.containsKey(_filters['topic']))
-                        'topic': _filters['topic']!,
-                    },
-                  ).toString(),
+              Tooltip(
+                message: '网页投稿',
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    minimumSize: const Size(0, 36),
+                  ),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('投稿'),
+                  onPressed: () => hub.openWeb(
+                    Uri(
+                      path: '/marketplace/publish',
+                      queryParameters: {
+                        'kind': _tab == 'idea' ? 'idea' : 'project',
+                        if (_topics.containsKey(_filters['topic']))
+                          'topic': _filters['topic']!,
+                      },
+                    ).toString(),
+                  ),
                 ),
               ),
             ],
@@ -733,7 +948,7 @@ class _MarketplaceState extends State<_Marketplace> {
                 ),
               ],
             ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 10),
         ],
       ),
     );
@@ -787,20 +1002,16 @@ class MarketWorks extends StatelessWidget {
   }
 }
 
-String _marketMeta(Json item) {
-  final entry = obj(item['entry']);
-  return [
-    if (item['featured'] == true) '精选',
-    if (entry['kind'] == 'idea')
-      _stages[entry['idea_stage']] ?? '想法'
-    else
-      _workTypes[entry['work_type']] ??
-          (entry['display_mode'] == 'play' ? '游戏' : '其他'),
-    _topics[entry['topic']],
-    _uses[entry['use_case']],
-    if (str(entry['release_version']).isNotEmpty) str(entry['release_version']),
-  ].whereType<String>().join('  ·  ');
-}
+String _workLabel(Json entry) => entry['kind'] == 'idea'
+    ? _stages[entry['idea_stage']] ?? '想法'
+    : _workTypes[entry['work_type']] ??
+          (entry['display_mode'] == 'play' ? '游戏' : '其他');
+
+String _marketMeta(Json entry) => [
+  _topics[entry['topic']],
+  _uses[entry['use_case']],
+  if (str(entry['release_version']).isNotEmpty) str(entry['release_version']),
+].whereType<String>().join('  ·  ');
 
 class _MarketCard extends StatelessWidget {
   const _MarketCard(this.hub, this.item, {this.onReturn});
@@ -811,99 +1022,95 @@ class _MarketCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final c = theme.colorScheme;
     final entry = obj(item['entry']);
-    final author = obj(item['author']);
+    final summary = str(entry['summary']);
+    final meta = _marketMeta(entry);
     final cover = imageUrl(entry['cover_url']);
-    final id = str(item['id']);
-    return Card(
-      elevation: 0,
-      color: theme.colorScheme.surfaceContainerLow,
-      margin: const EdgeInsets.only(bottom: 12),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () async {
-          await openDiscovery(context, hub, _WorkDetail(hub, id));
-          if (context.mounted) onReturn?.call();
-        },
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                _marketMeta(item),
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: theme.colorScheme.primary,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Material(
+        color: c.surface,
+        child: InkWell(
+          onTap: () async {
+            await openDiscovery(
+              context,
+              hub,
+              _WorkDetail(hub, str(item['id'])),
+            );
+            if (context.mounted) onReturn?.call();
+          },
+          child: Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _Author(
+                  hub,
+                  obj(item['author']),
+                  label: _workLabel(entry),
+                  featured: item['featured'] == true,
                 ),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                const SizedBox(height: 10),
+                Text(
+                  str(item['title']),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 18,
+                    height: 1.4,
+                  ),
+                ),
+                if (cover != null) _WorkCover(hub, cover),
+                if (summary.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    summary,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: c.onSurfaceVariant,
+                      height: 1.55,
+                    ),
+                  ),
+                ],
+                if (meta.isNotEmpty || item['view_count'] != null) ...[
+                  const SizedBox(height: 12),
+                  DefaultTextStyle(
+                    style: theme.textTheme.bodySmall!.copyWith(
+                      color: c.onSurfaceVariant,
+                    ),
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 12,
+                      runSpacing: 4,
                       children: [
-                        Text(
-                          str(item['title']),
-                          style: theme.textTheme.titleMedium,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 5),
-                        Text(
-                          str(entry['summary']),
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
+                        if (meta.isNotEmpty) Text(meta),
+                        if (item['view_count'] != null)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.visibility_outlined,
+                                size: 15,
+                                color: c.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text('${item['view_count']} 次浏览'),
+                              ),
+                            ],
                           ),
-                        ),
                       ],
                     ),
                   ),
-                  if (cover != null)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 10),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(10),
-                        child: Image.network(
-                          cover,
-                          width: 88,
-                          height: 66,
-                          fit: BoxFit.cover,
-                          cacheWidth: 264,
-                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                        ),
-                      ),
-                    ),
                 ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Avatar(author, size: 22),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      displayName(author),
-                      style: theme.textTheme.labelMedium,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (item['view_count'] != null)
-                    Flexible(
-                      child: Text(
-                        '${item['view_count']} 次浏览',
-                        style: theme.textTheme.bodySmall,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                ],
-              ),
-            ],
+                const SizedBox(height: 16),
+                Divider(color: c.outlineVariant, height: 1),
+              ],
+            ),
           ),
         ),
       ),
@@ -911,20 +1118,143 @@ class _MarketCard extends StatelessWidget {
   }
 }
 
-class _Author extends StatelessWidget {
-  const _Author(this.hub, this.author);
+class _WorkCover extends StatelessWidget {
+  const _WorkCover(this.hub, this.url, {this.detail = false});
   final Hub hub;
-  final Json author;
+  final String url;
+  final bool detail;
 
   @override
-  Widget build(BuildContext context) => ListTile(
-    contentPadding: EdgeInsets.zero,
-    leading: Avatar(author),
-    title: Text(displayName(author)),
-    subtitle: Text('@${str(author['username'])}'),
-    trailing: const Icon(Icons.chevron_right),
-    onTap: () => hub.openProfile(context, str(author['username'])),
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final pixels = (box.maxWidth * MediaQuery.devicePixelRatioOf(context))
+          .ceil();
+      return Image.network(
+        url,
+        cacheWidth: pixels.clamp(1, 1440),
+        fit: BoxFit.cover,
+        excludeFromSemantics: true,
+        frameBuilder: (context, image, _, _) => Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(13),
+            child: detail
+                ? Semantics(
+                    button: true,
+                    label: '查看作品封面',
+                    child: GestureDetector(
+                      onTap: () => hub.showImage(context, url),
+                      child: image,
+                    ),
+                  )
+                : AspectRatio(
+                    aspectRatio: 1.96,
+                    child: ColoredBox(
+                      color: Theme.of(context).colorScheme.surfaceContainerLow,
+                      child: image,
+                    ),
+                  ),
+          ),
+        ),
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      );
+    },
   );
+}
+
+class _Author extends StatelessWidget {
+  const _Author(
+    this.hub,
+    this.author, {
+    this.label,
+    this.featured = false,
+    this.caption,
+  });
+  final Hub hub;
+  final Json author;
+  final String? label, caption;
+  final bool featured;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = theme.colorScheme;
+    final username = str(author['username']);
+    final byline = caption ?? (username.isEmpty ? '' : '@$username');
+    return Row(
+      children: [
+        Expanded(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: username.isEmpty
+                ? null
+                : () => hub.openProfile(context, username),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Row(
+                children: [
+                  Avatar(author, size: 38),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          displayName(author),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        if (byline.isNotEmpty)
+                          Text(
+                            byline,
+                            maxLines: caption == null ? 1 : 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: c.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (label == null && username.isNotEmpty)
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: c.outline,
+                      size: 20,
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (label != null) ...[
+          const SizedBox(width: 8),
+          Container(
+            constraints: const BoxConstraints(maxWidth: 132),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: c.primaryContainer,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: DefaultTextStyle(
+              style: theme.textTheme.labelMedium!.copyWith(
+                color: c.primary,
+                fontWeight: FontWeight.w700,
+              ),
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 6,
+                children: [if (featured) const Text('精选'), Text(label!)],
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
 }
 
 class _WorkDetail extends StatelessWidget {
@@ -988,29 +1318,37 @@ class _WorkDetail extends StatelessWidget {
             return ListView(
               padding: const EdgeInsets.all(18),
               children: [
-                if (cover != null)
+                _Author(
+                  hub,
+                  obj(item['author']),
+                  label: _workLabel(entry),
+                  featured: item['featured'] == true,
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  str(item['title']),
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                if (_marketMeta(entry).isNotEmpty)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: Image.network(
-                        cover,
-                        fit: BoxFit.cover,
-                        cacheWidth: 900,
-                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      _marketMeta(entry),
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        color: theme.colorScheme.primary,
                       ),
                     ),
                   ),
-                Text(
-                  _marketMeta(item),
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: theme.colorScheme.primary,
+                if (cover != null) _WorkCover(hub, cover, detail: true),
+                if (str(entry['summary']).isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    str(entry['summary']),
+                    style: theme.textTheme.bodyLarge?.copyWith(height: 1.6),
                   ),
-                ),
-                const SizedBox(height: 6),
-                Text(str(item['title']), style: theme.textTheme.headlineSmall),
-                _Author(hub, obj(item['author'])),
-                Text(str(entry['summary']), style: theme.textTheme.bodyLarge),
+                ],
                 const SizedBox(height: 14),
                 if (str(entry['question_id']).isNotEmpty)
                   FilledButton.icon(
@@ -1048,12 +1386,12 @@ class _WorkDetail extends StatelessWidget {
                     const Divider(height: 28),
                     Text('更新记录', style: theme.textTheme.titleMedium),
                     for (final release in rows(data['releases']))
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(
-                          '${release['version']} · ${ago(release['published_at'])}',
-                        ),
-                        subtitle: Text(str(release['changelog'])),
+                      CommunityRow(
+                        icon: Icons.update_rounded,
+                        title:
+                            '${release['version']} · ${ago(release['published_at'])}',
+                        hint: str(release['changelog']),
+                        onTap: null,
                       ),
                   ],
                 ],
@@ -1180,7 +1518,16 @@ class _ColumnsState extends State<_Columns> {
   Widget build(BuildContext context) {
     final hub = widget.hub;
     return Scaffold(
-      appBar: AppBar(title: const Text('作者专栏')),
+      appBar: AppBar(
+        title: const Text('作者专栏'),
+        actions: [
+          IconButton(
+            tooltip: '查找创作者',
+            onPressed: () => _findCreator(context, hub),
+            icon: const Icon(Icons.person_search_outlined),
+          ),
+        ],
+      ),
       body: SafeArea(
         top: false,
         child: DiscoveryFeed(
@@ -1223,15 +1570,10 @@ class CreatorColumnTile extends StatelessWidget {
       if (column['count'] != null) '${column['count']} 篇',
       if (column['subscribers'] != null) '${column['subscribers']} 人关注',
     ];
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(vertical: 6),
-      leading: Icon(
-        Icons.book_outlined,
-        color: Theme.of(context).colorScheme.primary,
-      ),
-      title: Text(str(column['name'])),
-      subtitle: Text(info.join(' · ')),
-      trailing: const Icon(Icons.chevron_right),
+    return CommunityRow(
+      leading: Avatar(column['author'], size: 42),
+      title: str(column['name']),
+      hint: info.join(' · '),
       onTap: () async {
         await openDiscovery(
           context,
@@ -1271,13 +1613,21 @@ class _ColumnDetail extends StatelessWidget {
           return ListView(
             padding: const EdgeInsets.all(18),
             children: [
+              _Author(hub, obj(data['author'])),
+              const SizedBox(height: 12),
               Text(
                 str(data['name']),
-                style: Theme.of(context).textTheme.headlineSmall,
+                style: Theme.of(context).textTheme.headlineSmall
+                    ?.copyWith(fontWeight: FontWeight.w800),
               ),
-              _Author(hub, obj(data['author'])),
-              if (str(data['description']).isNotEmpty)
-                Text(str(data['description'])),
+              if (str(data['description']).isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  str(data['description']),
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(height: 1.6),
+                ),
+              ],
               const SizedBox(height: 10),
               CreatorFollow(
                 hub: hub,
@@ -1292,13 +1642,15 @@ class _ColumnDetail extends StatelessWidget {
               const Divider(height: 24),
               if (posts.isEmpty) const Text('暂无公开文章'),
               for (final (i, post) in posts.indexed)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
+                CommunityRow(
                   leading: Text(
                     '${i + 1}'.padLeft(2, '0'),
-                    style: Theme.of(context).textTheme.titleMedium,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.primary,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
-                  title: Text(str(post['title'])),
+                  title: str(post['title']),
                   onTap: () => hub.openPost(context, str(post['id'])),
                 ),
             ],
@@ -1376,17 +1728,12 @@ class _DirectoryState extends State<_Directory> {
           item: (tag, _, _) {
             final slug = str(tag['slug_name']);
             final name = str(tag['display_name'], slug);
-            return ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                _tags ? Icons.tag : Icons.folder_outlined,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              title: Text(name),
-              subtitle: tag['question_count'] == null
+            return CommunityRow(
+              icon: _tags ? Icons.tag_rounded : Icons.folder_outlined,
+              title: name,
+              hint: tag['question_count'] == null
                   ? null
-                  : Text('${tag['question_count']} 篇帖子'),
-              trailing: const Icon(Icons.chevron_right),
+                  : '${tag['question_count']} 篇帖子',
               onTap: slug.isEmpty
                   ? null
                   : () => openDiscovery(
@@ -1483,32 +1830,85 @@ class _ReadingState extends State<_Reading> {
             }
             final author = obj(post['user_info']);
             final summary = plain(post['description']);
-            return ListTile(
-              contentPadding: const EdgeInsets.symmetric(vertical: 8),
-              title: Text(str(post['title'])),
-              subtitle: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (summary.isNotEmpty)
-                    Text(summary, maxLines: 2, overflow: TextOverflow.ellipsis),
-                  const SizedBox(height: 6),
-                  Text(
-                    [
-                      displayName(author),
-                      ago(post['created_at']),
-                      if (post['contains_ai_generated'] == true) '含 AI 内容',
-                    ].join(' · '),
-                    style: Theme.of(context).textTheme.bodySmall,
+            final theme = Theme.of(context);
+            return Material(
+              color: theme.colorScheme.surface,
+              child: InkWell(
+                onTap: () => hub.openPost(context, str(post['id'])),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 14,
+                    horizontal: 12,
                   ),
-                ],
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _Author(
+                        hub,
+                        author,
+                        caption: [
+                          if (ago(post['created_at']).isNotEmpty)
+                            ago(post['created_at']),
+                          if (post['contains_ai_generated'] == true) '含 AI 内容',
+                        ].join(' · '),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        str(post['title']),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      if (summary.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          summary,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ),
-              onTap: () => hub.openPost(context, str(post['id'])),
             );
           },
         ),
       ),
     );
   }
+}
+
+Future<void> _findCreator(BuildContext context, Hub hub) async {
+  var username = '';
+  final name = await showDialog<String>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('查找创作者'),
+      content: TextField(
+        autofocus: true,
+        maxLength: 50,
+        decoration: const InputDecoration(hintText: '输入用户名'),
+        onChanged: (v) => username = v.trim(),
+        onSubmitted: (v) => Navigator.pop(context, v.trim()),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, username),
+          child: const Text('查看主页'),
+        ),
+      ],
+    ),
+  );
+  if (context.mounted && name != null && name.isNotEmpty)
+    hub.openProfile(context, name);
 }
 
 class _Tools extends StatelessWidget {
@@ -1521,61 +1921,35 @@ class _Tools extends StatelessWidget {
     body: SafeArea(
       top: false,
       child: ListView(
+        padding: const EdgeInsets.all(16),
         children: [
-          ListTile(
-            leading: const Icon(Icons.auto_awesome_outlined),
-            title: const Text('小衡助手'),
-            subtitle: const Text('在本机处理文本'),
+          CommunityRow(
+            icon: Icons.auto_awesome_outlined,
+            title: '小衡助手',
+            hint: '在本机处理文本',
             onTap: () => hub.assistant(context),
           ),
-          ListTile(
-            leading: const Icon(Icons.person_search_outlined),
-            title: const Text('查找创作者'),
-            subtitle: const Text('按用户名访问公开主页'),
-            onTap: () async {
-              var username = '';
-              final name = await showDialog<String>(
-                context: context,
-                builder: (context) => AlertDialog(
-                  title: const Text('查找创作者'),
-                  content: TextField(
-                    autofocus: true,
-                    maxLength: 50,
-                    decoration: const InputDecoration(hintText: '输入用户名'),
-                    onChanged: (v) => username = v.trim(),
-                    onSubmitted: (v) => Navigator.pop(context, v.trim()),
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: const Text('取消'),
-                    ),
-                    FilledButton(
-                      onPressed: () => Navigator.pop(context, username),
-                      child: const Text('查看主页'),
-                    ),
-                  ],
-                ),
-              );
-              if (context.mounted && name != null && name.isNotEmpty)
-                hub.openProfile(context, name);
-            },
+          CommunityRow(
+            icon: Icons.person_search_outlined,
+            title: '查找创作者',
+            hint: '按用户名访问公开主页',
+            onTap: () => _findCreator(context, hub),
           ),
-          ListTile(
-            leading: const Icon(Icons.leaderboard_outlined),
-            title: const Text('社区排行榜'),
+          CommunityRow(
+            icon: Icons.leaderboard_outlined,
+            title: '社区排行榜',
             onTap: () => openDiscovery(context, hub, _Rankings(hub)),
           ),
-          const Divider(),
+          const SizedBox(height: 14),
           for (final (label, path, icon) in const [
             ('模型榜', '/models/leaderboard', Icons.analytics_outlined),
             ('Claude 访问环境检测', '/tools/network', Icons.network_check),
             ('社区周报草稿', '/knowledge?view=week', Icons.article_outlined),
             ('代码助手', '/knowledge?view=code', Icons.code),
           ])
-            ListTile(
-              leading: Icon(icon),
-              title: Text(label),
+            CommunityRow(
+              icon: icon,
+              title: label,
               trailing: const Icon(Icons.open_in_new, semanticLabel: '在浏览器中打开'),
               onTap: () => hub.openWeb(path),
             ),
@@ -1872,8 +2246,7 @@ class _RankingsState extends State<_Rankings> {
               'posts' => '${user['value']} 篇帖子',
               _ => '${user['value']} 条回答',
             };
-            return ListTile(
-              contentPadding: EdgeInsets.zero,
+            return CommunityRow(
               selected: hub.user?['username'] == name,
               leading: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -1891,12 +2264,8 @@ class _RankingsState extends State<_Rankings> {
                   Avatar(user),
                 ],
               ),
-              title: Text(
-                displayName(user),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              subtitle: Text(value),
+              title: displayName(user),
+              hint: value,
               onTap: () => hub.openProfile(context, name),
             );
           },

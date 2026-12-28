@@ -69,20 +69,6 @@ class _SpaceState extends State<_Space> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _ProfileCard(hub, data, widget.refresh),
-        if (_tab == 'activity' && featured.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          Text('精选文章', style: Theme.of(context).textTheme.titleMedium),
-          for (final item in featured)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                Icons.push_pin_outlined,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              title: Text(str(item['title'])),
-              onTap: () => hub.openPost(context, str(item['id'])),
-            ),
-        ],
         const SizedBox(height: 14),
         DiscoveryChoices(
           const {'activity': '动态', 'works': '作品', 'columns': '专栏'},
@@ -90,6 +76,27 @@ class _SpaceState extends State<_Space> {
           (value) => setState(() => _tab = value),
         ),
         const SizedBox(height: 8),
+        if (_tab == 'activity' && featured.isNotEmpty) ...[
+          Text(
+            '精选文章',
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          for (final item in featured)
+            CommunityRow(
+              icon: Icons.push_pin_outlined,
+              title: str(item['title']),
+              onTap: () => hub.openPost(context, str(item['id'])),
+            ),
+          const SizedBox(height: 18),
+          Text(
+            '最近动态',
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+        ],
       ],
     );
     if (_tab == 'works')
@@ -97,7 +104,7 @@ class _SpaceState extends State<_Space> {
     if (_tab == 'columns') {
       final columns = rows(data['columns']);
       return ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
         children: [
           header,
           if (columns.isEmpty) const Center(child: Text('还没有专栏')),
@@ -115,13 +122,15 @@ class _SpaceState extends State<_Space> {
       identity: (item) => (item['id'], item['answer_id']),
       item: (item, _, _) {
         final answer = str(item['answer_id']);
-        return ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(str(item['title'])),
-          subtitle: Text(
-            '${answer.isEmpty ? '发布了帖子' : '回答了问题'} · ${ago(item['created'])}',
-          ),
-          trailing: const Icon(Icons.chevron_right),
+        return CommunityRow(
+          icon: answer.isEmpty
+              ? Icons.article_outlined
+              : Icons.chat_bubble_outline_rounded,
+          title: str(item['title']),
+          hint: [
+            answer.isEmpty ? '发布了帖子' : '回答了问题',
+            if (ago(item['created']).isNotEmpty) ago(item['created']),
+          ].join(' · '),
           onTap: () => hub.openPost(
             context,
             str(item['id']),
@@ -133,13 +142,155 @@ class _SpaceState extends State<_Space> {
   }
 }
 
+// Personal and public profiles share the same composition, never the same data.
+class ProfileBanner extends StatelessWidget {
+  const ProfileBanner({
+    required this.avatar,
+    required this.name,
+    required this.subtitle,
+    required this.child,
+    this.cover,
+    this.onOpen,
+    super.key,
+  });
+  final Widget avatar, child;
+  final Widget? cover;
+  final String name, subtitle;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = theme.colorScheme;
+    final portrait = Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle),
+      child: avatar,
+    );
+    return Material(
+      color: c.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: BorderSide(color: c.outlineVariant, width: .7),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          Stack(
+            alignment: Alignment.bottomCenter,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: 40),
+                child: SizedBox(
+                  height: 90,
+                  width: double.infinity,
+                  child: cover ?? const _BlueCover(),
+                ),
+              ),
+              if (onOpen == null)
+                portrait
+              else
+                Tooltip(
+                  message: '查看主页',
+                  child: Semantics(
+                    button: true,
+                    child: GestureDetector(onTap: onOpen, child: portrait),
+                  ),
+                ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
+            child: Column(
+              children: [
+                Text(
+                  name,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    height: 1.3,
+                  ),
+                ),
+                if (subtitle.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    subtitle,
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: c.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+                child,
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BlueCover extends StatelessWidget {
+  const _BlueCover();
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [c.primary, c.primaryContainer],
+        ),
+      ),
+      child: Stack(
+        children: [
+          for (final (left, top, size) in const [
+            (-50.0, -135.0, 215.0),
+            (12.0, -144.0, 250.0),
+          ])
+            Positioned(
+              left: left,
+              top: top,
+              child: Container(
+                width: size,
+                height: size,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: c.onPrimary.withValues(alpha: .14),
+                    width: 23,
+                  ),
+                ),
+              ),
+            ),
+          Positioned(
+            right: 24,
+            top: 20,
+            child: Transform.rotate(
+              angle: .14,
+              child: Icon(
+                Icons.auto_awesome_rounded,
+                color: c.onPrimary.withValues(alpha: .6),
+                size: 31,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _ProfileCard extends StatelessWidget {
   const _ProfileCard(this.hub, this.data, this.refresh);
   final Hub hub;
   final Json data;
   final VoidCallback refresh;
 
-  Widget _cover(ColorScheme colors) {
+  // Named covers and frames are the member’s chosen artwork, not app theme colors.
+  Widget? _cover(ColorScheme colors) {
     final background = str(data['background']);
     final cover = str(data['cover']);
     if (background == 'photo' && cover.isNotEmpty && cover.length <= 220000) {
@@ -162,8 +313,9 @@ class _ProfileCard extends StatelessWidget {
       _ =>
         RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(background)
             ? Color(0xff000000 | int.parse(background.substring(1), radix: 16))
-            : const Color(0xff176b4c),
+            : null,
     };
+    if (color == null) return null;
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -190,114 +342,135 @@ class _ProfileCard extends StatelessWidget {
         hub.signedIn &&
         hub.userId.isNotEmpty &&
         hub.user?['username'] == username;
-    return Card(
-      margin: EdgeInsets.zero,
-      elevation: 0,
-      clipBehavior: Clip.antiAlias,
-      color: theme.colorScheme.surfaceContainerLow,
+    final c = theme.colorScheme;
+    final milestones = {
+      if (data['badge_mode'] != 'hidden')
+        for (final entry in const {
+          'posts': '公开帖',
+          'accepted': '回答被采纳',
+          'collections': '获收藏',
+          'columns': '专栏',
+          'projects': '作品',
+        }.entries)
+          if (stats[entry.key] != null) entry.value: stats[entry.key],
+    };
+    return ProfileBanner(
+      cover: _cover(c),
+      avatar: Container(
+        padding: frame == null ? null : const EdgeInsets.all(3),
+        decoration: frame == null
+            ? null
+            : BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: frame, width: 2),
+              ),
+        child: Avatar(data, size: 72),
+      ),
+      name: displayName(data),
+      subtitle: '@$username',
       child: Column(
         children: [
-          SizedBox(
-            height: 76,
-            width: double.infinity,
-            child: _cover(theme.colorScheme),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          if (data['level'] != null || data['followers'] != null) ...[
+            const SizedBox(height: 9),
+            Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 6,
               children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: frame == null ? null : const EdgeInsets.all(3),
-                      decoration: frame == null
-                          ? null
-                          : BoxDecoration(
-                              shape: BoxShape.circle,
-                              border: Border.all(color: frame, width: 2),
-                            ),
-                      child: Avatar(data, size: 52),
+                if (data['level'] != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 3,
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            displayName(data),
-                            style: theme.textTheme.titleLarge,
-                          ),
-                          Text('@$username', style: theme.textTheme.bodySmall),
-                        ],
+                    decoration: ShapeDecoration(
+                      shape: const StadiumBorder(),
+                      color: c.primaryContainer,
+                    ),
+                    child: Text(
+                      'Lv.${data['level']}',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: c.onPrimaryContainer,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  [
-                    if (data['level'] != null) 'Lv.${data['level']}',
-                    if (data['followers'] != null) '${data['followers']} 位关注者',
-                  ].join('    '),
-                ),
-                if (str(data['signature']).isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: Text(str(data['signature'])),
                   ),
-                if (data['badge_mode'] != 'hidden' && stats.isNotEmpty) ...[
-                  const Divider(height: 24),
-                  Wrap(
-                    spacing: 16,
-                    runSpacing: 6,
-                    children: [
-                      for (final entry in const {
-                        'posts': '公开帖',
-                        'accepted': '回答被采纳',
-                        'collections': '获收藏',
-                        'columns': '专栏',
-                        'projects': '作品',
-                      }.entries)
-                        if (stats[entry.key] != null)
-                          Text(
-                            '${entry.value} ${stats[entry.key]}',
-                            style: theme.textTheme.bodySmall,
-                          ),
-                    ],
+                if (data['followers'] != null)
+                  Text(
+                    '${data['followers']} 位关注者',
+                    style: theme.textTheme.labelLarge,
                   ),
-                ],
-                const SizedBox(height: 12),
-                CreatorFollow(
-                  hub: hub,
-                  target: {'creator': username},
-                  refresh: refresh,
-                  self: !owner
-                      ? const SizedBox.shrink()
-                      : Wrap(
-                          spacing: 8,
-                          children: [
-                            FilledButton.tonalIcon(
-                              icon: const Icon(Icons.insights),
-                              label: const Text('创作数据'),
-                              onPressed: () => openDiscovery(
-                                context,
-                                hub,
-                                _Analytics(hub, hub.userId, username),
-                              ),
-                            ),
-                            TextButton.icon(
-                              onPressed: () =>
-                                  hub.openWeb('/me?studio=profile'),
-                              icon: const Icon(Icons.open_in_new, size: 16),
-                              label: const Text('管理主页'),
-                            ),
-                          ],
-                        ),
-                ),
               ],
             ),
+          ],
+          if (str(data['signature']).isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              str(data['signature']),
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(height: 1.55),
+            ),
+          ],
+          const SizedBox(height: 12),
+          CreatorFollow(
+            hub: hub,
+            target: {'creator': username},
+            refresh: refresh,
+            self: !owner
+                ? const SizedBox.shrink()
+                : Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          shape: const StadiumBorder(),
+                        ),
+                        icon: const Icon(Icons.insights),
+                        label: const Text('创作数据'),
+                        onPressed: () => openDiscovery(
+                          context,
+                          hub,
+                          _Analytics(hub, hub.userId, username),
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => hub.openWeb('/me?studio=profile'),
+                        icon: const Icon(Icons.open_in_new, size: 16),
+                        label: const Text('管理主页'),
+                      ),
+                    ],
+                  ),
           ),
+          if (milestones.isNotEmpty) ...[
+            Divider(height: 26, color: c.outlineVariant),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 16,
+              runSpacing: 8,
+              children: [
+                for (final entry in milestones.entries)
+                  Text.rich(
+                    TextSpan(
+                      text: '${entry.key} ',
+                      children: [
+                        TextSpan(
+                          text: '${entry.value}',
+                          style: TextStyle(
+                            color: c.onSurface,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: c.onSurfaceVariant,
+                    ),
+                  ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -458,15 +631,12 @@ class _AnalyticsState extends State<_Analytics> {
         ),
         DiscoveryChoices(_metrics, _sort, (key) => setState(() => _sort = key)),
         for (final post in posts)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(str(post['title'])),
-            subtitle: Text(
-              [
-                for (final metric in _metrics.entries)
-                  '${metric.value} ${_value(post, metric.key) ?? '—'}',
-              ].join(' · '),
-            ),
+          CommunityRow(
+            title: str(post['title']),
+            hint: [
+              for (final metric in _metrics.entries)
+                '${metric.value} ${_value(post, metric.key) ?? '—'}',
+            ].join(' · '),
             onTap: () => widget.hub.openPost(context, str(post['id'])),
           ),
       ],

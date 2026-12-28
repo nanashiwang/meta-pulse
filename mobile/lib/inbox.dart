@@ -80,48 +80,77 @@ class _InboxState extends State<_Inbox> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('消息'),
-      centerTitle: false,
-      actions: [
-        PopupMenuButton<String>(
-          tooltip: '新建会话',
-          icon: const Icon(Icons.add_circle_outline),
-          onSelected: _newChat,
-          itemBuilder: (_) => [
-            for (final (op, icon, name) in const [
-              ('direct', Icons.chat_bubble_outline, '发起私聊'),
-              ('group', Icons.group_add_outlined, '创建群聊'),
-              ('blocks', Icons.block, '屏蔽名单'),
-            ])
-              PopupMenuItem(
-                value: op,
-                child: Row(
-                  children: [
-                    Icon(icon, size: 20),
-                    const SizedBox(width: 12),
-                    Flexible(child: Text(name)),
-                  ],
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Scaffold(
+      backgroundColor: colors.surface,
+      appBar: AppBar(
+        backgroundColor: colors.surface,
+        scrolledUnderElevation: 0,
+        centerTitle: false,
+        title: const Text(
+          '消息',
+          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+        ),
+        actions: [
+          PopupMenuButton<String>(
+            tooltip: '新建会话',
+            icon: DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.primary,
+                shape: BoxShape.circle,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(5),
+                child: Icon(
+                  Icons.add_rounded,
+                  color: colors.onPrimary,
+                  size: 23,
                 ),
               ),
-          ],
-        ),
-        const SizedBox(width: 6),
-      ],
-    ),
-    body: SafeArea(
-      top: false,
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-            child: ListenableBuilder(
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            onSelected: _newChat,
+            itemBuilder: (_) => [
+              for (final (op, icon, name) in const [
+                ('direct', Icons.chat_bubble_outline_rounded, '发起私聊'),
+                ('group', Icons.group_add_outlined, '创建群聊'),
+                ('blocks', Icons.block, '屏蔽名单'),
+              ])
+                PopupMenuItem(
+                  value: op,
+                  child: Row(
+                    children: [
+                      Icon(icon, size: 20),
+                      const SizedBox(width: 12),
+                      Flexible(child: Text(name)),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ListenableBuilder(
               listenable: hub,
               builder: (context, _) {
                 final counts = hub.unreadByTab;
                 return SegmentedButton<bool>(
-                  expandedInsets: EdgeInsets.zero,
+                  style: SegmentedButton.styleFrom(
+                    backgroundColor: colors.surface,
+                    selectedBackgroundColor: colors.surface,
+                    side: BorderSide.none,
+                    shape: const RoundedRectangleBorder(),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                  ),
                   segments: [
                     for (final (value, title, count) in [
                       (false, '会话', counts.chats),
@@ -129,16 +158,7 @@ class _InboxState extends State<_Inbox> {
                     ])
                       ButtonSegment(
                         value: value,
-                        label: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(child: Text(title)),
-                            if (count > 0) ...[
-                              const SizedBox(width: 6),
-                              Badge.count(count: count, maxCount: 99),
-                            ],
-                          ],
-                        ),
+                        label: _tab(title, count, value == _notices, colors),
                       ),
                   ],
                   showSelectedIcon: false,
@@ -147,14 +167,70 @@ class _InboxState extends State<_Inbox> {
                 );
               },
             ),
+            Expanded(
+              child: _notices
+                  ? _Notifications(hub: hub)
+                  : _Conversations(hub: hub),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _tab(String title, int count, bool selected, ColorScheme colors) =>
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
+                    fontSize: 17,
+                    color: selected
+                        ? colors.onSurface
+                        : colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              if (count > 0) ...[const SizedBox(width: 6), _UnreadCount(count)],
+            ],
           ),
-          Expanded(
-            child: _notices
-                ? _Notifications(hub: hub)
-                : _Conversations(hub: hub),
+          const SizedBox(height: 5),
+          Transform.rotate(
+            angle: -.08,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              width: selected ? 22 : 0,
+              height: 4,
+              decoration: BoxDecoration(
+                color: colors.primary,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
           ),
         ],
-      ),
+      );
+}
+
+class _UnreadCount extends StatelessWidget {
+  const _UnreadCount(this.count);
+  final int count;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: '$count 条未读',
+    excludeSemantics: true,
+    child: Badge.count(
+      count: count,
+      maxCount: 99,
+      largeSize: 18,
+      textStyle: Theme.of(context).textTheme.labelSmall
+          ?.copyWith(fontSize: 11, height: 1.15, fontWeight: FontWeight.w700),
     ),
   );
 }
@@ -241,10 +317,7 @@ class _StartRoomState extends State<_StartRoom> {
               controller: _title,
               enabled: _editable,
               maxLength: 80,
-              decoration: const InputDecoration(
-                labelText: '群名称',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: '群名称'),
             ),
             const Text('受邀成员确认后才能入群，只能查看加入后的消息。含你和待确认邀请最多 50 人。'),
             const SizedBox(height: 8),
@@ -483,38 +556,24 @@ class _ConversationsState extends ChatSurfaceState<_Conversations> {
         padding: const EdgeInsets.only(bottom: 24),
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 5),
             child: TextField(
               onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
-              decoration: InputDecoration(
-                isDense: true,
-                filled: true,
-                fillColor: colors.surfaceContainer,
-                border: OutlineInputBorder(
-                  borderSide: BorderSide.none,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                hintText: '搜索会话或用户名',
-                prefixIcon: const Icon(Icons.search),
-              ),
+              decoration: chatSearchDecoration(context, '搜索会话或用户名'),
             ),
           ),
-          if (_query.isEmpty) ...[
-            ListTile(
-              leading: CircleAvatar(
-                backgroundColor: colors.primaryContainer,
-                child: Icon(
-                  Icons.forum_outlined,
-                  color: colors.onPrimaryContainer,
-                ),
+          if (_query.isEmpty)
+            _InboxRow(
+              leading: const _ChannelIcon(Icons.forum_rounded, highlight: true),
+              title: '社区大厅',
+              marker: Icon(
+                Icons.chevron_right_rounded,
+                color: colors.onSurfaceVariant,
+                size: 20,
               ),
-              title: const Text('社区大厅'),
-              subtitle: const Text('全体成员可见 · 按帖聊聊'),
-              trailing: const Icon(Icons.chevron_right),
               onTap: () => hub.openChat(context),
+              children: const [Text('全体成员可见 · 按帖聊聊')],
             ),
-            const Divider(height: 1, indent: 70),
-          ],
           if (_failed) _Retry('会话暂时无法更新', refreshNow),
           if (visible == null && !_failed) const _Loading(),
           if (visible != null && visible.isEmpty && !_failed)
@@ -530,56 +589,45 @@ class _ConversationsState extends ChatSurfaceState<_Conversations> {
     final invited = room['state'] == 'invited';
     final direct = room['kind'] == 'direct';
     final unread = numOf(room['unread']);
-    final time = ago(room['updated_at']);
-    return ListTile(
+    final busy = _responding.contains(id);
+    return _InboxRow(
       key: ValueKey(id),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
-      leading: Badge(
-        isLabelVisible: unread > 0,
-        label: Text(unread > 99 ? '99+' : '$unread'),
-        child: direct
-            ? Avatar(room['peer'], size: 40)
-            : const CircleAvatar(child: Icon(Icons.groups_outlined)),
-      ),
-      title: Text(
-        chatRoomName(room),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      subtitle: invited
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('群聊邀请 · 确认后加入'),
-                Wrap(
-                  spacing: 6,
-                  children: [
-                    FilledButton.tonal(
-                      onPressed: _responding.contains(id)
-                          ? null
-                          : () => _respond(room, true),
-                      child: const Text('接受'),
-                    ),
-                    TextButton(
-                      onPressed: _responding.contains(id)
-                          ? null
-                          : () => _respond(room, false),
-                      child: const Text('拒绝'),
-                    ),
-                  ],
-                ),
-              ],
-            )
-          : Text(
-              '${room['closed'] == true
-                  ? '已解散'
-                  : direct
-                  ? '私聊'
-                  : '群聊'} · $time',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
+      leading: direct
+          ? Avatar(room['peer'], size: 44)
+          : const _ChannelIcon(Icons.groups_rounded),
+      title: chatRoomName(room),
+      time: ago(room['updated_at']),
+      marker: unread > 0 ? _UnreadCount(unread) : null,
       onTap: invited ? null : () => hub.openChat(context, roomId: id),
+      children: [
+        if (invited) ...[
+          const Text('群聊邀请 · 确认后加入'),
+          Wrap(
+            spacing: 8,
+            children: [
+              FilledButton.tonal(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(72, 34),
+                  shape: const StadiumBorder(),
+                ),
+                onPressed: busy ? null : () => _respond(room, true),
+                child: const Text('接受'),
+              ),
+              TextButton(
+                onPressed: busy ? null : () => _respond(room, false),
+                child: const Text('拒绝'),
+              ),
+            ],
+          ),
+        ] else
+          Text(
+            room['closed'] == true
+                ? '已解散'
+                : direct
+                ? '私聊'
+                : '群聊',
+          ),
+      ],
     );
   }
 }
@@ -609,24 +657,12 @@ class _NotificationsState extends State<_Notifications> {
 
   @override
   Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        child: Row(
-          children: [
-            for (final f in _filters.entries)
-              Padding(
-                padding: const EdgeInsets.only(right: 7),
-                child: ChoiceChip(
-                  label: Text(f.value),
-                  selected: f.key == _filter,
-                  showCheckmark: false,
-                  onSelected: (_) => setState(() => _filter = f.key),
-                ),
-              ),
-          ],
-        ),
+      ChatFilters(
+        options: _filters,
+        selected: _filter,
+        onSelected: (filter) => setState(() => _filter = filter),
       ),
       Expanded(
         child: _NoticeList(
@@ -899,11 +935,12 @@ class _NoticeListState extends ChatSurfaceState<_NoticeList> {
       );
     } else {
       final username = str(obj(n['user_info'])['username']);
+      final (name, action) = _headline(n);
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
           scrollable: true,
-          title: Text(_headline(n)),
+          title: Text(name == null ? action : '$name $action'),
           content: Text(plain(ref['title'])),
           actions: [
             if (username.isNotEmpty)
@@ -924,8 +961,8 @@ class _NoticeListState extends ChatSurfaceState<_NoticeList> {
     }
   }
 
-  String _headline(Json n) {
-    if (_news) return plain(n['title']);
+  (String?, String) _headline(Json n) {
+    if (_news) return (null, plain(n['title']));
     if (n['_chat'] == true) {
       final action = switch (n['kind']) {
         'mention' => '在聊天中提到了你',
@@ -933,11 +970,13 @@ class _NoticeListState extends ChatSurfaceState<_NoticeList> {
         'share' => '分享了你的帖子',
         _ => '参与了你订阅的讨论',
       };
-      return '${str(n['sender'], '社区成员')} $action';
+      return (str(n['sender'], '社区成员'), action);
     }
-    final who = n['user_info'] == null ? '' : '${displayName(n['user_info'])} ';
     final action = plain(n['notification_action']);
-    return '$who${action.isEmpty ? (_achievements ? '社区成就' : '社区通知') : action}';
+    return (
+      n['user_info'] == null ? null : displayName(n['user_info']),
+      action.isEmpty ? (_achievements ? '社区成就' : '社区通知') : action,
+    );
   }
 
   @override
@@ -968,12 +1007,21 @@ class _NoticeListState extends ChatSurfaceState<_NoticeList> {
                               : _achievements
                               ? '我的成就'
                               : '最近通知',
-                          style: Theme.of(context).textTheme.labelLarge,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
+                          ),
                         ),
                       ),
-                      TextButton(
+                      TextButton.icon(
                         onPressed: _writing ? null : _markAll,
-                        child: const Text('全部已读'),
+                        icon: const Icon(Icons.done_all_rounded, size: 17),
+                        label: const Text(
+                          '全部已读',
+                          style: TextStyle(fontSize: 13),
+                        ),
                       ),
                       const SizedBox(width: 6),
                     ],
@@ -1032,49 +1080,163 @@ class _NoticeListState extends ChatSurfaceState<_NoticeList> {
     final preview = plain(map['comment_preview'] ?? map['answer_preview']);
     final unread = !_news && n['is_read'] != true;
     final colors = Theme.of(context).colorScheme;
-    final time = ago(n['update_time'] ?? n['created_at']);
-    return ListTile(
-      leading: Badge(
-        isLabelVisible: unread,
-        child: chat || _news || n['user_info'] == null
-            ? CircleAvatar(
-                child: Icon(
-                  chat
-                      ? Icons.forum_outlined
-                      : _news
-                      ? Icons.newspaper
-                      : Icons.notifications_outlined,
-                ),
-              )
-            : Avatar(n['user_info'], size: 40),
-      ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-      title: Text(
-        _headline(n),
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          fontWeight: unread ? FontWeight.w600 : FontWeight.normal,
-        ),
-      ),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (title.isNotEmpty)
-            Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
-          if (preview.isNotEmpty)
-            Text(
+    final (name, action) = _headline(n);
+    return _InboxRow(
+      leading: _news
+          ? const _ChannelIcon(Icons.newspaper_rounded)
+          : chat
+          ? Avatar({'display_name': name}, size: 44)
+          : n['user_info'] != null
+          ? Avatar(n['user_info'], size: 44)
+          : const _ChannelIcon(Icons.notifications_rounded),
+      title: name ?? action,
+      time: ago(n['update_time'] ?? n['created_at']),
+      marker: unread
+          ? Semantics(
+              label: '未读',
+              child: Badge(backgroundColor: colors.primary, smallSize: 8),
+            )
+          : null,
+      onTap: () => _open(n),
+      onLongPress: unread ? () => _read(n) : null,
+      children: [
+        if (name != null)
+          Text(action, maxLines: 2, overflow: TextOverflow.ellipsis),
+        if (preview.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 5),
+            child: Text(
               preview,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: colors.primary),
+              style: TextStyle(
+                fontSize: 15,
+                height: 1.5,
+                color: colors.onSurface,
+              ),
             ),
-          if (time.isNotEmpty)
-            Text(time, style: Theme.of(context).textTheme.labelSmall),
-        ],
+          ),
+        if (title.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: ChatQuote(title),
+          ),
+      ],
+    );
+  }
+}
+
+class _ChannelIcon extends StatelessWidget {
+  const _ChannelIcon(this.icon, {this.highlight = false});
+  final IconData icon;
+  final bool highlight;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      width: 44,
+      height: 44,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: highlight ? colors.primary : colors.primaryContainer,
       ),
-      onTap: () => _open(n),
-      onLongPress: unread ? () => _read(n) : null,
+      child: Icon(
+        icon,
+        color: highlight ? colors.onPrimary : colors.primary,
+        size: 23,
+      ),
+    );
+  }
+}
+
+class _InboxRow extends StatelessWidget {
+  const _InboxRow({
+    super.key,
+    required this.leading,
+    required this.title,
+    this.time = '',
+    this.marker,
+    this.onTap,
+    this.onLongPress,
+    required this.children,
+  });
+
+  final Widget leading;
+  final String title, time;
+  final Widget? marker;
+  final VoidCallback? onTap, onLongPress;
+  final List<Widget> children;
+
+  Widget _heading(ColorScheme colors) => Row(
+    children: [
+      Expanded(
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            Text(
+              title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 16,
+                height: 1.4,
+                color: colors.onSurface,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            if (time.isNotEmpty)
+              Text(time, style: const TextStyle(fontSize: 12)),
+          ],
+        ),
+      ),
+      if (marker != null) ...[const SizedBox(width: 8), marker!],
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            leading,
+            const SizedBox(width: 12),
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.only(bottom: 14),
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(color: colors.outlineVariant, width: .5),
+                  ),
+                ),
+                child: DefaultTextStyle.merge(
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 13,
+                    height: 1.5,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _heading(colors),
+                      const SizedBox(height: 2),
+                      ...children,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -879,7 +879,7 @@ class _RoomState extends ChatSurfaceState<_Room> {
       : chatRoomName(_room!);
   String get _subtitle {
     if (_linked)
-      return '${numOf(_topic?['speakers'])} 人 · ${numOf(_topic?['count'])} 条讨论';
+      return '成员可见 · ${numOf(_topic?['speakers'])} 人 · ${numOf(_topic?['count'])} 条讨论';
     if (_lobby) return '近 10 分钟 $_speakers 人发言';
     if (_closed) return '已解散 · 只读';
     if (_room?['kind'] == 'group') {
@@ -909,9 +909,12 @@ class _RoomState extends ChatSurfaceState<_Room> {
         if (ok && context.mounted && current) Navigator.of(context).pop();
       },
       child: Scaffold(
+        backgroundColor: colors.surface,
         appBar: AppBar(
+          backgroundColor: colors.surface,
+          scrolledUnderElevation: 0,
           centerTitle: false,
-          titleSpacing: 8,
+          titleSpacing: Navigator.canPop(context) ? 2 : 16,
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -921,7 +924,8 @@ class _RoomState extends ChatSurfaceState<_Room> {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontSize: 18,
-                  fontWeight: FontWeight.w600,
+                  height: 1.3,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
               if (room != null &&
@@ -932,6 +936,8 @@ class _RoomState extends ChatSurfaceState<_Room> {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 12,
+                    height: 1.45,
+                    fontWeight: FontWeight.w400,
                     color: colors.onSurfaceVariant,
                   ),
                 ),
@@ -941,7 +947,7 @@ class _RoomState extends ChatSurfaceState<_Room> {
             if (room != null && _lobby && !_linked)
               IconButton(
                 tooltip: '按帖聊聊',
-                icon: const Icon(Icons.tag),
+                icon: const Icon(Icons.tag_rounded, size: 22),
                 onPressed: () => Navigator.push(
                   context,
                   MaterialPageRoute<void>(
@@ -956,7 +962,7 @@ class _RoomState extends ChatSurfaceState<_Room> {
             if (room != null)
               IconButton(
                 tooltip: '聊天选项',
-                icon: const Icon(Icons.more_horiz),
+                icon: const Icon(Icons.more_horiz_rounded),
                 onPressed: _acting ? null : _roomActions,
               ),
           ],
@@ -992,9 +998,9 @@ class _RoomState extends ChatSurfaceState<_Room> {
                           enableSuggestions: false,
                           enableIMEPersonalizedLearning: false,
                           onChanged: _changeSearch,
-                          decoration: InputDecoration(
-                            prefixIcon: const Icon(Icons.search),
-                            hintText: '搜索已加载的消息',
+                          decoration: chatSearchDecoration(
+                            context,
+                            '搜索已加载的消息',
                             suffixIcon: IconButton(
                               tooltip: '结束搜索',
                               icon: const Icon(Icons.close),
@@ -1052,25 +1058,35 @@ class _RoomState extends ChatSurfaceState<_Room> {
   Widget _topicBanner(ColorScheme colors) {
     final watching = _topic?['watching'] == true;
     return Material(
-      color: colors.surfaceContainer,
+      color: colors.primaryContainer,
       child: Row(
         children: [
           Expanded(
             child: InkWell(
               onTap: () => hub.openPost(context, widget.question),
               child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                child: Text(
-                  '原帖 · ${str(_topic?['title'])}',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: colors.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
+                padding: const EdgeInsets.fromLTRB(16, 10, 4, 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '原帖 · ${str(_topic?['title'])}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.45,
+                          color: colors.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: colors.primary,
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -1085,6 +1101,7 @@ class _RoomState extends ChatSurfaceState<_Room> {
                   }, watching ? '已取消订阅' : '新讨论会出现在消息通知里'),
             child: Text(watching ? '取消订阅' : '订阅'),
           ),
+          const SizedBox(width: 4),
         ],
       ),
     );
@@ -1183,6 +1200,9 @@ class _RoomState extends ChatSurfaceState<_Room> {
                   ? '来聊聊这篇帖子吧'
                   : '还没有消息',
               textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
         if (unseen)
@@ -1206,9 +1226,21 @@ class _RoomState extends ChatSurfaceState<_Room> {
   Widget _bubble(int seq) {
     final m = _messages[seq]!;
     final colors = Theme.of(context).colorScheme;
+    if (m['removed'] == true) {
+      return Padding(
+        padding: const EdgeInsets.all(8),
+        child: Center(
+          child: Text(
+            '消息已撤回或移除',
+            style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+          ),
+        ),
+      );
+    }
     final sender = obj(m['sender']);
     final mine = str(sender['id']) == account;
     final username = str(sender['username']);
+    final time = ago(m['created_at']);
     final question = str(m['question_id']);
     final parent = _messages[numOf(m['reply_to'])];
     final text = str(m['body']);
@@ -1217,22 +1249,18 @@ class _RoomState extends ChatSurfaceState<_Room> {
     final body = photo == null
         ? text
         : text.substring(0, text.length - last.length).trimRight();
-    final label = Theme.of(context).textTheme.labelSmall
-        ?.copyWith(color: colors.onSurfaceVariant);
-    if (m['removed'] == true) {
-      return Padding(
-        padding: const EdgeInsets.all(8),
-        child: Center(child: Text('消息已撤回或移除', style: label)),
-      );
-    }
+    final ink = mine ? colors.onPrimary : colors.onSurface;
+    final accent = mine ? colors.onPrimary : colors.primary;
+    const round = Radius.circular(20), tip = Radius.circular(4);
     return Padding(
       key: ValueKey(seq),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       child: Row(
         textDirection: mine ? TextDirection.rtl : TextDirection.ltr,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           InkWell(
+            customBorder: const CircleBorder(),
             onTap: username.isEmpty
                 ? null
                 : () => hub.openProfile(context, username),
@@ -1240,33 +1268,60 @@ class _RoomState extends ChatSurfaceState<_Room> {
           ),
           const SizedBox(width: 9),
           Flexible(
-            child: Padding(
-              padding: EdgeInsets.only(
-                left: mine ? 28 : 0,
-                right: mine ? 0 : 28,
-              ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 540),
               child: Column(
                 crossAxisAlignment: mine
                     ? CrossAxisAlignment.end
                     : CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    '${mine ? '我' : displayName(sender)}  ·  ${ago(m['created_at'])}',
-                    style: label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  Wrap(
+                    alignment: mine ? WrapAlignment.end : WrapAlignment.start,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    children: [
+                      Text(
+                        mine
+                            ? str(sender['display_name'], '我')
+                            : displayName(sender),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: colors.onSurface,
+                        ),
+                      ),
+                      if (time.isNotEmpty)
+                        Text(
+                          time,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 5),
                   Material(
-                    color: mine ? colors.primaryContainer : colors.surface,
-                    borderRadius: BorderRadius.circular(15),
+                    color: mine
+                        ? colors.primary
+                        : colors.brightness == Brightness.dark
+                        ? colors.surfaceContainerHigh
+                        : colors.surface,
+                    borderRadius: BorderRadius.only(
+                      topLeft: mine ? round : tip,
+                      topRight: mine ? tip : round,
+                      bottomLeft: round,
+                      bottomRight: round,
+                    ),
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
                       onLongPress: () => _messageActions(seq),
                       onTap: () => _messageActions(seq),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 13,
+                          horizontal: 14,
                           vertical: 10,
                         ),
                         child: Column(
@@ -1283,7 +1338,8 @@ class _RoomState extends ChatSurfaceState<_Room> {
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      color: colors.primary,
+                                      fontSize: 13,
+                                      color: accent,
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
@@ -1291,31 +1347,34 @@ class _RoomState extends ChatSurfaceState<_Room> {
                               ),
                             if (numOf(m['reply_to']) > 0)
                               Padding(
-                                padding: const EdgeInsets.only(bottom: 5),
-                                child: Text(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: ChatQuote(
                                   parent == null || parent['removed'] == true
-                                      ? '↳ 回复了一条消息'
-                                      : '↳ ${displayName(parent['sender'])}：${str(parent['body'])}',
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: label,
+                                      ? '回复了一条消息'
+                                      : '${displayName(parent['sender'])}：${str(parent['body'])}',
+                                  color: mine ? ink : colors.onSurfaceVariant,
                                 ),
                               ),
                             if (body.isNotEmpty)
                               Text(
                                 body,
                                 style: TextStyle(
-                                  height: 1.4,
-                                  fontSize: 16,
-                                  color: mine
-                                      ? colors.onPrimaryContainer
-                                      : colors.onSurface,
+                                  height: 1.5,
+                                  fontSize: 15,
+                                  color: ink,
                                 ),
                               ),
                             if (photo != null)
                               TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  foregroundColor: accent,
+                                  iconColor: accent,
+                                ),
                                 onPressed: () => hub.showImage(context, photo),
-                                icon: const Icon(Icons.photo_outlined),
+                                icon: const Icon(
+                                  Icons.photo_outlined,
+                                  size: 19,
+                                ),
                                 label: const Text('查看图片'),
                               ),
                           ],
@@ -1327,6 +1386,7 @@ class _RoomState extends ChatSurfaceState<_Room> {
               ),
             ),
           ),
+          const SizedBox(width: 18),
         ],
       ),
     );
@@ -1334,6 +1394,8 @@ class _RoomState extends ChatSurfaceState<_Room> {
 
   Widget _composer(ColorScheme colors) {
     final reply = _messages[_reply];
+    final busy = _sending || _uploading;
+    final canSend = !_locked && _hasDraft;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -1342,12 +1404,16 @@ class _RoomState extends ChatSurfaceState<_Room> {
             color: colors.errorContainer,
             child: Row(
               children: [
-                const SizedBox(width: 10),
-                const Expanded(
+                const SizedBox(width: 14),
+                Expanded(
                   child: Text(
                     '发送未确认',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: colors.onErrorContainer,
+                      fontSize: 13,
+                    ),
                   ),
                 ),
                 TextButton(
@@ -1361,79 +1427,118 @@ class _RoomState extends ChatSurfaceState<_Room> {
         if (reply != null && reply['removed'] != true)
           Row(
             children: [
-              const SizedBox(width: 12),
+              const SizedBox(width: 16),
               Expanded(
-                child: Text(
+                child: ChatQuote(
                   '回复 ${displayName(reply['sender'])} · ${str(reply['body'])}',
                   maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
               ),
               IconButton(
                 tooltip: '取消回复',
                 onPressed: _locked ? null : () => setState(() => _reply = null),
-                icon: const Icon(Icons.close),
+                icon: const Icon(Icons.close_rounded, size: 19),
               ),
             ],
           ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(2, 6, 7, 6),
+          padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              IconButton(
-                tooltip: '表情',
-                onPressed: _locked ? null : _emoji,
-                icon: const Icon(Icons.mood),
-              ),
-              Expanded(
-                child: TextField(
-                  key: const ValueKey('chat-input'),
-                  controller: _text,
-                  focusNode: _focus,
-                  minLines: 1,
-                  maxLines: 4,
-                  readOnly: _locked,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  enableIMEPersonalizedLearning: false,
-                  decoration: InputDecoration(
-                    hintText: _lobby ? '对全体成员说…' : '输入消息…',
-                    hintMaxLines: 1,
-                    filled: true,
-                    fillColor: colors.surfaceContainerHigh,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 11,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(18),
-                      borderSide: BorderSide.none,
-                    ),
-                  ),
-                ),
-              ),
-              if (_lobby)
-                IconButton(
-                  tooltip: '分享公开图片',
-                  onPressed: _locked ? null : _publicImage,
-                  icon: const Icon(Icons.image_outlined),
-                ),
-              const SizedBox(width: 4),
+              Expanded(child: _inputBar(colors)),
+              const SizedBox(width: 6),
               IconButton.filled(
                 tooltip: '发送',
-                onPressed: _locked || !_hasDraft ? null : _send,
-                icon: _sending || _uploading
-                    ? const SizedBox.square(
+                onPressed: canSend ? _send : null,
+                style: IconButton.styleFrom(
+                  shape: const CircleBorder(),
+                  minimumSize: const Size.square(44),
+                  backgroundColor: colors.primary,
+                  disabledBackgroundColor: colors.primaryContainer,
+                ),
+                icon: busy
+                    ? SizedBox.square(
                         dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: colors.onPrimaryContainer,
+                        ),
                       )
-                    : const Icon(Icons.arrow_upward),
+                    : Transform.rotate(
+                        angle: -.6,
+                        child: Icon(
+                          Icons.send_rounded,
+                          size: 21,
+                          color: canSend
+                              ? colors.onPrimary
+                              : colors.onPrimaryContainer,
+                        ),
+                      ),
               ),
             ],
           ),
         ),
       ],
+    );
+  }
+
+  Widget _inputBar(ColorScheme colors) {
+    final height =
+        MediaQuery.sizeOf(context).height -
+        MediaQuery.viewInsetsOf(context).bottom;
+    return Material(
+      color: colors.surfaceContainer,
+      borderRadius: BorderRadius.circular(24),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          IconButton(
+            tooltip: '表情',
+            onPressed: _locked ? null : _emoji,
+            color: colors.onSurfaceVariant,
+            icon: const Icon(Icons.mood_rounded),
+          ),
+          Expanded(
+            child: TextField(
+              key: const ValueKey('chat-input'),
+              controller: _text,
+              focusNode: _focus,
+              minLines: 1,
+              maxLines: height < 420 ? 2 : 4,
+              readOnly: _locked,
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              style: TextStyle(
+                fontSize: 15,
+                height: 1.4,
+                color: colors.onSurface,
+              ),
+              decoration: InputDecoration(
+                hintText: _lobby ? '对全体成员说…' : '输入消息…',
+                hintMaxLines: 1,
+                hintStyle: TextStyle(color: colors.onSurfaceVariant),
+                filled: false,
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(vertical: 13),
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+              ),
+            ),
+          ),
+          if (_lobby)
+            IconButton(
+              tooltip: '分享公开图片',
+              onPressed: _locked ? null : _publicImage,
+              color: colors.onSurfaceVariant,
+              icon: const Icon(Icons.image_outlined, size: 23),
+            )
+          else
+            const SizedBox(width: 16),
+        ],
+      ),
     );
   }
 }
@@ -1617,12 +1722,14 @@ class _MemberPickerState extends State<_MemberPicker> {
               onChanged: _change,
               onSubmitted: (_) => _find(),
               textInputAction: TextInputAction.search,
-              decoration: InputDecoration(
-                hintText: '输入用户名，至少 2 个字符',
+              decoration: chatSearchDecoration(
+                context,
+                '输入用户名，至少 2 个字符',
+                prefixIcon: null,
                 suffixIcon: IconButton(
                   tooltip: '搜索',
                   onPressed: _find,
-                  icon: const Icon(Icons.search),
+                  icon: const Icon(Icons.search_rounded),
                 ),
               ),
             ),
@@ -1730,38 +1837,20 @@ class _TopicsState extends State<_Topics> {
             padding: const EdgeInsets.symmetric(horizontal: 14),
             child: TextField(
               textInputAction: TextInputAction.search,
-              decoration: const InputDecoration(
-                hintText: '搜索公开帖子',
-                prefixIcon: Icon(Icons.search),
-              ),
+              decoration: chatSearchDecoration(context, '搜索公开帖子'),
               onSubmitted: (v) {
                 _query = v.trim();
                 _load();
               },
             ),
           ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final entry in const {
-                  '': '最新帖子',
-                  'news': '科技动态',
-                  'announcement': '站务公告',
-                }.entries)
-                  Padding(
-                    padding: const EdgeInsets.all(5),
-                    child: ChoiceChip(
-                      label: Text(entry.value),
-                      selected: _tag == entry.key,
-                      onSelected: (_) {
-                        _tag = entry.key;
-                        _load();
-                      },
-                    ),
-                  ),
-              ],
-            ),
+          ChatFilters(
+            options: const {'': '最新帖子', 'news': '科技动态', 'announcement': '站务公告'},
+            selected: _tag,
+            onSelected: (tag) {
+              _tag = tag;
+              _load();
+            },
           ),
           Expanded(
             child: _failed
@@ -1806,4 +1895,115 @@ class _TopicsState extends State<_Topics> {
       ),
     ),
   );
+}
+
+InputDecoration chatSearchDecoration(
+  BuildContext context,
+  String hint, {
+  Widget? prefixIcon = const Icon(Icons.search_rounded, size: 21),
+  Widget? suffixIcon,
+}) {
+  final colors = Theme.of(context).colorScheme;
+  final border = OutlineInputBorder(
+    borderSide: BorderSide.none,
+    borderRadius: BorderRadius.circular(24),
+  );
+  return InputDecoration(
+    isDense: true,
+    filled: true,
+    fillColor: colors.surfaceContainerLow,
+    hintText: hint,
+    hintMaxLines: 1,
+    hintStyle: TextStyle(color: colors.onSurfaceVariant, fontSize: 14),
+    prefixIcon: prefixIcon,
+    suffixIcon: suffixIcon,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+    border: border,
+    enabledBorder: border,
+    focusedBorder: border.copyWith(
+      borderSide: BorderSide(color: colors.primary),
+    ),
+  );
+}
+
+class ChatFilters extends StatelessWidget {
+  const ChatFilters({
+    super.key,
+    required this.options,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final Map<String, String> options;
+  final String selected;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final label = Theme.of(context).textTheme.labelLarge;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+      child: Row(
+        spacing: 4,
+        children: [
+          for (final entry in options.entries)
+            Semantics(
+              selected: selected == entry.key,
+              child: TextButton(
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, 32),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 13,
+                    vertical: 6,
+                  ),
+                  shape: const StadiumBorder(),
+                  foregroundColor: selected == entry.key
+                      ? colors.primary
+                      : colors.onSurfaceVariant,
+                  backgroundColor: selected == entry.key
+                      ? colors.primaryContainer
+                      : null,
+                  textStyle: label?.copyWith(
+                    fontSize: 13,
+                    fontWeight: selected == entry.key
+                        ? FontWeight.w700
+                        : FontWeight.w500,
+                  ),
+                ),
+                onPressed: () => onSelected(entry.key),
+                child: Text(entry.value),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class ChatQuote extends StatelessWidget {
+  const ChatQuote(this.text, {super.key, this.color, this.maxLines = 2});
+  final String text;
+  final Color? color;
+  final int maxLines;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = color ?? Theme.of(context).colorScheme.onSurfaceVariant;
+    return Container(
+      padding: const EdgeInsets.only(left: 9),
+      decoration: BoxDecoration(
+        border: Border(
+          left: BorderSide(color: ink.withValues(alpha: .32), width: 2),
+        ),
+      ),
+      child: Text(
+        text,
+        maxLines: maxLines,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 13, height: 1.45, color: ink),
+      ),
+    );
+  }
 }

@@ -103,18 +103,79 @@ chromiumTest('long titles and counters do not cover sharing or escape the phone 
       document.querySelector('.discussion-list').innerHTML=questionRow(post,true).repeat(4);
     });
     for (const mode of ['compact','rich']) {
-      if (mode==='rich') await page.click('.home-density-toggle');
+      if (mode==='rich') {
+        await page.click('.home-density-toggle');
+        // A wide cover makes this card taller than the first screen. The
+        // interaction row must still be reachable above the fixed bottom bar.
+        await page.locator('.lobby-share').first().evaluate(el=>el.scrollIntoView({block:'center'}));
+      }
       const stats=await page.evaluate(()=>{
         const rect=s=>document.querySelector(s).getBoundingClientRect();
-        return {overflow:document.documentElement.scrollWidth>innerWidth,
+        return {overflow:document.documentElement.scrollWidth>innerWidth,share:rect('.lobby-share').height,
           overlap:rect('.lobby-share').right>rect('.discussion-view-count').left,
           bottom:rect('.discussion-row').bottom,bar:rect('.mobile-bottom').top};
       });
-      assert.equal(stats.overflow,false); assert.equal(stats.overlap,false); assert.ok(stats.bottom<stats.bar);
+      assert.equal(stats.overflow,false); assert.equal(stats.overlap,false); assert.ok(stats.share>0); assert.ok(stats.bottom<stats.bar);
     }
     await page.getByRole('searchbox').click();
     await page.keyboard.type('note');
     assert.equal(await page.getByRole('searchbox').inputValue(),'note');
+  });
+});
+
+chromiumTest('rich timeline uses native author, post and comment links and keeps the strip stable on append',async check=>{
+  for (const width of [320,390,1280]) await check({width,height:844,dark:width===320},async page=>{
+    await page.evaluate(()=>{
+      const author={username:'amy',display_name:'阿米 <A>'};
+      const now=Math.floor(Date.now()/1000);
+      const post={...questions[1],user_info:author,created_at:now-600,description:'前'.repeat(28)+'读到这里 <b>文本</b>',
+        comments:{count:5,name:'小禾',text:'很有意思',answer_id:'A2',comment_id:'C1',at:now-30}};
+      const list=document.querySelector('.discussion-list');
+      list.innerHTML=[post,{...post,id:'3'},
+        {id:'4',title:'旧帖',operation_type:'answered',operator:{username:'editor'},participants:[{username:'other'}]},
+        {id:'5',title:'旧帖',operation_type:'asked',operator:{username:'lee',display_name:'阿米 <A>'}},
+        ...questions.map((q,i)=>({...q,id:String(10+i),user_info:author}))].map(q=>questionRow(q,true)).join('');
+    });
+    const strip=page.locator('.home-creators');
+    const links=()=>strip.locator('a').evaluateAll(nodes=>nodes.map(a=>a.getAttribute('href')));
+    const row=page.locator('[data-question-id="2"]');
+    if (width<=900) {
+      assert.equal(await strip.isVisible(),false);
+      assert.equal(await row.locator('.home-byline').isVisible(),false);
+      assert.equal(await row.locator('.discussion-excerpt').innerText(),'前'.repeat(28)+'…');
+      await page.locator('.home-density-toggle').filter({hasText:'丰富'}).click();
+    }
+    assert.deepEqual(await links(),['/users/amy','/users/lee']);
+    assert.ok(await strip.isVisible());
+    assert.equal(await strip.locator('a').first().getAttribute('data-router'),null);
+    assert.equal(await strip.locator('b').first().innerText(),'阿米 <A>');
+    assert.equal(await row.locator('.home-author').getAttribute('href'),'/users/amy');
+    assert.equal(await row.locator('.discussion-title').getAttribute('href'),'/questions/2');
+    assert.equal(await row.locator('.discussion-comment-preview').getAttribute('href'),'/questions/2/A2?commentId=C1');
+    assert.match(await row.locator('.home-summary').innerText(),/读到这里 <b>文本<\/b>/);
+    assert.equal(await page.locator('[data-question-id="4"] .home-author').count(),0);
+    const bounds=await row.evaluate(post=>{
+      const rect=s=>post.querySelector(s).getBoundingClientRect();
+      const boxes=['.home-author .avatar','.home-byline time','h3','.home-summary','.home-cover',
+        '.discussion-comment-preview','[data-lobby-share]','.discussion-reply-count','.discussion-comment-count','.discussion-view-count'].map(rect);
+      return {visible:boxes.every(b=>b.height>0 && b.left>=0 && b.right<=innerWidth),
+        ordered:boxes.slice(2,7).every((b,i)=>b.top>=boxes[i+1].bottom-1),
+        wide:boxes[4].width>=.8*post.clientWidth && boxes[4].width>1.9*boxes[4].height};
+    });
+    assert.deepEqual(bounds,{visible:true,ordered:true,wide:true});
+    const stable=await page.evaluate(async()=>{
+      const strip=document.querySelector('.home-creators'), first=strip.firstChild;
+      const list=document.querySelector('.discussion-list');
+      scrollTo(0,600);
+      const top=list.getBoundingClientRect().top;
+      list.insertAdjacentHTML('beforeend',questionRow({...questions[2],id:'51',user_info:{username:'zoe'}},true));
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      return first===strip.firstChild && list.getBoundingClientRect().top===top;
+    });
+    assert.ok(stable);
+    assert.deepEqual(await links(),['/users/amy','/users/lee','/users/zoe']);
+    await page.evaluate(()=>document.querySelector('.discussion-list').replaceChildren());
+    assert.deepEqual(await links(),[]); assert.equal(await strip.isVisible(),false);
   });
 });
 
@@ -166,9 +227,10 @@ chromiumTest('rich covers for initial and appended posts, validation failures, c
     assert.equal(await page.locator('[data-question-id="51"] .home-cover').count(),0);
     await page.evaluate(()=>{const prev=unmount;window.unmount=MetarHomeV2.mount(document.getElementById('view'),{english:true});prev()});
     assert.equal(await page.locator('.home-density').count(),1);
+    assert.equal(await page.locator('.home-creators .home-creator').count(),1);
     assert.equal(await toggle.getAttribute('aria-pressed'),'true');
     await page.evaluate(()=>{unmount();unmount()});
-    assert.equal(await page.locator('.home-density,.home-cover,.home-orders,.home-mobile-route').count(),0);
+    assert.equal(await page.locator('.home-density,.home-cover,.home-orders,.home-mobile-route,.home-creators,.home-glyph').count(),0);
     assert.deepEqual(await page.locator('.discussion-tabs > a').evaluateAll(links=>links.map(a=>new URL(a.href).searchParams.get('order'))),['active','newest','recent','help','featured']);
   });
 });

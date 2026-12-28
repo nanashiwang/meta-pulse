@@ -110,7 +110,7 @@ new-api 接收端与实际到账、生产普通账号流程、邮件与跨实例
 
 ## 正式域名入口（2026-10-30）
 
-站点 Logo 与浏览器标签图标（2026-11-02）：[用户提供的蓝色原图](../metar-frontend/production/src/images/brand-logo.jpg)、派生 ICO 与构建时嵌入原图的 SVG 随[静态构建](../metar-frontend/production/build.py)发布；[网关](../deploy/nginx/meta-pulse.conf)精确提供 `/favicon.ico`，统一 Answer SSR、React 页面和默认 manifest 的回退。[博客配置](../sites/blog/docs/.vitepress/config.mts)显式引用同源 SVG，主页/加载占位、[原生页头](../services/forum-plugin/user-center-pulse/native-shell.css)和[博客标题](../sites/blog/docs/.vitepress/theme/index.ts)共用原图；管理员自定义图标 URL 不改写。[真实网关检查](../deploy/nginx/test-seo.py)覆盖文件字节、MIME、缓存、安全头及博客 HTML。原生后台等页面由 [native-favicon.js](../services/forum-plugin/user-center-pulse/native-favicon.js) 将默认链接指向带 ICO 摘要的资源，处理浏览器旧缓存和 Helmet 重建；保留自定义图标，相关回归见 native-favicon.test.js。生产部署与客户端旧缓存另行验收。
+站点 Logo 与浏览器图标：[蓝色笑脸](../metar-frontend/shared/social-mark.svg)、[同源白底回退图](../metar-frontend/production/src/images/brand-logo.jpg)、派生 ICO 与自包含 SVG 随[静态构建](../metar-frontend/production/build.py)发布；[网关](../deploy/nginx/meta-pulse.conf)精确提供 `/favicon.ico`，统一 Answer SSR、React 页面和默认 manifest 的回退。[博客配置](../sites/blog/docs/.vitepress/config.mts)显式引用同源 SVG，主页/加载占位、[原生页头](../services/forum-plugin/user-center-pulse/native-shell.css)和[博客标题](../sites/blog/docs/.vitepress/theme/index.ts)共用透明标记；管理员自定义图标 URL 不改写。[早期品牌原图](../metar-frontend/shared/brand-original.jpg)保留在共享源码目录。[真实网关检查](../deploy/nginx/test-seo.py)覆盖文件字节、MIME、缓存、安全头及博客 HTML。原生后台等页面由 [native-favicon.js](../services/forum-plugin/user-center-pulse/native-favicon.js) 将默认链接指向带 ICO 摘要的资源，处理浏览器旧缓存和 Helmet 重建；保留自定义图标，相关回归见 native-favicon.test.js。生产部署与客户端旧缓存另行验收。
 
 `https://metarhub.com` 复用 Answer 本地账号、受保护绑定和原有同源 BFF。SEO、博客和站点地图使用新域名；[主网关](../deploy/nginx/meta-pulse.conf)、[前置网关](../deploy/nginx/metar-relay.conf) 与[旧域名兼容](../deploy/nginx/metar-legacy-redirect.conf) 保持两段 TLS 校验、Cookie 隔离、ACME 和写请求边界。[双网关回归](../deploy/nginx/test-relay.py) 覆盖旧域名 GET/HEAD 跳转、写请求 409、SSO 参数丢弃及旧证书续期。Answer SiteURL 与 new-api 固定回调是独立运行配置，发布本身不替代[部署核验](../deploy/nginx/README.md#从-metaruk-迁移至-metarhubcom)。
 
@@ -253,6 +253,11 @@ Pulse 抽奖卡显示对应闪电奖品的实际附加经验；已确认结果�
 - [双端工程与构建边界](../mobile/README.md) · [启动、主题与帖子链接](../mobile/lib/main.dart) · [登录与验证](../mobile/lib/auth.dart) · [会话、按来源未读与系统分享](../mobile/lib/hub.dart)。沿用 Answer 本人身份；不替换原手机网页或独立 API 工具。
 - [首页、评论摘要和本机推荐](../mobile/lib/feed.dart) → [帖子与相关聊天、整理回答](../mobile/lib/post.dart) → [大厅、私聊与群组](../mobile/lib/chat.dart) → [按帖及原生通知](../mobile/lib/inbox.dart)。成员权限与上述社区讨论联动一致。会话和通知各自显示计数，系统推送为[独立可选适配器](../services/forum-plugin/user-center-pulse/mobilepush/)，不是未读来源。
 - [发现与集市](../mobile/lib/discover.dart) · [创作者与公开样本](../mobile/lib/creator.dart) · [发帖与草稿](../mobile/lib/compose.dart) · [离线阅读](../mobile/lib/local.dart) · [本机助手](../mobile/lib/assistant.dart) · [我的与隐私](../mobile/lib/me.dart)。[注销申请](../services/forum-plugin/user-center-pulse/chat/closure_request.go)走管理员私信人工处理。验证：[移动测试](../mobile/test/) · [推送集成](../services/forum-plugin/user-center-pulse/mobilepush/mysql_test.go) · [取舍](../.agents/notes/implemented/feature/2026-12-28-community-mobile.md)。
+
+## METAR 社交版界面（B 布局、A 钴蓝）
+
+- [网页列表与作者条](../metar-frontend/production/src/home-v2.js) · [网页导航](../metar-frontend/production/src/app.js) · [公共聊天室](../metar-frontend/production/src/lobby.css) · [原生阅读和编辑页](../services/forum-plugin/user-center-pulse/native-shell.css)。宽屏默认丰富，窄屏默认紧凑，尊重个人选择。网页作者来自本页帖子，外圈不表示在线。页头「更多」保留语言和主题，排行榜、成就、审查仍受既有身份与角色限制。
+- [共享颜色](../metar-frontend/shared/theme-tokens.css) · [图标导出](../metar-frontend/shared/export-brand.cjs) · [App 平台底栏](../mobile/lib/community_bar.dart)。App 丰富模式取首批作者，Android 居中发布、iOS 右侧发布。验证：[真实壳层流程](../metar-frontend/production/tests/community_flow.py) · [原生页头](../services/forum-plugin/user-center-pulse/native-shell.test.js) · [跨平台底栏](../mobile/test/community_bar_test.dart) · [实施与限制](../.agents/notes/implemented/feature/2026-12-29-social-blue.md)。
 
 ## METAR 3.0 界面评审（离线设计稿）
 
