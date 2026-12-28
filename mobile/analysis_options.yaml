@@ -1,0 +1,11 @@
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+linter:
+  rules:
+    - avoid_print
+    - use_build_context_synchronously
+    - cancel_subscriptions
+    - avoid_slow_async_io

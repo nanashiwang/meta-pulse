@@ -378,6 +378,7 @@ func (uc *UserCenter) RegisterAuthUserRouter(r *gin.RouterGroup) {
 	uc.registerOperations(r, answerSessionUserID, false)
 	uc.registerExperience(r, answerSessionUserID, false, plugin.SiteURL)
 	uc.registerChat(r, answerSessionUserID, false, plugin.SiteURL)
+	uc.registerMobilePush(r, answerSessionUserID, plugin.SiteURL)
 	uc.registerAwards(r, answerSessionUserID, false, plugin.SiteURL)
 	uc.registerEvents(r, answerSessionUserID, false, plugin.SiteURL)
 	uc.registerImageImport(r, answerSessionUserID, plugin.SiteURL)

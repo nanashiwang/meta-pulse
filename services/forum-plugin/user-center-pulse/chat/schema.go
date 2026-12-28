@@ -16,6 +16,7 @@ type Store struct {
 func New(db *sql.DB) *Store { return &Store{DB: db, Now: time.Now} }
 
 var schema = []string{
+	`CREATE TABLE IF NOT EXISTS metar_chat_closure_request (user_id BIGINT UNSIGNED PRIMARY KEY, requested_at BIGINT NOT NULL) ENGINE=InnoDB`,
 	`CREATE TABLE IF NOT EXISTS metar_chat_topic (room_id BIGINT UNSIGNED NOT NULL, seq BIGINT NOT NULL, question_id BIGINT UNSIGNED NOT NULL, reply_to BIGINT NOT NULL DEFAULT 0, legacy BOOLEAN NOT NULL DEFAULT 0, PRIMARY KEY(room_id,seq), INDEX topic(question_id,room_id,seq)) ENGINE=InnoDB`,
 	`CREATE TABLE IF NOT EXISTS metar_chat_topic_import (room_id BIGINT UNSIGNED PRIMARY KEY, last_seq BIGINT NOT NULL, through_seq BIGINT NOT NULL) ENGINE=InnoDB`,
 	`CREATE TABLE IF NOT EXISTS metar_chat_topic_watch (user_id BIGINT UNSIGNED NOT NULL, question_id BIGINT UNSIGNED NOT NULL, since_seq BIGINT NOT NULL, PRIMARY KEY(user_id,question_id)) ENGINE=InnoDB`,

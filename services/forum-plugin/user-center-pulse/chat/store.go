@@ -185,6 +185,12 @@ func (s *Store) execute(ctx context.Context, user, key, fp string, c Command) (R
 	}
 	count++
 	switch c.Op {
+	case "request_closure":
+		if messages >= 1000 || creates >= 20 {
+			return Result{}, ErrLimit
+		}
+		messages++
+		creates++
 	case "send":
 		if messages >= 1000 {
 			return Result{}, ErrLimit
@@ -222,6 +228,9 @@ func (s *Store) execute(ctx context.Context, user, key, fp string, c Command) (R
 }
 func (s *Store) apply(ctx context.Context, tx *sql.Tx, user string, c Command, now int64) (Result, error) {
 	out := Result{}
+	if c.Op == "request_closure" {
+		return s.requestClosure(ctx, tx, user, c, now)
+	}
 	if c.Op == "direct" || c.Op == "group" {
 		return s.create(ctx, tx, user, c, now)
 	}

@@ -15,3 +15,4 @@ services/forum/test-search.sh text eol=lf
 .agents/workflow.py text eol=lf
 .agents/skills/write-notes-like-deepseek/** text eol=lf
 services/forum/answer-linked-discussions.patch text eol=lf -whitespace
+mobile/tool/*.sh text eol=lf

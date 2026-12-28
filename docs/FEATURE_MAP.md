@@ -248,6 +248,12 @@ Pulse 抽奖卡显示对应闪电奖品的实际附加经验；已确认结果�
 
 首页「聊聊」与原帖正文下方「相关聊天」共用[大厅客户端](../metar-frontend/production/src/lobby.js)、[关联索引](../services/forum-plugin/user-center-pulse/chat/topics.go)和[按帖提醒](../services/forum-plugin/user-center-pulse/chat/topic_notices.go)。仅已激活成员读取；普通公开评论统计、最近活跃、通知分类、详情预览与回答编辑器见 [Answer 补丁](../services/forum/answer-linked-discussions.patch)。[铃铛及手机消息](../metar-frontend/production/src/notices.js)沿用收件箱和原生定位。验证：[数据库回归](../services/forum-plugin/user-center-pulse/chat/topics_test.go)、[浏览器回归](../metar-frontend/production/tests/linked-discussions.test.js)、[补丁栈](../services/forum/test-intents.py)。[使用说明](COMMUNITY_V2.md#聊聊评论和消息) · [取舍](../.agents/notes/implemented/feature/2026-12-27-linked-discussions.md)。
 
+## METAR 独立社区 App（Android / iOS）
+
+- [双端工程与构建边界](../mobile/README.md) · [启动、主题与帖子链接](../mobile/lib/main.dart) · [登录与验证](../mobile/lib/auth.dart) · [会话、按来源未读与系统分享](../mobile/lib/hub.dart)。沿用 Answer 本人身份；不替换原手机网页或独立 API 工具。
+- [首页、评论摘要和本机推荐](../mobile/lib/feed.dart) → [帖子与相关聊天、整理回答](../mobile/lib/post.dart) → [大厅、私聊与群组](../mobile/lib/chat.dart) → [按帖及原生通知](../mobile/lib/inbox.dart)。成员权限与上述社区讨论联动一致。会话和通知各自显示计数，系统推送为[独立可选适配器](../services/forum-plugin/user-center-pulse/mobilepush/)，不是未读来源。
+- [发现与集市](../mobile/lib/discover.dart) · [创作者与公开样本](../mobile/lib/creator.dart) · [发帖与草稿](../mobile/lib/compose.dart) · [离线阅读](../mobile/lib/local.dart) · [本机助手](../mobile/lib/assistant.dart) · [我的与隐私](../mobile/lib/me.dart)。[注销申请](../services/forum-plugin/user-center-pulse/chat/closure_request.go)走管理员私信人工处理。验证：[移动测试](../mobile/test/) · [推送集成](../services/forum-plugin/user-center-pulse/mobilepush/mysql_test.go) · [取舍](../.agents/notes/implemented/feature/2026-12-28-community-mobile.md)。
+
 ## 个人回复列表与评论提及
 
 个人空间的「我回过的帖」按本人最近一次可见回答或评论合并主题，支持标题查询和直接定位。评论和回复用原生编辑器选取参与者或搜索用户，复用通知中心；同一评论的回复、提及和作者提醒按接收人去重。只从公开已发布的评论提及发通知，不处理 AI 请求。
