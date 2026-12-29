@@ -1139,6 +1139,9 @@ body {font-family:var(--metar-font)}
   .topbar .client-entry b {display:inline;font-size:12px}
 }
 @media(max-width:360px) {
+  /* Leave room for the avatar and alerts even with a wide system Back font. */
+  .topbar > .page-back:not([hidden]) {width:32px;height:34px;font-size:16px;padding:0}
+  .topbar > .page-back span {display:none}
   .topbar .client-entry {width:32px;height:34px}
 }
 @media(max-width:580px) {

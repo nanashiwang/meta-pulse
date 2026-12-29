@@ -74,6 +74,8 @@ chromiumTest('real templates: handset first paint, desktop rail, theme, bottom b
 chromiumTest('app download is public, the APK is explicit and iOS stays disabled across themes', async check=>{
   for (const [width,guest,english,dark] of [[320,false,true,true],[375,true,false,false],[390,false,false,false],[768,false,true,true],[901,true,true,false],[1440,true,true,false],[1440,false,false,false]]) {
     await check({width,height:width<400?750:920,fullShell:true,guest,english,dark},async page=>{
+      // Reproduce a wider Linux system font without depending on the host's fallback.
+      if (width === 320) await page.addStyleTag({content:'.topbar > .page-back{font-family:monospace;letter-spacing:1px}'});
       const label = english?'Get the app':'客户端下载';
       const button = page.locator('.client-entry');
       assert.equal(await button.getAttribute('aria-label'),label);
@@ -90,6 +92,7 @@ chromiumTest('app download is public, the APK is explicit and iOS stays disabled
       const screen=page.locator('.client-page');
       await screen.waitFor();
       assert.ok(await clear(),`header on download at ${width}px`);
+      assert.ok(await page.getByRole('button',{name:english?'Back to home':'返回主界面'}).isVisible());
       assert.equal(new URL(page.url()).pathname,'/download');
       assert.equal(await button.getAttribute('aria-current'),'page');
       const android=screen.locator('a.client-android');

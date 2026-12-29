@@ -333,12 +333,23 @@
  		if item.UserInfo != nil {
 --- a/ui/src/components/Header/components/NavItems/index.tsx
 +++ b/ui/src/components/Header/components/NavItems/index.tsx
-@@ -57,7 +57,8 @@
+@@ -57,7 +57,19 @@
            className="icon-link nav-link d-flex align-items-center justify-content-center p-0 me-2 position-relative">
            <Icon name="bell-fill" className="fs-4" />
            {(redDot?.inbox || 0) > 0 && (
 -            <div className="unread-dot bg-danger">
-+            <div className="unread-dot bg-danger rounded-pill text-white text-center" style={{ width:'auto', minWidth:17, height:17, padding:'0 4px', fontSize:11, lineHeight:'17px', top:-4, right:-6 }}>
++            <div
++              className="unread-dot bg-danger rounded-pill text-white text-center"
++              style={{
++                width: 'auto',
++                minWidth: 17,
++                height: 17,
++                padding: '0 4px',
++                fontSize: 11,
++                lineHeight: '17px',
++                top: -4,
++                right: -6,
++              }}>
 +              {Number(redDot?.inbox) > 99 ? '99+' : redDot?.inbox}
                <span className="visually-hidden">
                  {t('new_alerts', { keyPrefix: 'notifications' })}
@@ -362,16 +373,21 @@
    visible?: boolean;
    data: {
      /** question  id */
-@@ -49,7 +50,7 @@
+@@ -49,7 +50,12 @@
  
  const saveDraft = new SaveDraft({ type: 'answer' });
  
 -const Index: FC<Props> = ({ visible = false, data, callback }) => {
-+const Index: FC<Props> = ({ visible = false, data, callback, prepareAnswer }) => {
++const Index: FC<Props> = ({
++  visible = false,
++  data,
++  callback,
++  prepareAnswer,
++}) => {
    const { t } = useTranslation('translation', {
      keyPrefix: 'question_detail.write_answer',
    });
-@@ -68,11 +69,31 @@
+@@ -68,11 +74,41 @@
    const [showTips, setShowTips] = useState(data.loggedUserRank < 100);
    const aCaptcha = useCaptchaPlugin('answer');
    const writeInfo = writeSettingStore((state) => state.write);
@@ -389,21 +405,31 @@
 +    prepareAnswer.current = (text) => {
 +      if (data.answered || !guard.tryNormalLogged(true)) return false;
 +      inserting.current = !showEditor;
-+      setFormData(prev => ({ ...prev, content: {
-+        value: [prev.content.value, text].filter(Boolean).join('\n\n'),
-+        isInvalid: false, errorMsg: '',
-+      } }));
++      setFormData((prev) => ({
++        ...prev,
++        content: {
++          value: [prev.content.value, text].filter(Boolean).join('\n\n'),
++          isInvalid: false,
++          errorMsg: '',
++        },
++      }));
 +      setShowEditor(true);
 +      setEditorFocusState(true);
-+      requestAnimationFrame(() => document.getElementById('metar-answer-editor')?.scrollIntoView({ block: 'center' }));
++      requestAnimationFrame(() =>
++        document
++          .getElementById('metar-answer-editor')
++          ?.scrollIntoView({ block: 'center' }),
++      );
 +      return true;
 +    };
-+    return () => { prepareAnswer.current = null; };
++    return () => {
++      prepareAnswer.current = null;
++    };
 +  }, [prepareAnswer, data.answered, data.qid, showEditor]);
  
    const removeDraft = () => {
      // immediately remove debounced save
-@@ -247,7 +268,7 @@
+@@ -247,7 +283,7 @@
    };
  
    return (
@@ -412,7 +438,7 @@
        {(!data.answered || showEditor) && (
          <Form.Group className="mb-3">
            <Form.Label>
-@@ -278,6 +299,10 @@
+@@ -278,6 +314,10 @@
                  value={formData.content.value}
                  autoFocus={editorFocusState}
                  onChange={(val) => {
@@ -451,15 +477,16 @@
  import { Row, Col } from 'react-bootstrap';
  import {
    useParams,
-@@ -50,6 +50,7 @@
+@@ -49,7 +49,7 @@
+   InviteToAnswer,
    LinkedQuestions,
  } from './components';
- 
+-
 +import RelatedChat from './RelatedChat';
  import './index.scss';
  
  const Index = () => {
-@@ -67,6 +68,7 @@
+@@ -67,6 +67,7 @@
    const [urlSearch] = useSearchParams();
    const page = Number(urlSearch.get('page') || 0);
    const order = urlSearch.get('order') || '';
@@ -467,23 +494,30 @@
    const [question, setQuestion] = useState<QuestionDetailRes | null>(null);
    const [isLoading, setIsLoading] = useState<boolean>(true);
    const { isSkeletonShow } = useSkeletonControl(isLoading);
-@@ -264,6 +266,15 @@
-               )?.id
-             }
+@@ -266,6 +267,22 @@
              isLogged={isLogged}
-+          />
-+        )}
-+        {!isLoading && question?.id && isLogged && userInfo?.mail_status === 1 && (
-+          <RelatedChat
-+            key={`${question.id}:${userInfo.id}`}
-+            qid={question.id}
-+            username={userInfo.username}
-+            canWrite={Number(question.status) === 1 && !question.operation?.type && !question.answered}
-+            prepare={text => prepareAnswer.current?.(text) || false}
            />
          )}
++        {!isLoading &&
++          question?.id &&
++          isLogged &&
++          userInfo?.mail_status === 1 && (
++            <RelatedChat
++              key={`${question.id}:${userInfo.id}`}
++              qid={question.id}
++              username={userInfo.username}
++              canWrite={
++                Number(question.status) === 1 &&
++                !question.operation?.type &&
++                !question.answered
++              }
++              prepare={(text) => prepareAnswer.current?.(text) || false}
++            />
++          )}
          {!isLoading && answers.count > 0 && (
-@@ -303,6 +314,7 @@
+           <>
+             <AnswerHead count={answers.count} order={order} />
+@@ -303,6 +320,7 @@
            Number(question?.status) !== 2 &&
            !question?.operation?.type && (
              <WriteAnswer
@@ -493,7 +527,7 @@
                  answered: question?.answered,
 --- /dev/null
 +++ b/ui/src/pages/Questions/Detail/RelatedChat.tsx
-@@ -0,0 +1,314 @@
+@@ -0,0 +1,356 @@
 +import { useEffect, useRef, useState } from 'react';
 +import { useTranslation } from 'react-i18next';
 +
@@ -521,9 +555,15 @@
 +
 +// No browser storage, no copying a transcript to a public answer on load.
 +// Only an explicitly reviewed draft is handed to the normal Answer composer.
-+export default function RelatedChat({ qid, username, canWrite, prepare }: Props) {
++export default function RelatedChat({
++  qid,
++  username,
++  canWrite,
++  prepare,
++}: Props) {
 +  const { i18n } = useTranslation();
-+  const tr = (zh: string, en: string) => (i18n.language.startsWith('zh') ? zh : en);
++  const tr = (zh: string, en: string) =>
++    i18n.language.startsWith('zh') ? zh : en;
 +  const [page, setPage] = useState<Page>();
 +  const [pinned, setPinned] = useState<Line>();
 +  const [open, setOpen] = useState(false);
@@ -534,7 +574,9 @@
 +  const section = useRef<HTMLElement>(null);
 +  const url = `/answer/api/v1/metar/chat/messages?room_id=lobby&question_id=${encodeURIComponent(qid)}`;
 +  const link = `/latest?chatPost=${encodeURIComponent(qid)}`;
-+  const focus = Number(new URLSearchParams(window.location.search).get('chatMessage'));
++  const focus = Number(
++    new URLSearchParams(window.location.search).get('chatMessage'),
++  );
 +
 +  useEffect(() => {
 +    let active = true;
@@ -574,19 +616,28 @@
 +        cursor = data.cursor;
 +        setError(false);
 +        setPage((prev) => {
-+          const map = new Map((first ? [] : prev?.messages || []).map((m) => [m.seq, m]));
++          const map = new Map(
++            (first ? [] : prev?.messages || []).map((m) => [m.seq, m]),
++          );
 +          data.messages.forEach((m) => {
 +            if (m.removed) map.delete(m.seq);
 +            else map.set(m.seq, m);
 +          });
 +          const messages = [...map.values()].sort((a, b) => a.seq - b.seq);
-+          return { ...data, messages, has_more: first ? data.has_more : !!prev?.has_more };
++          return {
++            ...data,
++            messages,
++            has_more: first ? data.has_more : !!prev?.has_more,
++          };
 +        });
 +        if (data.messages.some((m) => m.removed)) {
 +          setSelected((ids) =>
-+            ids.filter((id) => !data.messages.some((m) => m.removed && m.seq === id)),
++            ids.filter(
++              (id) => !data.messages.some((m) => m.removed && m.seq === id),
++            ),
 +          );
-+          if (data.messages.some((m) => m.removed && m.seq === focus)) setPinned(undefined);
++          if (data.messages.some((m) => m.removed && m.seq === focus))
++            setPinned(undefined);
 +          setReview(undefined);
 +        }
 +        if (focus > 0 && !located) {
@@ -602,7 +653,9 @@
 +            setReview(line.body);
 +          }
 +          requestAnimationFrame(() => {
-+            const row = section.current?.querySelector(`[data-chat-line="${focus}"]`);
++            const row = section.current?.querySelector(
++              `[data-chat-line="${focus}"]`,
++            );
 +            (row || section.current)?.scrollIntoView({ block: 'center' });
 +            row?.classList.add('metar-related-hit');
 +          });
@@ -622,9 +675,9 @@
 +      }
 +    };
 +    const refresh = () => {
-+      if (!document.hidden) void load();
++      if (!document.hidden) load();
 +    };
-+    void load();
++    load();
 +    document.addEventListener('visibilitychange', refresh);
 +    return () => {
 +      active = false;
@@ -638,20 +691,27 @@
 +      <div className="my-2 small">
 +        <a href={link}>{tr('聊聊', 'Discuss in chat')}</a>
 +        {error && (
-+          <span className="ms-2 text-secondary">{tr('相关聊天暂不可用', 'Chat unavailable')}</span>
++          <span className="ms-2 text-secondary">
++            {tr('相关聊天暂不可用', 'Chat unavailable')}
++          </span>
 +        )}
 +      </div>
 +    );
 +  const { topic, messages } = page;
 +  const lines =
-+    pinned && !messages.some((m) => m.seq === pinned.seq) ? [pinned, ...messages] : messages;
++    pinned && !messages.some((m) => m.seq === pinned.seq)
++      ? [pinned, ...messages]
++      : messages;
 +  const chosen = lines.filter((m) => selected.includes(m.seq));
 +  const older = async () => {
 +    setBusy(true);
 +    try {
-+      const earlier = await request.get<Page>(`${url}&before=${messages[0].seq}`, {
-+        ignoreError: '50X',
-+      });
++      const earlier = await request.get<Page>(
++        `${url}&before=${messages[0].seq}`,
++        {
++          ignoreError: '50X',
++        },
++      );
 +      // Do not merge an old page across a redaction during the request.
 +      setPage((prev) =>
 +        !prev || prev.cursor > earlier.cursor
@@ -673,7 +733,10 @@
 +    if (!review?.trim()) return;
 +    // Treat selections as plain text, not Markdown copied from another member.
 +    const text = review.trim().replace(/([\\`*_{}[\]()<>!#|~@&])/g, '\\$1');
-+    const source = tr('整理自相关聊天 · 查看讨论过程', 'From the related chat · View discussion');
++    const source = tr(
++      '整理自相关聊天 · 查看讨论过程',
++      'From the related chat · View discussion',
++    );
 +    if (prepare(`${text}\n\n[${source}](${link})`)) {
 +      setReview(undefined);
 +      setSelected([]);
@@ -683,8 +746,7 @@
 +    <section
 +      ref={section}
 +      className="metar-related my-3 p-3 rounded-3 border"
-+      aria-label={tr('相关聊天', 'Related chat')}
-+    >
++      aria-label={tr('相关聊天', 'Related chat')}>
 +      <div className="d-flex align-items-center gap-2 flex-wrap mb-2">
 +        <strong>{tr('相关聊天', 'Related chat')}</strong>
 +        <small className="text-secondary">
@@ -698,11 +760,19 @@
 +        </a>
 +      </div>
 +      {open && page.has_more && messages.length > 0 && (
-+        <button type="button" className="btn btn-link btn-sm" disabled={busy} onClick={older}>
++        <button
++          type="button"
++          className="btn btn-link btn-sm"
++          disabled={busy}
++          onClick={older}>
 +          {tr('加载更早的消息', 'Earlier messages')}
 +        </button>
 +      )}
-+      {error && <small role="status">{tr('加载失败，请重试', 'Load failed. Try again.')}</small>}
++      {error && (
++        <small role="status">
++          {tr('加载失败，请重试', 'Load failed. Try again.')}
++        </small>
++      )}
 +      <div className="metar-related-lines">
 +        {(open ? lines : messages.slice(-3)).map((m) => (
 +          <div key={m.seq} className="py-1 small" data-chat-line={m.seq}>
@@ -712,8 +782,7 @@
 +              </strong>
 +              <time
 +                className="text-secondary text-nowrap"
-+                title={new Date(m.created_at * 1000).toLocaleString()}
-+              >
++                title={new Date(m.created_at * 1000).toLocaleString()}>
 +                {new Date(m.created_at * 1000).toLocaleString(undefined, {
 +                  month: 'numeric',
 +                  day: 'numeric',
@@ -721,27 +790,31 @@
 +                  minute: '2-digit',
 +                })}
 +              </time>
-+              {canWrite && m.body && (topic.owner || username === m.sender.username) && (
-+                <label className="ms-auto text-nowrap">
-+                  <input
-+                    type="checkbox"
-+                    checked={selected.includes(m.seq)}
-+                    disabled={
-+                      review !== undefined || (!selected.includes(m.seq) && selected.length >= 10)
-+                    }
-+                    onChange={(e) =>
-+                      setSelected(
-+                        e.target.checked
-+                          ? [...selected, m.seq]
-+                          : selected.filter((id) => id !== m.seq),
-+                      )
-+                    }
-+                  />{' '}
-+                  {tr('选入回答', 'Select')}
-+                </label>
-+              )}
++              {canWrite &&
++                m.body &&
++                (topic.owner || username === m.sender.username) && (
++                  <label className="ms-auto text-nowrap">
++                    <input
++                      type="checkbox"
++                      checked={selected.includes(m.seq)}
++                      disabled={
++                        review !== undefined ||
++                        (!selected.includes(m.seq) && selected.length >= 10)
++                      }
++                      onChange={(e) =>
++                        setSelected(
++                          e.target.checked
++                            ? [...selected, m.seq]
++                            : selected.filter((id) => id !== m.seq),
++                        )
++                      }
++                    />{' '}
++                    {tr('选入回答', 'Select')}
++                  </label>
++                )}
 +            </div>
-+            <div className={open || topic.count <= 3 ? '' : 'metar-related-clamp'}>
++            <div
++              className={open || topic.count <= 3 ? '' : 'metar-related-clamp'}>
 +              {m.body || tr('分享了这篇帖子', 'Shared this post')}
 +            </div>
 +          </div>
@@ -749,18 +822,23 @@
 +      </div>
 +      <div className="d-flex flex-wrap align-items-center gap-2 mt-2">
 +        {topic.count > 3 && (
-+          <button type="button" className="btn btn-sm btn-link p-0" onClick={() => setOpen(!open)}>
++          <button
++            type="button"
++            className="btn btn-sm btn-link p-0"
++            onClick={() => setOpen(!open)}>
 +            {open
 +              ? tr('收起', 'Collapse')
-+              : tr(`查看全部 ${topic.count} 条聊天`, `View all ${topic.count} messages`)}
++              : tr(
++                  `查看全部 ${topic.count} 条聊天`,
++                  `View all ${topic.count} messages`,
++                )}
 +          </button>
 +        )}
 +        {canWrite && chosen.length > 0 && review === undefined && (
 +          <button
 +            type="button"
 +            className="btn btn-sm btn-outline-primary ms-auto"
-+            onClick={() => setReview(chosen.map((m) => m.body).join('\n\n'))}
-+          >
++            onClick={() => setReview(chosen.map((m) => m.body).join('\n\n'))}>
 +            {tr('整理为回答', 'Draft answer')} ({chosen.length})
 +          </button>
 +        )}
@@ -791,15 +869,13 @@
 +              type="button"
 +              className="btn btn-sm btn-primary"
 +              disabled={!review.trim()}
-+              onClick={insert}
-+            >
++              onClick={insert}>
 +              {tr('确认，加入回答草稿', 'Add to answer draft')}
 +            </button>
 +            <button
 +              type="button"
 +              className="btn btn-sm btn-link"
-+              onClick={() => setReview(undefined)}
-+            >
++              onClick={() => setReview(undefined)}>
 +              {tr('取消', 'Cancel')}
 +            </button>
 +          </div>
