@@ -60,6 +60,10 @@ def verify_build(output: Path) -> None:
         image = assets / name
         if not image.is_file() or image.read_bytes() != (ROOT / 'src/images' / name).read_bytes():
             raise ValueError('missing or stale download image')
+    favicon = (ROOT / "src/favicon.ico").read_bytes()
+    if not (assets / "favicon.ico").is_file() or (assets / "favicon.ico").read_bytes() != favicon:
+        raise ValueError("missing or stale community favicon")
+    icon_version = hashlib.sha256(favicon).hexdigest()[:12]
     script = (assets / "app.js").read_bytes()
     manifest = re.search(rb"const assetVersions = (\{[^;]+\});", script)
     if manifest is None:
@@ -75,6 +79,8 @@ def verify_build(output: Path) -> None:
     versions["app.js"] = hashlib.sha256(script).hexdigest()[:16]
     for entry in [output / "index.html", output / "shell.html", *sorted((output / "seo").glob("*.html"))]:
         page = entry.read_text(encoding="utf-8")
+        if f'href="/metar-assets/favicon.ico?v={icon_version}"' not in page:
+            raise ValueError("stale community favicon link")
         links = re.findall(r'\b(?:href|src)="/metar-assets/([^"?]+\.(?:js|css))(?:\?v=([^"&]+))?"', page)
         if not {"app.js", "app.css"} <= {name for name, _ in links} or any(
             versions.get(name) != version for name, version in links
@@ -224,6 +230,9 @@ def build(output: Path, config_path: Path, verify: bool = False) -> None:
     app = sources['app'].replace(marker, json.dumps(versions, separators=(',', ':')))
     (assets / 'app.js').write_text(app, encoding='utf-8')
     versions['app.js'] = fingerprint(assets / 'app.js')
+    # Browser bookmark icons can outlive HTTP cache revalidation. Match the
+    # native forum's 12-digit ICO revision, outside the script/style manifest.
+    versions['favicon.ico'] = fingerprint(assets / 'favicon.ico')[:12]
     index = sources['index']
     for name, digest in versions.items():
         index = index.replace('/metar-assets/' + name + '"', '/metar-assets/' + name + '?v=' + digest + '"')

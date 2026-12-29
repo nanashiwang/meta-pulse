@@ -34,11 +34,17 @@ async function main() {
   const ico = await favicon([16, 32, 48, 64, 128, 256]);
   fs.writeFileSync(path.join(web, 'favicon.ico'), ico);
   const version = createHash('sha256').update(ico).digest('hex').slice(0, 12);
-  const plugin = path.join(root, 'services/forum-plugin/user-center-pulse/native-favicon.js');
-  fs.writeFileSync(
-    plugin,
-    fs.readFileSync(plugin, 'utf8').replace(/favicon\.ico\?v=[a-f0-9]{12}/, `favicon.ico?v=${version}`)
-  );
+  // The native plugin and VitePress build separately from the community shell.
+  for (const file of [
+    'services/forum-plugin/user-center-pulse/native-favicon.js',
+    'sites/blog/docs/.vitepress/config.mts',
+  ]) {
+    const target = path.join(root, file);
+    const source = fs.readFileSync(target, 'utf8');
+    const revision = /favicon\.ico\?v=[a-f0-9]{12}/g;
+    if (source.match(revision)?.length !== 1) throw new Error(`Missing or duplicate favicon in ${file}`);
+    fs.writeFileSync(target, source.replace(revision, `favicon.ico?v=${version}`));
+  }
   fs.copyFileSync(mark, path.join(web, 'images/brand-logo.jpg'));
   // The original app artwork fits a 728px square on an opaque 1024px canvas.
   const flat = await sharp(mark)

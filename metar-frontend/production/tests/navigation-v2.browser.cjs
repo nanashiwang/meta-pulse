@@ -6,6 +6,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
+const { createHash } = require('node:crypto');
 
 const dist = process.env.KNOWLEDGE_BUILD_DIR;
 const options = { skip: !dist && 'Set KNOWLEDGE_BUILD_DIR to a production build' };
@@ -71,6 +72,25 @@ async function open(t, initial, { failHelp = false } = {}) {
   await page.waitForSelector('#app[aria-busy="false"]');
   return { page, batches, externalHosts };
 }
+
+test('saved latest and its history entries keep the same content-versioned bookmark icon', options, async t => {
+  const { page } = await open(t, '/latest');
+  const ico = fs.readFileSync(path.join(dist, 'assets/favicon.ico'));
+  const revision = createHash('sha256').update(ico).digest('hex').slice(0, 12);
+  const icons = page.locator('head link[rel~="icon"]');
+  const check = async () => {
+    assert.equal(await icons.count(), 1);
+    assert.equal(await icons.getAttribute('href'), `/metar-assets/favicon.ico?v=${revision}`);
+    assert.equal(await icons.getAttribute('type'), 'image/x-icon');
+  };
+  await check();
+  await page.locator('.client-entry').click();
+  await page.locator('.client-android').waitFor();
+  await check();
+  await page.goBack();
+  await page.waitForURL(origin + '/latest');
+  await check();
+});
 
 // Wait for layout and ResizeObserver delivery, without calling app internals.
 async function layout(page) {

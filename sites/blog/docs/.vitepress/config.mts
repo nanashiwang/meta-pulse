@@ -34,7 +34,7 @@ export default defineConfig({
   cleanUrls: true,
 
   head: [
-    ['link', { rel: 'icon', href: '/metar-assets/favicon.svg', type: 'image/svg+xml' }],
+    ['link', { rel: 'icon', href: '/metar-assets/favicon.ico?v=92ba9f9d8e35', type: 'image/x-icon' }],
     ['meta', { property: 'og:type', content: 'article' }],
     ['meta', { name: 'robots', content: 'index,follow' }],
   ],

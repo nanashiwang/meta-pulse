@@ -39,11 +39,17 @@ class ProductionBuildTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / 'dist'
             subprocess.run([sys.executable, str(ROOT / 'build.py'), '--output', str(output)], check=True)
+            ico = (ROOT / 'src/favicon.ico').read_bytes()
+            self.assertEqual(ico, (output / 'assets/favicon.ico').read_bytes())
+            icon_href = '/metar-assets/favicon.ico?v=' + hashlib.sha256(ico).hexdigest()[:12]
             for path in output.rglob('*.html'):
                 source = path.read_text()
                 dom = InitialDOM()
                 dom.feed(source)
                 elements = dom.elements
+                icons = [(a.get('href'), a.get('type')) for tag, a in elements
+                         if tag == 'link' and 'icon' in a.get('rel', '').split()]
+                self.assertEqual([(icon_href, 'image/x-icon')], icons, path)
                 for tag in ('header', 'main', 'nav'):
                     self.assertTrue(any(name == tag for name, _ in elements), (path, tag))
                 self.assertFalse(any(attrs.get('id') == 'community-sidebar' for _, attrs in elements), path)
@@ -85,7 +91,7 @@ class ProductionBuildTest(unittest.TestCase):
                 self.assertNotIn(marker, combined)
             self.assertIn("/answer/api/v1", (output / "runtime-config.js").read_text(encoding="utf-8"))
             self.assertIn("/metar-assets/app.js", (output / "index.html").read_text(encoding="utf-8"))
-            self.assertIn("/metar-assets/favicon.svg", (output / "index.html").read_text(encoding="utf-8"))
+            # Keep the old SVG available for previously cached documents.
             self.assertTrue((output / "assets/favicon.svg").is_file())
             self.assertTrue((output / "assets/lobby.js").is_file())
             for name in ('community-download-qr.png', 'community-android.webp'):
@@ -154,12 +160,15 @@ class ProductionBuildTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             site = Path(tmp) / 'site'
             subprocess.run([sys.executable, str(ROOT / 'build.py'), '--output', str(site), '--verify'], check=True)
-            for name in ('index.html', 'seo/knowledge.html', 'shell.html', 'assets/creators.js', 'assets/knowledge-v2.css',
+            for name in ('index.html', 'seo/latest.html', 'seo/knowledge.html', 'shell.html',
+                         'assets/creators.js', 'assets/knowledge-v2.css', 'assets/favicon.ico',
                          'assets/community-download-qr.png', 'assets/community-android.webp'):
                 with self.subTest(file=name):
                     target = site / name
                     original = target.read_bytes()
-                    if name.endswith('.html'):
+                    if name == 'seo/latest.html':
+                        target.write_bytes(original.replace(b'favicon.ico?v=', b'favicon.ico?v=stale-'))
+                    elif name.endswith('.html'):
                         target.write_bytes(original.replace(b'app.js?v=', b'app.js?v=stale-'))
                     elif name.endswith('.css'):
                         target.unlink()

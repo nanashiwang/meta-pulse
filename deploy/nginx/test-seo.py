@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the real gateway against built public assets in an isolated container."""
+import hashlib
 import http.client
 import gzip
 import ssl
@@ -131,12 +132,17 @@ def main():
             assert get('/favicon.ico', request_headers={'If-None-Match': headers['ETag']})[0] == 304
             assert get('/favicon.ico', method='HEAD')[0] == 200
             assert get('/metar-assets/favicon.svg')[0] == 200
+            icon_href = '/metar-assets/favicon.ico?v=' + hashlib.sha256(icon).hexdigest()[:12]
+            status, headers, versioned_icon = get(icon_href, binary=True)
+            assert status == 200 and versioned_icon == icon and headers['Content-Type'] == 'image/x-icon'
+            for route in ['/', '/latest', '/download', '/blog/']:
+                assert f'href="{icon_href}"' in get(route)[2], route
             status, headers, logo = get('/metar-assets/brand-logo.jpg', binary=True)
             assert status == 200 and headers['Content-Type'] == 'image/jpeg'
             assert logo == (ROOT / 'metar-frontend/production/src/images/brand-logo.jpg').read_bytes()
             for page_path in DIST.rglob('*.html'):
                 if 'metar' not in page_path.relative_to(DIST).parts:
-                    assert 'href="/metar-assets/favicon.svg"' in page_path.read_text(), page_path
+                    assert f'href="{icon_href}"' in page_path.read_text(), page_path
                     if 'class="VPNavBarTitle' in page_path.read_text():
                         assert 'src="/metar-assets/brand-logo.jpg"' in page_path.read_text(), page_path
             for asset in ['/metar-assets/app.js', '/metar-assets/app.css', '/blog/']:
