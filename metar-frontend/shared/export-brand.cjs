@@ -1,4 +1,5 @@
-// Run locally with sharp when the mark changes. No Node dependency at build time.
+// Only export new icon sizes from the approved artwork, never from a theme.
+// Run locally with sharp; production builds use the checked-in assets.
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
@@ -6,7 +7,7 @@ const sharp = require('sharp');
 const root = path.resolve(__dirname, '../..');
 const web = path.join(root, 'metar-frontend/production/src');
 const mobile = path.join(root, 'mobile');
-const mark = path.join(__dirname, 'social-mark.svg');
+const mark = path.join(__dirname, 'brand-original.jpg');
 
 // A PNG entry per size; the ICO directory uses zero for 256px.
 async function favicon(sizes) {
@@ -38,17 +39,14 @@ async function main() {
     plugin,
     fs.readFileSync(plugin, 'utf8').replace(/favicon\.ico\?v=[a-f0-9]{12}/, `favicon.ico?v=${version}`)
   );
-  await sharp(mark)
-    .flatten({ background: '#fff' })
-    .jpeg({ quality: 97, chromaSubsampling: '4:4:4' })
-    .toFile(path.join(web, 'images/brand-logo.jpg'));
-  await sharp(mark).resize(384).png().toFile(path.join(mobile, 'assets/brand.png'));
-  // Leave room for home-screen masks and keep iOS store icons opaque.
-  const appIcon = sharp(mark)
-    .resize(822)
-    .extend({ top: 101, right: 101, bottom: 101, left: 101, background: '#fff' })
-    .flatten({ background: '#fff' });
-  const flat = await appIcon.png().toBuffer();
+  fs.copyFileSync(mark, path.join(web, 'images/brand-logo.jpg'));
+  // The original app artwork fits a 728px square on an opaque 1024px canvas.
+  const flat = await sharp(mark)
+    .resize(728)
+    .extend({ top: 148, right: 148, bottom: 148, left: 148, background: '#fff' })
+    .png()
+    .toBuffer();
+  await sharp(flat).resize(384).png().toFile(path.join(mobile, 'assets/brand.png'));
   for (const [density, size] of Object.entries({
     mdpi: 48,
     hdpi: 72,
@@ -67,7 +65,7 @@ async function main() {
     for (const { filename, size, scale } of images) {
       if (!filename) continue;
       const px = Math.round(parseFloat(size || '96') * parseFloat(scale));
-      await sharp(size ? flat : mark)
+      await sharp(flat)
         .resize(px)
         .png()
         .toFile(path.join(dir, filename));

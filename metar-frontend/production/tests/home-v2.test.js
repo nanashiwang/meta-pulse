@@ -77,6 +77,14 @@ chromiumTest('app download is public, the APK is explicit and iOS stays disabled
       // Reproduce a wider Linux system font without depending on the host's fallback.
       if (width === 320) await page.addStyleTag({content:'.topbar > .page-back{font-family:monospace;letter-spacing:1px}'});
       const label = english?'Get the app':'客户端下载';
+      const checkLogo = async selector => {
+        const path = await page.locator(selector).evaluate(async img => {
+          await img.decode();
+          return new URL(img.currentSrc).pathname;
+        });
+        assert.equal(path,'/metar-assets/brand-logo.jpg');
+      };
+      await checkLogo('.topbar .brand-logo');
       const button = page.locator('.client-entry');
       assert.equal(await button.getAttribute('aria-label'),label);
       const clear = () => page.evaluate(()=>{
@@ -91,6 +99,7 @@ chromiumTest('app download is public, the APK is explicit and iOS stays disabled
       await button.click();
       const screen=page.locator('.client-page');
       await screen.waitFor();
+      await checkLogo('.client-label .brand-logo');
       assert.ok(await clear(),`header on download at ${width}px`);
       assert.ok(await page.getByRole('button',{name:english?'Back to home':'返回主界面'}).isVisible());
       assert.equal(new URL(page.url()).pathname,'/download');

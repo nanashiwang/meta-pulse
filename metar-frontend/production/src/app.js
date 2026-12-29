@@ -187,7 +187,7 @@
     server: '<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.1M7 17.5h.1M13 6.5h4M13 17.5h4"/>',
   };
 
-  const LOGO = '<img class="brand-logo" src="/metar-assets/brand-logo.jpg" srcset="/metar-assets/social-mark.svg" width="36" height="36" alt="METAR">';
+  const LOGO = '<img class="brand-logo" src="/metar-assets/brand-logo.jpg" width="36" height="36" alt="METAR">';
   const I = (name, className = '') => `<svg class="ico ${className}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.compass}</svg>`;
   const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 

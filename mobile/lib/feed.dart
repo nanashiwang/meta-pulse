@@ -910,11 +910,18 @@ class _HomeState extends State<_Home> {
           title: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Image.asset(
-                'assets/brand.png',
-                width: 30,
-                height: 30,
-                excludeFromSemantics: true,
+              ClipRRect(
+                borderRadius: BorderRadius.circular(5),
+                // Use the full original mark without the launcher's safe margin.
+                child: Transform.scale(
+                  scale: 1024 / 728,
+                  child: Image.asset(
+                    'assets/brand.png',
+                    width: 30,
+                    height: 30,
+                    excludeFromSemantics: true,
+                  ),
+                ),
               ),
               const SizedBox(width: 6),
               Flexible(

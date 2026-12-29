@@ -47,6 +47,9 @@ class ProductionBuildTest(unittest.TestCase):
                 for tag in ('header', 'main', 'nav'):
                     self.assertTrue(any(name == tag for name, _ in elements), (path, tag))
                 self.assertFalse(any(attrs.get('id') == 'community-sidebar' for _, attrs in elements), path)
+                logos = [attrs for tag, attrs in elements if tag == 'img' and attrs.get('class') == 'brand-logo']
+                self.assertEqual([('/metar-assets/brand-logo.jpg', None)],
+                                 [(logo.get('src'), logo.get('srcset')) for logo in logos], path)
                 self.assertTrue(any(attrs.get('class') == 'page-loading' for _, attrs in elements), path)
                 self.assertTrue(any('data-loading-recovery' in attrs for _, attrs in elements), path)
                 self.assertTrue(any(attrs.get('href') == '/latest' for _, attrs in elements), path)
@@ -95,8 +98,10 @@ class ProductionBuildTest(unittest.TestCase):
             # not an independently maintained drawing or an external SVG image URL.
             brand = (ROOT / "src/images/brand-logo.jpg").read_bytes()
             self.assertEqual(brand, (output / "assets/brand-logo.jpg").read_bytes())
-            self.assertEqual((ROOT.parent / "shared/social-mark.svg").read_bytes(),
-                             (output / "assets/social-mark.svg").read_bytes())
+            self.assertEqual((ROOT.parent / "shared/brand-original.jpg").read_bytes(), brand)
+            # Theme work must not silently replace both the source and the published logo.
+            self.assertEqual(hashlib.sha256(brand).hexdigest(),
+                             "2c029bbe4d1420de680ca50133aab65c40c5ba160a161793c1beb1221ae80433")
             icon = ET.fromstring((output / "assets/favicon.svg").read_text())
             embedded = icon.find('{http://www.w3.org/2000/svg}image').get('href')
             self.assertEqual(brand, base64.b64decode(embedded.split(',', 1)[1]))

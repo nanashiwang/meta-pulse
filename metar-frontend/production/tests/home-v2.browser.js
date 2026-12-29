@@ -30,7 +30,6 @@ async function fixture(browser, {width = 375, height = 667, english = false, dar
       if (fullShell && url.pathname === '/metar-assets/pulse-core.css') return route.fulfill({path:file('pulse-core.css')});
       if (fullShell && url.pathname === '/metar-assets/pulse-gift-hero.webp') return route.fulfill({path:file('images/pulse-gift-hero.webp')});
       if (url.pathname === '/metar-assets/brand-logo.jpg') return route.fulfill({path:file('images/brand-logo.jpg')});
-      if (url.pathname === '/metar-assets/social-mark.svg') return route.fulfill({path:file('../../shared/social-mark.svg')});
       if (url.pathname === '/uploads/post/example.png') return route.fulfill({contentType:'image/png',
         body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')});
     }

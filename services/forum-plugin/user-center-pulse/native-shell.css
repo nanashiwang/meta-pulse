@@ -52,7 +52,7 @@ html.metar-native[data-theme="dark"] { --bs-body-color-rgb: 243, 246, 255; color
   height: 36px;
   flex-shrink: 0;
   border-radius: 6px;
-  background: transparent var(--metar-brand-image) center / contain no-repeat;
+  background: #fff var(--metar-brand-image) center / contain no-repeat;
   mask: none;
 }
 .metar-native #header .navbar-brand::after { content: 'metar'; font-size: 23px; font-weight: 700; letter-spacing: -1px; }
@@ -319,11 +319,6 @@ html:lang(en).metar-native .metar-primary-nav>a[href="/pulse"]::before{content:'
   flex: none;
   gap: 6px;
   margin: 0 20px 0 0 !important;
-}
-#header .metar-social-nav .navbar-brand::after {
-  font: 850 26px/1 'Segoe UI', sans-serif;
-  letter-spacing: -1.6px;
-  transform: rotate(-2deg);
 }
 #header .metar-social-nav .metar-primary-nav {
   gap: clamp(14px, 1.4vw, 20px);

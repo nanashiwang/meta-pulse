@@ -1,7 +1,7 @@
 name: metar_community
 description: METAR 移动社区 • 帖子、讨论与创作
 publish_to: none
-version: 1.1.1+7
+version: 1.1.1+8
 
 environment:
   sdk: '>=3.13.0 <4.0.0'

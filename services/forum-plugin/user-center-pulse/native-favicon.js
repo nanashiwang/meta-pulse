@@ -1,6 +1,6 @@
 // The content revision bypasses browser favicon caches retained for /favicon.ico.
 // Keep the revision aligned with production/src/favicon.ico (checked in tests).
-export const METAR_FAVICON = '/metar-assets/favicon.ico?v=b0618ef7819d';
+export const METAR_FAVICON = '/metar-assets/favicon.ico?v=92ba9f9d8e35';
 
 export function isDefaultFavicon(value, origin) {
   if (!value) return false;

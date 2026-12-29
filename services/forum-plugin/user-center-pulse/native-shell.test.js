@@ -104,7 +104,8 @@ test('native shell keeps controls, author order and editor state at both breakpo
           authorFirst: rect('.border-bottom').top < rect('h1').top,
           commentFirst: rect('.comment-item .small').top < rect('.comment-item .d-block').top,
           button: style('.btn-primary').backgroundColor === style('.nav-item a').backgroundColor && style('.btn-primary').color === 'rgb(255, 255, 255)',
-          transparent: getComputedStyle(document.querySelector('.navbar-brand'), '::before').backgroundColor === 'rgba(0, 0, 0, 0)',
+          brand: getComputedStyle(document.querySelector('.navbar-brand'), '::before').backgroundImage ===
+            `url("${location.origin}/metar-assets/brand-logo.jpg")`,
         };
       });
       for (const [key, ok] of Object.entries(checks)) assert.ok(ok, `${key}: ${width} ${theme}`);

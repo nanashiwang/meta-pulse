@@ -1007,8 +1007,6 @@ body {font-family:var(--metar-font)}
 :root .btn.primary, :root .btn.lime {background:var(--metar-button);color:var(--metar-on-button);border-color:transparent}
 .btn.primary:hover:not(:disabled), .btn.lime:hover:not(:disabled) {filter:brightness(.93)}
 .topbar .brand {width:auto;gap:5px;color:var(--text);margin-right:6px}
-.topbar .brand-word {font:900 28px/1 Arial,sans-serif;letter-spacing:-1.7px}
-.topbar .brand .brand-logo {border-radius:0}
 .topbar .searchbox input {background:var(--soft);border:1px solid transparent;border-radius:20px;height:36px;font-size:13px}
 .topbar .searchbox input:focus {border-color:var(--metar-primary);box-shadow:0 0 0 3px var(--tint);background:var(--surface)}
 .topbar .searchbox kbd {top:7px;background:var(--surface);border-radius:6px}
@@ -1079,7 +1077,7 @@ body {font-family:var(--metar-font)}
 }
 .client-copy {padding:clamp(30px,4vw,60px) 0 clamp(30px,4vw,60px) clamp(30px,5vw,72px)}
 .client-label,.client-web {display:inline-flex;align-items:center;gap:8px;color:var(--metar-primary);font-size:14px;font-weight:650}
-.client-label .brand-logo {width:34px;height:34px}
+.client-label .brand-logo {width:34px;height:34px;border-radius:6px}
 .client-copy h1 {margin:20px 0 10px;line-height:1.18;font-size:clamp(34px,4vw,54px);letter-spacing:-.035em;color:inherit}
 .client-page p,.client-qr figcaption,.client-version {color:var(--metar-muted);line-height:1.7;margin:0;font-size:14px}
 .client-copy>p:first-of-type {font-size:16px}
