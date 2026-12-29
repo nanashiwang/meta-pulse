@@ -73,6 +73,9 @@ test('native shell keeps controls, author order and editor state at both breakpo
   });
   await page.goto('https://native.invalid/');
   await page.waitForSelector('.metar-social-nav');
+  const download = page.locator('.metar-header-tools a[href="/download"]');
+  assert.equal(await download.count(), 1);
+  assert.match(await download.textContent(), /^(客户端下载|Get the app)$/);
   await page.locator('#metar-answer-editor textarea').fill('Unsaved');
   const widths = [320, 360, 390, 768, 1280, 1400, 1440];
   for (const width of widths) {

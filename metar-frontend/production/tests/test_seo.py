@@ -56,6 +56,8 @@ class SearchAssetsTest(unittest.TestCase):
         expected = re.findall(r"link\('(/[^']*)'", topbar) + ['/tools'] + re.findall(r"path: '(/[^']*)'", tools)
         self.assertEqual(sorted(set(expected)), sorted(set(re.findall(r'href="(/[^"]*)"', initial))))
         self.assertIn('class="topnav-menu"', initial)
+        self.assertIn('href="/download" class="client-entry"', shell)
+        self.assertIn('href="/download" data-router class="client-entry"', app)
 
     def test_render_resources_are_crawlable_but_private_apis_are_not(self):
         rules = []

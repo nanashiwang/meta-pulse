@@ -2,6 +2,21 @@
 'use strict';
 (() => {
   const EN = Object.freeze({
+    "客户端下载": "Get the app", "元衡社区 App": "METAR Community",
+    "用论坛账号登录，在手机上接着看帖、聊聊和签到。": "Sign in with your forum account to read, chat and check in on your phone.",
+    "下载 Android 版": "Download for Android", "内测版": "Beta", "待开发中": "In development",
+    "安卓手机扫码打开下载页": "Scan to open this page on Android",
+    "下载页二维码": "QR code for this page", "应用首页示例": "Example app home screen",
+    "下载说明与文件校验": "Download details and verification",
+    "适用于 Android 8.0 及以上的 ARM64 设备。安装包由 GitHub 托管，若内置浏览器无法下载，请用系统浏览器打开本页。": "For ARM64 devices running Android 8.0 or later. The APK is hosted on GitHub. If the download fails in an in-app browser, open this page in your system browser.",
+    "iOS 版将在真机安装验证通过后开放。现在可以继续使用手机网页版。": "The iOS app will be available after installation is verified on an iPhone. For now, use the mobile website.",
+    "继续使用网页版": "Continue on the web",
+    "回到原帖，接着聊": "Pick up the conversation",
+    "从「相关聊天」找到围绕这篇帖子的讨论。": "Open Related chats to catch up on a thread’s discussion.",
+    "分开看消息": "Know who replied",
+    "会话和通知分开显示，评论、回答都有去处。": "Chats and notifications are separate, so replies are easier to find.",
+    "签到与 Pulse": "Check-in and Pulse",
+    "在「我的」首屏签到、查券和查看抽奖记录。": "Check in, view tickets and see your draw history from your profile.",
     "暂时无法读取关注列表": "Following list temporarily unavailable",
     "创作者主页": "Creator profile", "专栏阅读": "Column",
     "待解决求助": "Open help requests",

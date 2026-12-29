@@ -14,6 +14,7 @@ from seo import build_seo
 
 ROOT = Path(__file__).resolve().parent
 PROTOTYPE_ROOT = ROOT.parent
+DOWNLOAD_IMAGES = ('community-download-qr.png', 'community-android.webp')
 BANNED_PRODUCTION_MARKERS = (
     "metar-prototype",
     "SEED_POSTS",
@@ -55,6 +56,10 @@ def load_config(path: Path) -> dict:
 def verify_build(output: Path) -> None:
     """Verify the public files from disk, including scripts loaded after navigation."""
     assets = output / "assets"
+    for name in DOWNLOAD_IMAGES:
+        image = assets / name
+        if not image.is_file() or image.read_bytes() != (ROOT / 'src/images' / name).read_bytes():
+            raise ValueError('missing or stale download image')
     script = (assets / "app.js").read_bytes()
     manifest = re.search(rb"const assetVersions = (\{[^;]+\});", script)
     if manifest is None:
@@ -200,6 +205,8 @@ def build(output: Path, config_path: Path, verify: bool = False) -> None:
     shutil.copyfile(ROOT / "src/pulse-core.css", assets / "pulse-core.css")
     shutil.copyfile(ROOT / "src/images/pulse-gift-hero.webp", assets / "pulse-gift-hero.webp")
     (assets / "favicon.svg").write_text(sources["favicon"], encoding="utf-8")
+    for name in DOWNLOAD_IMAGES:
+        shutil.copyfile(ROOT / 'src/images' / name, assets / name)
     (assets / "brand-logo.jpg").write_bytes(brand)
     shutil.copyfile(PROTOTYPE_ROOT / "shared/social-mark.svg", assets / "social-mark.svg")
     shutil.copyfile(ROOT / "src/favicon.ico", assets / "favicon.ico")

@@ -77,7 +77,7 @@ class ProductionBuildTest(unittest.TestCase):
             info = json.loads((output / "BUILD_INFO.json").read_text(encoding="utf-8"))
             self.assertEqual("production", info["kind"])
             self.assertFalse(info["mockData"])
-            combined = "\n".join(path.read_text(encoding="utf-8") for path in output.rglob("*") if path.is_file() and path.suffix not in (".webp", ".ico", ".jpg"))
+            combined = "\n".join(path.read_text(encoding="utf-8") for path in output.rglob("*") if path.is_file() and path.suffix not in (".webp", ".ico", ".jpg", ".png"))
             for marker in ("SEED_POSTS", "CANDIDATES", "演示身份", "未发送到线上", "X-Pulse-Signature", "New-Api-User"):
                 self.assertNotIn(marker, combined)
             self.assertIn("/answer/api/v1", (output / "runtime-config.js").read_text(encoding="utf-8"))
@@ -85,6 +85,8 @@ class ProductionBuildTest(unittest.TestCase):
             self.assertIn("/metar-assets/favicon.svg", (output / "index.html").read_text(encoding="utf-8"))
             self.assertTrue((output / "assets/favicon.svg").is_file())
             self.assertTrue((output / "assets/lobby.js").is_file())
+            for name in ('community-download-qr.png', 'community-android.webp'):
+                self.assertEqual((ROOT / 'src/images' / name).read_bytes(), (output / 'assets' / name).read_bytes())
             app = (output / "assets/app.js").read_text(encoding="utf-8")
             self.assertNotIn("__LOBBY_VERSION__", app)
             self.assertIn(".lobby-panel", (output / "assets/app.css").read_text(encoding="utf-8"))
@@ -147,7 +149,8 @@ class ProductionBuildTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             site = Path(tmp) / 'site'
             subprocess.run([sys.executable, str(ROOT / 'build.py'), '--output', str(site), '--verify'], check=True)
-            for name in ('index.html', 'seo/knowledge.html', 'shell.html', 'assets/creators.js', 'assets/knowledge-v2.css'):
+            for name in ('index.html', 'seo/knowledge.html', 'shell.html', 'assets/creators.js', 'assets/knowledge-v2.css',
+                         'assets/community-download-qr.png', 'assets/community-android.webp'):
                 with self.subTest(file=name):
                     target = site / name
                     original = target.read_bytes()

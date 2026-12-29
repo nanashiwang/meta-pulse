@@ -146,6 +146,8 @@
   let extrasUpdatedAt = 0;
 
   const ICONS = {
+    download: '<path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
+    phone: '<rect x="5.5" y="2" width="13" height="20" rx="3"/><path d="M10.5 18.5h3"/>',
     more: '<g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></g>',
     home: '<path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/>',
     trophy:'<path d="M8 3h8v6a4 4 0 0 1-8 0V3Zm0 2H4v2a4 4 0 0 0 4 4m8-6h4v2a4 4 0 0 1-4 4m-4 2v5m-4 3h8m-6-3h4l2 3H8Z"/>',
@@ -315,6 +317,7 @@
   function currentTitle() {
     if(isGiftPage())return t('限时赠礼');
     const path = route().path;
+    if (path === '/download') return t('客户端下载');
     if (creatorRoute(path,route().query)) {
       const {query} = route();
       if (query.has('creator')) return t('创作者主页');
@@ -590,6 +593,7 @@
     const more = `<details class="account-menu header-more">
       <summary class="icon-btn" aria-label="${t('更多')}" title="${t('更多')}">${I('more')}</summary>
       <div class="account-menu-panel">
+        ${link('/download', I('download') + t('客户端下载'), 'account-menu-link')}
         ${memberLinks}
         <div class="header-preferences">${languageControl()}<button type="button" class="icon-btn theme-btn" data-action="theme" aria-label="${dark ? t('切换到浅色主题') : t('切换到深色主题')}">${I(dark ? 'sun' : 'moon')}</button></div>
       </div>
@@ -605,7 +609,10 @@
       ${link('/latest', LOGO + `<span class="brand-word" aria-hidden="true">${esc(config.siteName.toLowerCase())}</span>`, 'brand')}
       <nav class="topnav" aria-label="${t("主导航")}">${link('/latest', t("社区"), active('/latest') || active('/question') || active('/topic') || active('/topics') ? 'active' : '')}${link('/knowledge', t('发现'), active('/knowledge') ? 'active' : '')}${link('/marketplace', t('集市'), active('/marketplace') ? 'active' : '')}${link('/models', t('模型榜'), active('/models') || active('/model') ? 'active' : '')}${link('/pulse', 'Pulse', active('/pulse') ? 'active' : '')}<a class="gift-nav" data-gift-nav data-router href="/events?view=gift" hidden><span></span><time></time></a>${toolsMenu(active('/tools'))}</nav>
       <form class="searchbox" data-form="search" role="search"><button type="submit" class="search-submit" aria-label="${t("搜索社区")}">${I('search')}</button><input type="search" name="q" maxlength="60" aria-label="${t("搜索社区")}" placeholder="${t("搜索真实问题与回答…")}" value="${path === '/search' ? esc(route().query.get('q') || '') : ''}" autocomplete="off"><kbd>${/Mac|iPhone|iPad/.test(globalThis.navigator?.platform) ? '⌘ K' : 'Ctrl K'}</kbd></form>
-      <div class="header-actions">${messages}${more}${identity}</div>
+      <div class="header-actions">
+        <a href="/download" data-router class="client-entry" aria-label="${t('客户端下载')}" title="${t('客户端下载')}">${I('download')}<span>${t('客户端下载')}</span><b aria-hidden="true">App</b></a>
+        ${messages}${more}${identity}
+      </div>
     </header>`;
   }
 
@@ -638,7 +645,7 @@
     syncPersonalNavigation();
     window.MetarSidebar?.sync();
     const {path, query} = presentedRoute();
-    for (const node of document.querySelectorAll('.sidebar a[data-router], .personal-sidebar a[data-router], .mobile-bottom a[data-router], .account-menu a[data-router], .topnav a[data-router]')) {
+    for (const node of document.querySelectorAll('.sidebar a[data-router], .personal-sidebar a[data-router], .mobile-bottom a[data-router], .account-menu a[data-router], .topnav a[data-router], .client-entry[data-router]')) {
       const href = node.getAttribute('href');
       const active = node.dataset.taxonomyDirectory
         ? path === '/topics' && (query.get('view') === 'tags' ? 'tags' : 'categories') === node.dataset.taxonomyDirectory
@@ -1846,6 +1853,44 @@
     }
   }
 
+  function downloadPage() {
+    // Pin the reviewed Android beta, not the server's rolling release. The iOS
+    // status is intentionally not a link: an unsigned build is not installable.
+    const apk = 'https://github.com/nanashiwang/meta-pulse/releases/download/android-1.1.1-beta.7/METAR-Community-1.1.1-arm64.apk';
+    const digest = '1aa966751d17d48cb1f53a4923e6ff95d91cf23c6ad7be2cd9f18096a223e8c5';
+    return `<article class="client-page">
+      <section class="client-intro" aria-labelledby="client-heading">
+        <div class="client-copy">
+          <div class="client-label">${LOGO}<span>${t('客户端下载')}</span></div>
+          <h1 id="client-heading">${t('元衡社区 App')}</h1>
+          <p>${t('用论坛账号登录，在手机上接着看帖、聊聊和签到。')}</p>
+          <div class="client-options">
+            <div class="client-platforms">
+              <a class="client-android" href="${apk}" download rel="noopener noreferrer" referrerpolicy="no-referrer">
+                ${I('download')}<span>${t('下载 Android 版')}</span>
+              </a>
+              <div class="client-version">v1.1.1 ${t('内测版')} · Android 8+ · ARM64 · 20.2 MiB</div>
+              <button type="button" class="client-ios" disabled>${I('phone')} iOS <span>${t('待开发中')}</span></button>
+            </div>
+            <figure class="client-qr"><img src="${assetURL('community-download-qr.png')}" alt="${t('下载页二维码')}" width="148" height="148"><figcaption>${t('安卓手机扫码打开下载页')}</figcaption></figure>
+          </div>
+          <p class="client-availability">${t('iOS 版将在真机安装验证通过后开放。现在可以继续使用手机网页版。')}</p>
+          ${link('/latest', t('继续使用网页版') + I('arrow','sm'), 'client-web')}
+        </div>
+        <div class="client-showcase"><img src="${assetURL('community-android.webp')}" alt="${t('应用首页示例')}" width="585" height="1266"></div>
+      </section>
+      <ul class="client-features">
+        <li>${I('chat')}<h2>${t('回到原帖，接着聊')}</h2><p>${t('从「相关聊天」找到围绕这篇帖子的讨论。')}</p></li>
+        <li>${I('bell')}<h2>${t('分开看消息')}</h2><p>${t('会话和通知分开显示，评论、回答都有去处。')}</p></li>
+        <li>${I('pulse')}<h2>${t('签到与 Pulse')}</h2><p>${t('在「我的」首屏签到、查券和查看抽奖记录。')}</p></li>
+      </ul>
+      <details class="client-check"><summary>${t('下载说明与文件校验')}</summary>
+        <p>${t('适用于 Android 8.0 及以上的 ARM64 设备。安装包由 GitHub 托管，若内置浏览器无法下载，请用系统浏览器打开本页。')}</p>
+        <p>SHA-256: <code>${digest}</code></p>
+      </details>
+    </article>${footer()}`;
+  }
+
   function supportPage() {
     return `${pageTitle(t("帮助中心"))}<div class="prod-topic-grid"><section class="card prod-topic-card"><div><div class="topic-icon">${I('user')}</div><h3>${t("社区账号与内容")}</h3><p>${t("管理个人资料、登录方式和通知偏好。")}</p></div>${external('/users/settings/profile', t("打开账号设置 ") + I('arrow', 'sm'), 'textlink')}</section><section class="card prod-topic-card"><div><div class="topic-icon">${I('link')}</div><h3>${t("账号绑定纠错")}</h3><p>${t("绑定冲突、误绑核对不提供普通解绑；处理需要确认授权并保留审计。")}</p></div>${link('/settings/binding', t("查看绑定状态 ") + I('arrow', 'sm'), 'textlink')}</section><section class="card prod-topic-card"><div><div class="topic-icon">${I('pulse')}</div><h3>${t("Pulse 奖励状态")}</h3><p>${t("请保留非敏感 Reward Grant ID。不要提交密码、Cookie、API Key 或完整回调 URL。")}</p></div>${link('/pulse', t("查看权益入口 ") + I('arrow', 'sm'), 'textlink')}</section></div>${footer()}`;
   }
@@ -2022,6 +2067,7 @@
       if (!isCommunityAdministrator(currentUser)) return `<section class="card">${empty(t('需要管理员权限'), t('仅正常且已激活的社区管理员可管理 Pulse 配置。'), link('/latest', '← ' + t('返回社区'), 'page-back'), 'shield')}</section>${footer()}`;
       return `${pageTitle(t('Pulse 配置'))}${await adminView().then(view => view.page())}${footer()}`;
     }
+    if (path === '/download') return downloadPage();
     if (path === '/support') return supportPage();
     if (path === '/status') return statusPage();
     if (path === '/guidelines') return guidelinesPage();

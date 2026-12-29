@@ -30,17 +30,17 @@ function posts(first, count, kind = 'tutorial') {
 
 async function open(t, initial, { failHelp = false } = {}) {
   const page = await browser.newPage({ viewport: { width: 1240, height: 680 }, serviceWorkers: 'block' });
-  const errors = [], batches = [];
+  const errors = [], batches = [], externalHosts = [];
   let failNextHelp = failHelp;
   page.setDefaultTimeout(5000);
   page.on('pageerror', e => errors.push(e.message));
   t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
-    if (url.origin !== origin) return route.abort();
+    if (url.origin !== origin) { externalHosts.push(url.hostname); return route.abort(); }
     const { pathname, searchParams: q } = url;
     if (route.request().isNavigationRequest()) {
-      const entry = pathname === '/knowledge' ? 'seo/knowledge.html' : 'seo/latest.html';
+      const entry = pathname === '/download' ? 'shell.html' : pathname === '/knowledge' ? 'seo/knowledge.html' : 'seo/latest.html';
       if (pathname !== new URL(initial, origin).pathname) return route.abort();
       return route.fulfill({ path: path.join(dist, entry) });
     }
@@ -69,7 +69,7 @@ async function open(t, initial, { failHelp = false } = {}) {
   });
   await page.goto(origin + initial);
   await page.waitForSelector('#app[aria-busy="false"]');
-  return { page, batches };
+  return { page, batches, externalHosts };
 }
 
 // Wait for layout and ResizeObserver delivery, without calling app internals.
@@ -143,4 +143,27 @@ test('failed Help switch retains a working stream, preserves filters and support
   assert.equal(await rows.count(), 2);
   assert.equal(await page.locator('.discussion-tabs a.active').getAttribute('href'), '/latest?order=help');
   assert.equal(await retry.count(), 0);
+});
+
+test('download deep link works as a guest; no asset host request until Android is clicked', options, async t => {
+  const { page, externalHosts } = await open(t, '/download');
+  const android = page.locator('.client-android');
+  await android.waitFor();
+  assert.equal(await page.locator('.client-ios').isDisabled(), true);
+  await page.waitForFunction(() => [...document.querySelectorAll('.client-page img')].every(img => img.complete && img.naturalWidth));
+  assert.deepEqual(externalHosts, []);
+  const url = await android.getAttribute('href');
+  assert.equal(new URL(url).hostname, 'github.com');
+  const calls = [];
+  await page.route(url, async route => {
+    calls.push(route.request().method());
+    await route.fulfill({ status: 200, body: 'synthetic Android fixture', contentType: 'application/vnd.android.package-archive',
+      headers: { 'Content-Disposition': 'attachment; filename="METAR-Community-1.1.1-arm64.apk"' } });
+  });
+  await page.locator('.client-ios').evaluate(button => button.click());
+  assert.deepEqual(calls, []);
+  const [download] = await Promise.all([page.waitForEvent('download'), android.click()]);
+  assert.equal(download.suggestedFilename(), path.basename(url));
+  assert.deepEqual(calls, ['GET']);
+  assert.equal(new URL(page.url()).pathname, '/download');
 });

@@ -31,3 +31,5 @@ Status: implemented
 [Mac 上导出 iOS 内测包](../process/2026-12-29-ios-test-export.md)是后续独立步骤。离线流程测试不代表已在 Xcode 编译签名或已分发。
 
 1.1.1 新增[手机签到与 Pulse](2026-12-29-mobile-pulse.md)，在首页和「我的」复用本人权益，不引入额外登录。
+
+[客户端下载](2026-12-29-community-download.md)单独管理 Android 内测包和 iOS 的开放条件。

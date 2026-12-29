@@ -234,6 +234,18 @@ test('身份变化、私有页面不保留旧内容，恢复中的迟到响应�
   await new Promise(setImmediate);
 });
 
+test('public client page works during identity failures and does not accept alternate downloads', async () => {
+  const view = await shell({ failure: 'all' });
+  await view.navigate('/download?url=https%3A%2F%2Funtrusted.invalid&ios=1');
+  const page = view.nodes.view.innerHTML;
+  assertEnglish(view, '/download');
+  assert.match(page, /Download for Android/);
+  assert.match(page, /<button [^>]*class="client-ios" disabled>.*iOS.*In development/);
+  assert.doesNotMatch(page, /untrusted\.invalid|\.ipa\b|TestFlight|\.zip\b/i);
+  assert.equal((page.match(/\.apk"/g)||[]).length, 1);
+  assert.equal(view.document.title, 'Get the app · METAR');
+});
+
 test('所有英文页面与访客/已登录/绑定/失败状态不会遗留静态中文', async () => {
   for (const scenario of [
     {}, { user: { username: 'alice', display_name: 'Alice', mail_status: 1 } },

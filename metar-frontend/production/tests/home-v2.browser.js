@@ -24,6 +24,9 @@ async function fixture(browser, {width = 375, height = 667, english = false, dar
     const url = new URL(route.request().url());
     if (url.hostname === 'example.invalid') {
       if (route.request().isNavigationRequest()) return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><body>'});
+      if (['/metar-assets/community-android.webp','/metar-assets/community-download-qr.png'].includes(url.pathname)) {
+        return route.fulfill({path:file('images/'+path.basename(url.pathname))});
+      }
       if (fullShell && url.pathname === '/metar-assets/pulse-core.css') return route.fulfill({path:file('pulse-core.css')});
       if (fullShell && url.pathname === '/metar-assets/pulse-gift-hero.webp') return route.fulfill({path:file('images/pulse-gift-hero.webp')});
       if (url.pathname === '/metar-assets/brand-logo.jpg') return route.fulfill({path:file('images/brand-logo.jpg')});

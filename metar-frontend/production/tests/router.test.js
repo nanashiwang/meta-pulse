@@ -71,12 +71,12 @@ test('Nginx 深链接范围与浏览器一致，Answer 原生路径不被静态�
   const config = fs.readFileSync(path.resolve(__dirname, '../../..', 'deploy/nginx/meta-pulse.conf'), 'utf8');
   const pattern = config.match(/location ~ (\^\/\(\?:latest[^\n]+) \{/)[1];
   const gateway = new RegExp(pattern);
-  const shellPaths = ['/questions', '/me/drafts', '/events', '/admin/events', '/chat', '/admin/chat', '/', '/latest', '/topics', '/topic/support', '/question/42', '/search', '/knowledge', '/me', '/me/bookmarks', '/me/notifications', '/settings/binding', '/admin/pulse', '/pulse', '/login', '/register', '/forgot', '/publish', '/support', '/status', '/guidelines', '/tos', '/privacy'];
+  const shellPaths = ['/download', '/download/', '/questions', '/me/drafts', '/events', '/admin/events', '/chat', '/admin/chat', '/', '/latest', '/topics', '/topic/support', '/question/42', '/search', '/knowledge', '/me', '/me/bookmarks', '/me/notifications', '/settings/binding', '/admin/pulse', '/pulse', '/login', '/register', '/forgot', '/publish', '/support', '/status', '/guidelines', '/tos', '/privacy'];
   for (const route of shellPaths) {
     assert.equal(owns(route), true, route);
     assert.equal(route === '/' || gateway.test(route), true, route);
   }
-  for (const route of ['/questions/ask', '/questions/42', '/notifications', '/users/login', '/users/auth-landing', '/users/confirm-email', '/answer/api/v1/question/page', '/metar/api/pulse/actions', '/api/user-center/login/callback', '/blog/', '/sitemap.xml']) {
+  for (const route of ['/questions/ask', '/questions/42', '/notifications', '/users/login', '/users/auth-landing', '/users/confirm-email', '/answer/api/v1/question/page', '/metar/api/pulse/actions', '/api/user-center/login/callback', '/blog/', '/sitemap.xml', '/download/ios', '/download.apk']) {
     assert.equal(gateway.test(route), false, route);
     assert.equal(owns(route), false, route);
   }

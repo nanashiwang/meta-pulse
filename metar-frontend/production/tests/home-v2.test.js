@@ -71,6 +71,47 @@ chromiumTest('real templates: handset first paint, desktop rail, theme, bottom b
   });
 });
 
+chromiumTest('app download is public, the APK is explicit and iOS stays disabled across themes', async check=>{
+  for (const [width,guest,english,dark] of [[320,false,true,true],[375,true,false,false],[390,false,false,false],[768,false,true,true],[901,true,true,false],[1440,true,true,false],[1440,false,false,false]]) {
+    await check({width,height:width<400?750:920,fullShell:true,guest,english,dark},async page=>{
+      const label = english?'Get the app':'客户端下载';
+      const button = page.locator('.client-entry');
+      assert.equal(await button.getAttribute('aria-label'),label);
+      const clear = () => page.evaluate(()=>{
+        const actions = document.querySelector('.header-actions');
+        const targets = [actions.querySelector('.client-entry'),actions.querySelector('.header-more summary'),actions.querySelector('.account-avatar,.btn')];
+        return document.documentElement.scrollWidth===innerWidth && actions.scrollWidth<=actions.clientWidth+1 && targets.every(el=>{
+          const r=el.getBoundingClientRect();
+          return r.width>0 && r.height>0 && el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+        });
+      });
+      assert.ok(await clear(),`header on home at ${width}px`);
+      await button.click();
+      const screen=page.locator('.client-page');
+      await screen.waitFor();
+      assert.ok(await clear(),`header on download at ${width}px`);
+      assert.equal(new URL(page.url()).pathname,'/download');
+      assert.equal(await button.getAttribute('aria-current'),'page');
+      const android=screen.locator('a.client-android');
+      assert.equal(await android.getAttribute('href'),'https://github.com/nanashiwang/meta-pulse/releases/download/android-1.1.1-beta.7/METAR-Community-1.1.1-arm64.apk');
+      assert.equal(await android.getAttribute('referrerpolicy'),'no-referrer');
+      assert.ok(await screen.getByRole('button',{name:english?'iOS In development':'iOS 待开发中'}).isDisabled());
+      assert.equal(await screen.locator('a[href^="https:"]').count(),1);
+      assert.equal(await screen.locator('.client-qr').isVisible(),width>720);
+      await screen.locator('summary').click();
+      assert.equal(await screen.locator('code').textContent(),'1aa966751d17d48cb1f53a4923e6ff95d91cf23c6ad7be2cd9f18096a223e8c5');
+      assert.ok(await clear());
+      await page.goBack();await page.locator('.home-lobby-row').waitFor();
+      await page.locator('details.header-more summary').click();
+      await page.locator('.header-more').getByRole('link',{name:label}).click();
+      await screen.waitFor();
+      await screen.locator('.client-web').click();
+      await page.locator('.home-lobby-row').waitFor();
+      assert.equal(await page.evaluate(()=>window.writes),0);
+    });
+  }
+});
+
 chromiumTest('mobile shortcuts open check-in and Pulse without submitting or bypassing sign-in',async check=>{
   for (const width of [320,360,375,390]) for (const guest of [false,true]) {
     const english = width<=360, bound = !guest && !english;
