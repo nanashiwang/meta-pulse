@@ -10,6 +10,9 @@ import (
 )
 
 type Candidate struct {
+	Locked          bool             `json:"locked,omitempty"`
+	AdditionOutcome string           `json:"addition_outcome,omitempty"`
+	NeedsReview     bool             `json:"needs_review,omitempty"`
 	PaidAt          int64            `json:"paid_at,omitempty"`
 	PaidBy          string           `json:"paid_by,omitempty"`
 	PaymentNote     string           `json:"payment_note,omitempty"`
@@ -70,10 +73,14 @@ func sourceWeeks(ctx context.Context, tx *sql.Tx, p Period, user string) ([]Sour
 	}
 	return out, rows.Err()
 }
-func contentEligible(ctx context.Context, tx *sql.Tx, c *Candidate, kind string) error {
+func contentEligible(ctx context.Context, tx *sql.Tx, c *Candidate, kind string, lock bool) error {
+	suffix := ""
+	if lock {
+		suffix = " FOR SHARE"
+	}
 	var status, show int
 	var owner, body string
-	err := tx.QueryRowContext(ctx, "SELECT title,user_id,status,`show`,COALESCE(original_text,'') FROM question WHERE id=?", c.QuestionID).Scan(&c.Title, &owner, &status, &show, &body)
+	err := tx.QueryRowContext(ctx, "SELECT title,user_id,status,`show`,COALESCE(original_text,'') FROM question WHERE id=?"+suffix, c.QuestionID).Scan(&c.Title, &owner, &status, &show, &body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -91,7 +98,7 @@ func contentEligible(ctx context.Context, tx *sql.Tx, c *Candidate, kind string)
 	} else {
 		var answerOwner, qid, acceptedID, answerBody string
 		var answerStatus, accepted int
-		err = tx.QueryRowContext(ctx, "SELECT user_id,question_id,status,adopted,COALESCE(original_text,'') FROM answer WHERE id=?", c.AnswerID).Scan(&answerOwner, &qid, &answerStatus, &accepted, &answerBody)
+		err = tx.QueryRowContext(ctx, "SELECT user_id,question_id,status,adopted,COALESCE(original_text,'') FROM answer WHERE id=?"+suffix, c.AnswerID).Scan(&answerOwner, &qid, &answerStatus, &accepted, &answerBody)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -115,8 +122,11 @@ func contentEligible(ctx context.Context, tx *sql.Tx, c *Candidate, kind string)
 	return tx.QueryRowContext(ctx, "SELECT COALESCE(NULLIF(display_name,''),username) FROM user WHERE id=?", c.UserID).Scan(&c.Name)
 }
 func eligible(ctx context.Context, tx *sql.Tx, p Period, c *Candidate) error {
+	return checkEvidence(ctx, tx, p, c, false)
+}
+func checkEvidence(ctx context.Context, tx *sql.Tx, p Period, c *Candidate, lock bool) error {
 	if p.Type == "week" {
-		return contentEligible(ctx, tx, c, p.Kind)
+		return contentEligible(ctx, tx, c, p.Kind, lock)
 	}
 	sources, err := sourceWeeks(ctx, tx, p, c.UserID)
 	if err != nil {
@@ -128,7 +138,7 @@ func eligible(ctx context.Context, tx *sql.Tx, p Period, c *Candidate) error {
 		copy := *c
 		copy.QuestionID = source.QuestionID
 		copy.AnswerID = source.AnswerID
-		if err = contentEligible(ctx, tx, &copy, p.Kind); err == nil {
+		if err = contentEligible(ctx, tx, &copy, p.Kind, lock); err == nil {
 			c.Sources = append(c.Sources, source)
 			c.ContentHash += source.Week + ":" + copy.ContentHash + ";"
 			if len(c.Sources) == 1 {
@@ -206,25 +216,16 @@ func (s *Store) syncCandidates(ctx context.Context, tx *sql.Tx, p Period, now ti
 	return nil
 }
 
-// Only a weekly post can give its nominators a share of the award. Check the
-// persisted nomination, not a client-supplied list or the reviewer's role at nomination.
-func independentReviewer(ctx context.Context, tx *sql.Tx, actor string, p Period, c Candidate) error {
-	if c.UserID == actor {
-		return ErrForbidden
+// Post authors and nominators may judge and publish their own posts. This
+// exception does not authorize self-review of an answer or self-payment.
+func canReview(actor string, p Period, c Candidate) error {
+	if p.Kind == "response" && c.UserID == actor {
+		return ErrSelfResponse
 	}
-	if p.Type != "week" || p.Kind != "post" {
-		return nil
-	}
-	var one int
-	err := tx.QueryRowContext(ctx, "SELECT 1 FROM metar_award_nomination WHERE question_id=? AND user_id=? LIMIT 1 FOR SHARE", c.QuestionID, actor).Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return ErrForbidden
+	return nil
 }
+
+var errUnchanged = errors.New("unchanged review")
 
 func (s *Store) review(ctx context.Context, tx *sql.Tx, actor string, c Command, now time.Time) error {
 	at, _ := c.Period.ReviewAt()
@@ -234,6 +235,11 @@ func (s *Store) review(ctx context.Context, tx *sql.Tx, actor string, c Command,
 	items, err := candidates(ctx, tx, c.Period)
 	if err != nil {
 		return err
+	}
+	if c.Addition {
+		if err := overlayAdditions(ctx, tx, c.Period, items, true); err != nil {
+			return err
+		}
 	}
 	var chosen *Candidate
 	count := 0
@@ -248,28 +254,43 @@ func (s *Store) review(ctx context.Context, tx *sql.Tx, actor string, c Command,
 	if chosen == nil {
 		return ErrNotFound
 	}
-	if err = independentReviewer(ctx, tx, actor, c.Period, *chosen); err != nil {
+	if chosen.Locked {
+		return ErrOriginalDecision
+	}
+	if err = canReview(actor, c.Period, *chosen); err != nil {
 		return err
 	}
 	state := "rejected"
 	if c.Op == "select" {
 		state = "selected"
-		if err = eligible(ctx, tx, c.Period, chosen); err != nil {
+		if c.Addition {
+			if err := additionNominated(ctx, tx, *chosen); err != nil {
+				return err
+			}
+		}
+		if err = checkEvidence(ctx, tx, c.Period, chosen, true); err != nil {
 			return err
+		}
+		for _, item := range items {
+			if item.SubjectID != chosen.SubjectID && item.UserID == chosen.UserID && item.Status == "selected" {
+				return ErrDuplicateAuthor
+			}
 		}
 		if chosen.Status != "selected" && count >= c.Period.Limit() {
 			return ErrQuota
 		}
-		for _, item := range items {
-			if item.SubjectID != chosen.SubjectID && item.UserID == chosen.UserID && item.Status == "selected" {
-				return ErrConflict
-			}
-		}
+	}
+	if chosen.Status == state && chosen.Reason == c.Reason && chosen.CriterionOne == c.CriterionOne && chosen.CriterionTwo == c.CriterionTwo && chosen.ContentHash == chosen.ReviewHash {
+		return errUnchanged
+	}
+	if c.Addition {
+		return saveAddition(ctx, tx, c, state, chosen.ContentHash)
 	}
 	_, err = tx.ExecContext(ctx, "UPDATE metar_award_candidate SET status=?,reason=?,criterion_one=?,criterion_two=?,review_hash=? WHERE period_type=? AND period_key=? AND kind=? AND subject_id=?", state, c.Reason, c.CriterionOne, c.CriterionTwo, chosen.ContentHash, c.Period.Type, c.Period.Key, c.Period.Kind, c.SubjectID)
 	return err
 }
-func (s *Store) publish(ctx context.Context, tx *sql.Tx, actor string, p Period, now time.Time) error {
+func (s *Store) publish(ctx context.Context, tx *sql.Tx, actor string, cmd Command, now time.Time) error {
+	p := cmd.Period
 	at, _ := p.ReviewAt()
 	if now.Before(at) {
 		return ErrNotReady
@@ -277,32 +298,26 @@ func (s *Store) publish(ctx context.Context, tx *sql.Tx, actor string, p Period,
 	if err := s.syncCandidates(ctx, tx, p, now); err != nil {
 		return err
 	}
-	items, err := candidates(ctx, tx, p)
+	board, err := reviewBoard(ctx, tx, actor, p, cmd.Version, false, true, cmd.Addition)
 	if err != nil {
 		return err
 	}
-	count := 0
-	seen := map[string]bool{}
-	for _, c := range items {
-		if c.Status != "selected" {
+	if err = board.check(p, actor, cmd.Preview); err != nil {
+		return err
+	}
+	if cmd.Addition {
+		if err = verifyOriginals(ctx, tx, p, board.Rows); err != nil {
+			return err
+		}
+	}
+	for _, c := range board.Rows {
+		if c.Locked || c.Status != "selected" {
 			continue
 		}
-		count++
-		if count > p.Limit() || seen[c.UserID] {
-			return ErrQuota
-		}
-		seen[c.UserID] = true
-		if err = independentReviewer(ctx, tx, actor, p, c); err != nil {
-			return err
-		}
-		if !c.CriterionOne || !c.CriterionTwo || c.Reason == "" {
-			return ErrInvalid
-		}
-		if err = eligible(ctx, tx, p, &c); err != nil {
-			return err
-		}
-		if c.ReviewHash != c.ContentHash {
-			return ErrConflict
+		if cmd.Addition {
+			if err := additionNominated(ctx, tx, c); err != nil {
+				return err
+			}
 		}
 		_, err = tx.ExecContext(ctx, "INSERT INTO metar_award_winner(period_type,period_key,kind,user_id,subject_id,question_id,answer_id,month_key,reason,amount,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)", p.Type, p.Key, p.Kind, c.UserID, c.SubjectID, c.QuestionID, c.AnswerID, p.Key[:7], c.Reason, p.Amount(), now.Unix())
 		if err != nil {
@@ -311,6 +326,10 @@ func (s *Store) publish(ctx context.Context, tx *sql.Tx, actor string, p Period,
 		if err = freezeRecommendationRewards(ctx, tx, p, c); err != nil {
 			return err
 		}
+	}
+	if cmd.Addition {
+		_, err = tx.ExecContext(ctx, "UPDATE metar_award_addition SET confirmed_at=? WHERE period_key=? AND confirmed_at=0", now.Unix(), p.Key)
+		return err
 	}
 	_, err = tx.ExecContext(ctx, "UPDATE metar_award_period SET status='published',published_at=? WHERE period_type=? AND period_key=? AND kind=?", now.Unix(), p.Type, p.Key, p.Kind)
 	return err
@@ -349,10 +368,10 @@ func (s *Store) reconfirm(ctx context.Context, tx *sql.Tx, actor string, cmd Com
 	if err != nil {
 		return err
 	}
-	if c.UserID == actor {
-		return ErrForbidden
+	if err = canReview(actor, p, c); err != nil {
+		return err
 	}
-	if err = eligible(ctx, tx, p, &c); err != nil {
+	if err = checkEvidence(ctx, tx, p, &c, true); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, "UPDATE metar_award_winner SET status='awarded',reason=?,question_id=?,answer_id=? WHERE period_type='month' AND period_key=? AND kind=? AND user_id=?", cmd.Reason, c.QuestionID, c.AnswerID, p.Key, p.Kind, c.UserID)

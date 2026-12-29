@@ -28,17 +28,16 @@ test('future review period explains and disables decisions without issuing a req
  assert.equal(posts,0);assert.match(ui.feedback.textContent,/尚未到审核时间/);
 });
 
-test('reject requires only a reason, saves once and updates the candidate with visible feedback',async()=>{
+test('reject needs no reason, saves once and updates the candidate with visible feedback',async()=>{
  const h=setup(),ui=candidateControls(),posts=[];
  const view=new h.api.View({}, {request:async(path,opts)=>{
    if(opts){posts.push(JSON.parse(opts.body));return {version:2};}
    return posts.length?{...data,version:2,items:[{...data.items[0],status:'rejected',reason:posts[0].reason}]}:data;
  }});
  await view.page('/admin/awards',{id:'3'},new URLSearchParams('key=2026-11-09'));view.mount(ui.viewRoot);
- await ui.button.onclick();assert.equal(ui.reason.focused,true);assert.match(ui.feedback.textContent,/填写审核理由/);assert.equal(posts.length,0);
- ui.reason.value='  未达到本期标准  ';ui.button.dataset.award='select';await ui.button.onclick();assert.equal(posts.length,0);assert.equal(ui.criteria[0].focused,true);assert.match(ui.feedback.textContent,/两项审核条件/);
+ ui.button.dataset.award='select';await ui.button.onclick();assert.equal(posts.length,0);assert.equal(ui.criteria[0].focused,true);assert.match(ui.feedback.textContent,/至少勾选一项/);
  ui.button.dataset.award='reject';await ui.button.onclick();
- assert.deepEqual(posts,[{op:'reject',period:{type:'week',key:'2026-11-09',kind:'post'},version:1,subject_id:'100',reason:'未达到本期标准',criterion_one:false,criterion_two:false}]);
+ assert.deepEqual(posts,[{op:'reject',period:{type:'week',key:'2026-11-09',kind:'post'},version:1,subject_id:'100',reason:'',criterion_one:false,criterion_two:false}]);
  assert.equal(view.data.items[0].status,'rejected');assert.match(ui.viewRoot.innerHTML,/class="badge">未入选/);assert.equal(ui.feedback.textContent,'已保存为不入选。');
  assert.equal(h.memory.size,0);
 });
@@ -156,4 +155,184 @@ test('admin without a date opens the server suggested period and preserves expli
  assert.match(requests[1],/key=2026-11-02/);
  assert.equal(view.period.key,'2026-11-02');
  assert.doesNotMatch(exact,/已自动打开推荐期次/);
+});
+
+for (const criterion of ["one", "two"]) {
+  test(`admin may select their own or recommended post with only ${criterion} and no reason`, async () => {
+    const h = setup(),
+      ui = candidateControls(),
+      posts = [];
+    const item = {
+      ...data.items[0],
+      reason: "",
+      user_id: criterion === "one" ? "3" : "1",
+      recommendations: [{ user_id: "3", name: "推荐者" }],
+    };
+    const client = {
+      request: async (path, opts) => {
+        if (opts) {
+          posts.push(JSON.parse(opts.body));
+          return { version: 2 };
+        }
+        const work = posts.length
+          ? { ...item, status: "selected", criterion_one: criterion === "one", criterion_two: criterion === "two" }
+          : item;
+        return {
+          ...data,
+          items: [work],
+          limit: 10,
+          version: 1 + posts.length,
+          review: {
+            rows: [work],
+            reviewer_id: "3",
+            selected: posts.length,
+            rejected: 0,
+            pending: 1 - posts.length,
+            authors: 1,
+          },
+        };
+      },
+    };
+    const view = new h.api.View({}, client),
+      html = await view.page("/admin/awards", { id: "3" }, new URLSearchParams("key=2026-11-09"));
+    assert.match(html, /可以审核和公布/);
+    assert.match(html, /选填/);
+    view.mount(ui.viewRoot);
+    ui.button.dataset.award = "select";
+    ui.criteria[criterion === "one" ? 0 : 1].checked = true;
+    await ui.button.onclick();
+    await ui.button.onclick();
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].reason, "");
+    assert.equal(posts[0].criterion_one, criterion === "one");
+    assert.equal(posts[0].criterion_two, criterion === "two");
+    assert.match(ui.viewRoot.innerHTML, /已入选/);
+    assert.match(ui.viewRoot.innerHTML, /data-award="select" disabled/);
+  });
+}
+
+test("draft stays on its own subject and period across refresh, and prevents publication", async () => {
+  const h = setup(),
+    ui = candidateControls("未保存的修改 <img src=x>"),
+    other = { ...data.items[0], subject_id: "101", reason: "", user_id: "2" };
+  const view = new h.api.View({}, { request: async () => ({ ...data, items: [...data.items, other] }) });
+  const render = async (id, key) => view.page("/admin/awards", { id }, new URLSearchParams({ key }));
+  await render("3", "2026-11-09");
+  view.mount(ui.viewRoot);
+  ui.criteria[1].checked = true;
+  view.markDraft(ui.row);
+  assert.equal(view.drafts.size, 1);
+  assert.equal(view.drafts.get("100").criterion_two, true);
+  assert.doesNotMatch(await render("4", "2026-11-09"), /未保存的修改/);
+  assert.doesNotMatch(await render("3", "2026-11-16"), /未保存的修改/);
+  assert.match(await render("3", "2026-11-09"), /未保存的修改 &lt;img src=x&gt;/);
+  assert.equal(view.drafts.has("101"), false);
+  await assert.rejects(view.action({ dataset: { award: "publish" } }), /draft_pending/);
+  view.busy = true;
+  await assert.rejects(view.action(ui.button), /working/);
+});
+
+test("same-author notice names the selected work across pages; no blind publish", async () => {
+  const h = setup(),
+    ui = candidateControls(),
+    work = { ...data.items[0], subject_id: "126", status: "selected", title: "原入选 <标题>" };
+  const rows = Array.from({ length: 20 }, (_, i) => ({ ...data.items[0], subject_id: String(100 + i) })).concat(work);
+  const v = new h.api.View(
+    {},
+    {
+      request: async () => ({
+        ...data,
+        review: { rows, selected: 1, authors: 1, rejected: 0, pending: 20 },
+        limit: 10,
+        more: true,
+      }),
+    }
+  );
+  const html = await v.page("/admin/awards", { id: "3" }, new URLSearchParams("key=2026-11-09"));
+  assert.match(html, /同作者已有入选：原入选 &lt;标题&gt;/);
+  assert.match(html, /focus=126&amp;filter=all&amp;page=2/);
+  assert.match(html, /data-award="select" disabled/);
+  assert.doesNotMatch(html, /data-award="publish"/);
+  await assert.rejects(v.action({ dataset: { award: "publish" } }), /preview_changed/);
+  ui.button.dataset.award = "select";
+  ui.criteria[0].checked = true;
+  await assert.rejects(v.action(ui.button), /author_already_selected/);
+});
+
+test("originals stay locked in a separate weekly supplement, legacy history stays visible", async () => {
+  const h = setup(),
+    original = { ...data.items[0], locked: true, status: "selected", criterion_one: true },
+    omitted = { ...data.items[0], subject_id: "101", reason: "", user_id: "2" };
+  const rows = [original, omitted],
+    requests = [];
+  const v = new h.api.View(
+    {},
+    {
+      request: async (path) => {
+        requests.push(path);
+        const supplement = path.includes("addition=1");
+        return {
+          ...data,
+          items: supplement ? rows : [{ ...original, status: "awarded" }],
+          review: { rows, selected: 1, pending: 1, rejected: 0, can_add: !supplement, authors: 2 },
+          status: supplement ? "supplement" : "published",
+          limit: 10,
+        };
+      },
+    }
+  );
+  const history = await v.page("/admin/awards", { id: "3" }, new URLSearchParams("key=2026-11-09"));
+  assert.match(history, /公布时未处理/);
+  assert.match(history, /补充审核/);
+  assert.doesNotMatch(history, /data-award="select"/);
+  const supplement = await v.page("/admin/awards", { id: "3" }, new URLSearchParams("key=2026-11-09&addition=1"));
+  assert.ok(requests[1].includes("addition=1"));
+  assert.match(supplement, /原审核决定已锁定/);
+  assert.match(supplement, /核对补充名单/);
+  assert.equal((supplement.match(/data-award="select"/g) || []).length, 1);
+  assert.doesNotMatch(supplement, /href="\/awards\?[^" ]*addition/);
+  const ui = candidateControls();
+  ui.button.dataset.award = "select";
+  ui.criteria[0].checked = true;
+  await assert.rejects(v.action(ui.button), /original_decision/);
+});
+
+test("admin previews must match the displayed version, even with zero winners", async () => {
+  const h = setup(),
+    initial = {
+      ...data,
+      limit: 10,
+      items: [],
+      review: { rows: [], authors: 0, pending: 0, rejected: 0, selected: 0 },
+    },
+    panel = { hidden: true };
+  let version = 2;
+  let command;
+  const v = new h.api.View(
+    {},
+    {
+      request: async (path, opts) => {
+        if (opts) {
+          command = JSON.parse(opts.body);
+          return { version: 2 };
+        }
+        if (path.includes("preview=1"))
+          return { ...initial, version, review: { ...initial.review, preview: "proof" } };
+        return initial;
+      },
+    }
+  );
+  await v.page("/admin/awards", { id: "3" }, new URLSearchParams("key=2026-11-09"));
+  v.root = { querySelector: (s) => (s === "[data-award-preview]" ? panel : null), querySelectorAll: () => [] };
+  panel.querySelectorAll = () => [];
+  await assert.rejects(v.showPreview(), /preview_changed/);
+  assert.equal(v.preview, null);
+  version = 1;
+  await v.showPreview();
+  assert.equal(v.preview.selected, 0);
+  assert.match(panel.innerHTML, /空名单/);
+  h.host.confirm = () => true;
+  await v.action({ dataset: { award: "publish" }, closest: () => null });
+  assert.equal(command.preview, "proof");
+  assert.equal(command.version, 1);
 });

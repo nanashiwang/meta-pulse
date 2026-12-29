@@ -31,7 +31,7 @@ func fixture(t *testing.T) (*Store, *time.Time) {
 	}
 	t.Cleanup(func() { db.Close() })
 	db.SetMaxOpenConns(12)
-	for _, table := range []string{"metar_award_delivery", "user_external_login", "metar_award_recommendation_reward", "metar_award_title_preference", "metar_award_manual_payment", "metar_award_audit", "metar_award_command", "metar_award_winner", "metar_award_candidate", "metar_award_nomination", "metar_award_period", "activity", "config", "answer", "question", "user_role_rel", "user"} {
+	for _, table := range []string{"metar_award_addition", "metar_award_delivery", "user_external_login", "metar_award_recommendation_reward", "metar_award_title_preference", "metar_award_manual_payment", "metar_award_audit", "metar_award_command", "metar_award_winner", "metar_award_candidate", "metar_award_nomination", "metar_award_period", "activity", "config", "answer", "question", "user_role_rel", "user"} {
 		if _, err = db.Exec("DROP TABLE IF EXISTS " + "`" + table + "`"); err != nil {
 			t.Fatal(err)
 		}
@@ -69,6 +69,15 @@ func execute(t *testing.T, s *Store, actor, key string, c Command, admin bool) R
 		t.Fatal(c.Op, err)
 	}
 	return r
+}
+func withPreview(t *testing.T, s *Store, actor string, c Command) Command {
+	t.Helper()
+	page, err := s.Preview(context.Background(), actor, c.Period, 1)
+	if err != nil || page.Review == nil || page.Review.Preview == "" || page.Version != c.Version {
+		t.Fatal("preview failed", err, page.Version, c.Version)
+	}
+	c.Preview = page.Review.Preview
+	return c
 }
 func reviewCommand(op, kind, subject string, version int64) Command {
 	return Command{Op: op, Period: Period{"week", "2026-11-09", kind}, SubjectID: subject, Reason: "有具体证据与实际帮助", CriterionOne: true, CriterionTwo: true, Version: version}
@@ -127,7 +136,7 @@ func TestNominationQuotaReplayAndConcurrencyMySQL(t *testing.T) {
 		t.Fatal(status, err)
 	}
 }
-func TestMySQLAwardRecusalKeepsOthersEligible(t *testing.T) {
+func TestMySQLAdminCanJudgeOwnOrRecommendedPostButNotPaySelf(t *testing.T) {
 	s, now := fixture(t)
 	ctx := context.Background()
 	*now = date(t, "2026-11-16 23:59:59")
@@ -143,12 +152,15 @@ func TestMySQLAwardRecusalKeepsOthersEligible(t *testing.T) {
 		}
 	}
 	selectPost := reviewCommand("select", "post", "100", 0)
-	deny("1", "independent-self-review", selectPost)
-	deny("2", "independent-nom-review", selectPost)
-	execute(t, s, "3", "independent-review", selectPost, true)
-	publish := reviewCommand("publish", "post", "", 1)
-	deny("2", "independent-nom-publish", publish)
-	execute(t, s, "3", "independent-publish", publish, true)
+	selectPost.CriterionTwo = false
+	selectPost.Reason = ""
+	execute(t, s, "1", "independent-self-review", selectPost, true)
+	selectPost.Version = 1
+	if x := execute(t, s, "2", "independent-nom-review", selectPost, true); !x.Already || x.Version != 1 {
+		t.Fatal(x)
+	}
+	publish := withPreview(t, s, "2", reviewCommand("publish", "post", "", 1))
+	execute(t, s, "2", "independent-publish", publish, true)
 	own := Command{Op: "grant", Period: selectPost.Period, SubjectID: "100", Version: 2}
 	deny("1", "independent-self-reward", own)
 	own.Op = "paid"
@@ -180,12 +192,13 @@ func TestWeeklyPublicationNeverPaysAndFreezesMySQL(t *testing.T) {
 		t.Fatalf("nominations must close when review opens: %v", err)
 	}
 	execute(t, s, "3", "review-selected1", selectCmd, true)
-	execute(t, s, "3", "publish-weekly01", reviewCommand("publish", "post", "", 1), true)
+	cmd := withPreview(t, s, "3", reviewCommand("publish", "post", "", 1))
+	execute(t, s, "3", "publish-weekly01", cmd, true)
 	list, err := s.List(ctx, "", selectCmd.Period, 1, false)
 	if err != nil || len(list.Items) != 1 || list.Items[0].Amount != 50 || list.Items[0].RewardStatus != "manual_pending" {
 		t.Fatal(list, err)
 	}
-	execute(t, s, "3", "publish-weekly01", reviewCommand("publish", "post", "", 1), true)
+	execute(t, s, "3", "publish-weekly01", cmd, true)
 	if _, err = s.Execute(ctx, "3", "late-review-0001", reviewCommand("reject", "post", "100", 2), true); !errors.Is(err, ErrClosed) {
 		t.Fatal(err)
 	}
@@ -222,7 +235,7 @@ func TestAcceptedResponseUsesFirstAuthorAcceptanceMySQL(t *testing.T) {
 		t.Fatal("reaccept moved week", err)
 	}
 	execute(t, s, "3", "select-response1", reviewCommand("select", "response", "200", 1), true)
-	execute(t, s, "3", "publish-response1", reviewCommand("publish", "response", "", 2), true)
+	execute(t, s, "3", "publish-response1", withPreview(t, s, "3", reviewCommand("publish", "response", "", 2)), true)
 	s.DB.Exec("UPDATE question SET `show`=2 WHERE id=100")
 	list, err = s.List(ctx, "", p, 1, false)
 	if err != nil || len(list.Items) != 0 {
@@ -252,7 +265,8 @@ func TestAwardCapsAndMonthlySourceReviewMySQL(t *testing.T) {
 			t.Fatal("cap", err)
 		}
 	}
-	execute(t, s, "3", "publish-cap-00001", reviewCommand("publish", "post", "", 10), true)
+	execute(t, s, "3", "reject-over-cap-01", reviewCommand("reject", "post", "210", 10), true)
+	execute(t, s, "3", "publish-cap-00001", withPreview(t, s, "3", reviewCommand("publish", "post", "", 11)), true)
 	list, err := s.List(ctx, "", p, 1, false)
 	if err != nil || len(list.Items) != 10 {
 		t.Fatal(list, err)
@@ -290,7 +304,7 @@ func TestMonthWaitsDeduplicatesAndRechecksSourcesMySQL(t *testing.T) {
 	}
 	c := Command{Op: "select", Period: p, SubjectID: "1", Version: 1, Reason: "有可靠内容和有效讨论", CriterionOne: true, CriterionTwo: true}
 	execute(t, s, "3", "month-select0001", c, true)
-	execute(t, s, "3", "month-publish001", Command{Op: "publish", Period: p, Version: 2}, true)
+	execute(t, s, "3", "month-publish001", withPreview(t, s, "3", Command{Op: "publish", Period: p, Version: 2}), true)
 	list, err = s.List(ctx, "", p, 1, false)
 	if err != nil || len(list.Items) != 1 || list.Items[0].Amount != 100 || list.Items[0].RewardStatus != "manual_pending" {
 		t.Fatal(list, err)
@@ -301,6 +315,8 @@ func TestMonthWaitsDeduplicatesAndRechecksSourcesMySQL(t *testing.T) {
 		t.Fatal(list, err)
 	}
 	c.Op = "reconfirm"
+	c.Reason = ""
+	c.CriterionOne = false
 	c.Version = list.Version
 	execute(t, s, "3", "month-reconfirm1", c, true)
 	list, err = s.List(ctx, "", p, 1, false)
@@ -324,11 +340,11 @@ func TestEditedContentRequiresReviewAgainMySQL(t *testing.T) {
 	if _, err := s.DB.Exec("UPDATE question SET original_text='修改后的内容' WHERE id=100"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Execute(ctx, "3", "edit-publish-deny", reviewCommand("publish", "post", "", 1), true); !errors.Is(err, ErrConflict) {
+	if _, err := s.Execute(ctx, "3", "edit-publish-deny", reviewCommand("publish", "post", "", 1), true); !errors.Is(err, ErrStaleReview) {
 		t.Fatal("edited content retained stale review", err)
 	}
 	execute(t, s, "3", "edit-re-review001", reviewCommand("select", "post", "100", 1), true)
-	execute(t, s, "3", "edit-publish-new1", reviewCommand("publish", "post", "", 2), true)
+	execute(t, s, "3", "edit-publish-new1", withPreview(t, s, "3", reviewCommand("publish", "post", "", 2)), true)
 }
 
 func TestHonorsManualPaymentAndRevocationMySQL(t *testing.T) {
@@ -337,7 +353,7 @@ func TestHonorsManualPaymentAndRevocationMySQL(t *testing.T) {
 	execute(t, s, "2", "honor-nominate01", Command{Op: "nominate", QuestionID: "100"}, false)
 	*now = date(t, "2026-11-18 12:00:00")
 	execute(t, s, "3", "honor-select0001", reviewCommand("select", "post", "100", 0), true)
-	execute(t, s, "3", "honor-publish001", reviewCommand("publish", "post", "", 1), true)
+	execute(t, s, "3", "honor-publish001", withPreview(t, s, "3", reviewCommand("publish", "post", "", 1)), true)
 	h, err := s.Honors(ctx, "1", "", 1)
 	if err != nil || len(h.Titles) != 1 || len(h.Badges) != 1 || h.Badges[0].Count != 1 || h.Selected != nil {
 		t.Fatal(h, err)
@@ -416,7 +432,7 @@ func TestMySQLRecommendationAwardAndPrivacy(t *testing.T) {
 		t.Fatalf("admin preview %+v %v", candidate, err)
 	}
 	first := execute(t, s, "3", "recommend-review-01", Command{Op: "select", Period: p, SubjectID: "100", Reason: "价值标准均满足", CriterionOne: true, CriterionTwo: true, Version: candidate.Version}, true)
-	publish := Command{Op: "publish", Period: p, Version: first.Version}
+	publish := withPreview(t, s, "3", Command{Op: "publish", Period: p, Version: first.Version})
 	published := execute(t, s, "3", "recommend-publish-01", publish, true)
 	execute(t, s, "3", "recommend-publish-01", publish, true)
 	pub, err := s.List(ctx, "", p, 1, false)
@@ -520,7 +536,7 @@ func TestMySQLAwardDeliveryUsesPublishedAwardsAndPreventsDuplicatePayment(t *tes
 	execute(t, s, "2", "award-nomination-001", Command{Op: "nominate", QuestionID: "100"}, false)
 	*now = date(t, "2026-11-17 00:00:00")
 	selected := execute(t, s, "3", "award-select-test-01", reviewCommand("select", "post", "100", 0), true)
-	pver := execute(t, s, "3", "award-publish-test-1", reviewCommand("publish", "post", "", selected.Version), true).Version
+	pver := execute(t, s, "3", "award-publish-test-1", withPreview(t, s, "3", reviewCommand("publish", "post", "", selected.Version)), true).Version
 	grant.Version, rec.Version = pver, pver
 	fail("3", "unbound-award-user-1", grant, ErrRecipientUnbound)
 	if _, err := s.DB.Exec("INSERT INTO user_external_login(user_id,external_id,provider) VALUES(1,51,'pulse_user_center'),(2,52,'pulse_user_center')"); err != nil {
@@ -582,7 +598,7 @@ func TestMySQLAwardDeliveryRespectsHistoricalManualPayments(t *testing.T) {
 	p := Weekly(*now, "post")
 	*now = date(t, "2026-11-17 00:00:00")
 	a := execute(t, s, "3", "legacy-select-test01", reviewCommand("select", "post", "100", 0), true)
-	a = execute(t, s, "3", "legacy-publish-test1", reviewCommand("publish", "post", "", a.Version), true)
+	a = execute(t, s, "3", "legacy-publish-test1", withPreview(t, s, "3", reviewCommand("publish", "post", "", a.Version)), true)
 	for _, cmd := range []Command{{Op: "paid", Period: p, SubjectID: "100", Reason: "legacy"}, {Op: "rec_paid", Period: p, SubjectID: "100", RecommenderID: "2", Reason: "legacy"}} {
 		cmd.Version = a.Version
 		a = execute(t, s, "3", "legacy-paid-"+cmd.Op, cmd, true)

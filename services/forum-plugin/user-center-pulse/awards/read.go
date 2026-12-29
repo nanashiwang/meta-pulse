@@ -8,19 +8,37 @@ import (
 )
 
 type Page struct {
-	Recent       []string    `json:"recent,omitempty"`
-	Period       Period      `json:"period"`
-	Status       string      `json:"status"`
-	Version      int64       `json:"version"`
-	ReviewAt     int64       `json:"review_at"`
-	Items        []Candidate `json:"items"`
-	More         bool        `json:"more"`
-	Limit        int         `json:"limit"`
-	Amount       int         `json:"amount"`
-	RewardStatus string      `json:"reward_status"`
+	Review       *ReviewBoard `json:"review,omitempty"`
+	Recent       []string     `json:"recent,omitempty"`
+	Period       Period       `json:"period"`
+	Status       string       `json:"status"`
+	Version      int64        `json:"version"`
+	ReviewAt     int64        `json:"review_at"`
+	Items        []Candidate  `json:"items"`
+	More         bool         `json:"more"`
+	Limit        int          `json:"limit"`
+	Amount       int          `json:"amount"`
+	RewardStatus string       `json:"reward_status"`
 }
 
 func (s *Store) List(ctx context.Context, user string, p Period, page int, admin bool) (Page, error) {
+	return s.list(ctx, user, p, page, admin, false, false)
+}
+
+func (s *Store) Preview(ctx context.Context, user string, p Period, page int) (Page, error) {
+	if p.Key == "" {
+		return Page{}, ErrInvalid
+	}
+	return s.list(ctx, user, p, page, true, true, false)
+}
+
+func (s *Store) Addition(ctx context.Context, user string, p Period, page int, preview bool) (Page, error) {
+	if !p.weeklyPost() || p.Key == "" {
+		return Page{}, ErrInvalid
+	}
+	return s.list(ctx, user, p, page, true, preview, true)
+}
+func (s *Store) list(ctx context.Context, user string, p Period, page int, admin, preview, addition bool) (Page, error) {
 	if !validAwardCategory(p.Type, p.Kind, false) || page < 1 || page > 10000 {
 		return Page{}, ErrInvalid
 	}
@@ -45,14 +63,38 @@ func (s *Store) List(ctx context.Context, user string, p Period, page int, admin
 			return Page{}, err
 		}
 	}
-	out, err := readAwardPeriod(ctx, tx, p, page, admin)
+	if addition {
+		allowed, err := additionAllowed(ctx, tx, p, false)
+		if err != nil {
+			return Page{}, err
+		}
+		if !allowed {
+			return Page{}, ErrAdditionClosed
+		}
+	}
+	out, err := readAwardPeriod(ctx, tx, p, page, admin, addition)
 	if err == nil && admin {
 		out.Recent = recentReviewKeys(p.Type, s.Now())
+		if preview && out.Status == "published" {
+			return Page{}, ErrClosed
+		}
+		out.Review, err = reviewBoard(ctx, tx, user, p, out.Version, out.Status == "published", preview, addition)
+		if err == nil && addition {
+			index := map[string]Candidate{}
+			for _, r := range out.Review.Rows {
+				index[r.SubjectID] = r
+			}
+			for i := range out.Items {
+				c := &out.Items[i]
+				r := index[c.SubjectID]
+				c.Locked, c.Status, c.Reason, c.CriterionOne, c.CriterionTwo = r.Locked, r.Status, r.Reason, r.CriterionOne, r.CriterionTwo
+			}
+		}
 	}
 	return out, err
 }
 
-func readAwardPeriod(ctx context.Context, tx *sql.Tx, p Period, page int, admin bool) (Page, error) {
+func readAwardPeriod(ctx context.Context, tx *sql.Tx, p Period, page int, admin, addition bool) (Page, error) {
 	out := Page{Period: p, Items: []Candidate{}, Status: "open", Limit: p.Limit(), Amount: p.Amount(), RewardStatus: "manual_pending"}
 	at, err := p.ReviewAt()
 	if err != nil {
@@ -63,16 +105,26 @@ func readAwardPeriod(ctx context.Context, tx *sql.Tx, p Period, page int, admin 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return out, err
 	}
+	if addition {
+		if !admin || out.Status != "published" {
+			return out, ErrClosed
+		}
+		out.Status = "supplement"
+	}
 	if !admin && out.Status != "published" {
 		return out, nil
 	}
 	query := "SELECT subject_id,user_id,question_id,answer_id,status,reason,criterion_one,criterion_two FROM metar_award_candidate WHERE period_type=? AND period_key=? AND kind=? ORDER BY created_at,subject_id LIMIT 21 OFFSET ?"
 	if !admin || out.Status == "published" {
-		query = "SELECT subject_id,user_id,question_id,answer_id,status,reason,1,1 FROM metar_award_winner WHERE period_type=? AND period_key=? AND kind=?"
+		query = `SELECT w.subject_id,w.user_id,w.question_id,w.answer_id,w.status,w.reason,
+            COALESCE(a.criterion_one,c.criterion_one,0),COALESCE(a.criterion_two,c.criterion_two,0)
+            FROM metar_award_winner w LEFT JOIN metar_award_candidate c USING(period_type,period_key,kind,subject_id)
+            LEFT JOIN metar_award_addition a ON w.period_type='week' AND w.kind='post' AND a.period_key=w.period_key AND a.subject_id=w.subject_id AND a.confirmed_at>0
+            WHERE w.period_type=? AND w.period_key=? AND w.kind=?`
 		if !admin {
-			query += " AND status='awarded'"
+			query += " AND w.status='awarded'"
 		}
-		query += " ORDER BY user_id LIMIT 21 OFFSET ?"
+		query += " ORDER BY w.user_id LIMIT 21 OFFSET ?"
 	}
 	rows, err := tx.QueryContext(ctx, query, p.Type, p.Key, p.Kind, (page-1)*20)
 	if err != nil {
@@ -203,7 +255,7 @@ func (s *Store) Archive(ctx context.Context, typ, kind string, page int) (AwardA
 		periods = periods[:awardArchiveSize]
 	}
 	for _, period := range periods {
-		p, err := readAwardPeriod(ctx, tx, period, 1, false)
+		p, err := readAwardPeriod(ctx, tx, period, 1, false, false)
 		if err != nil {
 			return out, err
 		}
@@ -280,6 +332,12 @@ type Audit struct {
 }
 
 func (s *Store) Audit(ctx context.Context, user string, p Period) ([]Audit, error) {
+	return s.AuditPage(ctx, user, p, 1)
+}
+func (s *Store) AuditPage(ctx context.Context, user string, p Period, page int) ([]Audit, error) {
+	if page < 1 || page > 10000 {
+		return nil, ErrInvalid
+	}
 	if _, err := p.Start(); err != nil {
 		return nil, err
 	}
@@ -291,7 +349,7 @@ func (s *Store) Audit(ctx context.Context, user string, p Period) ([]Audit, erro
 	if err = active(ctx, tx, user, true, false); err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT actor_id,subject_id,operation,reason,created_at FROM metar_award_audit WHERE period_type=? AND period_key=? AND kind=? ORDER BY id DESC LIMIT 100", p.Type, p.Key, p.Kind)
+	rows, err := tx.QueryContext(ctx, "SELECT actor_id,subject_id,operation,reason,created_at FROM metar_award_audit WHERE period_type=? AND period_key=? AND kind=? ORDER BY id DESC LIMIT 100 OFFSET ?", p.Type, p.Key, p.Kind, (page-1)*100)
 	if err != nil {
 		return nil, err
 	}

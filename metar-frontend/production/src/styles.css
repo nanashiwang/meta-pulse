@@ -872,6 +872,81 @@ html.community-wide:not(.preview-tools) .page{padding-bottom:calc(var(--communit
 .lg-report-note{margin:0 0 8px;color:var(--muted)}
 .lg-table-wrap:has(.lg-tier-values) table{min-width:800px}
 
+/* Award review: full-period work queue with one active editor. */
+.award-picker summary {font-size:14px;cursor:pointer;font-weight:600;color:var(--text)}
+.award-picker .card {background:transparent;border:none;box-shadow:none;padding:0}
+.award-workspace [data-save-problems]:empty {display:none}
+.award-workspace [data-save-problems] p+p {margin-top:6px}
+.award-workspace { display:grid; gap:14px; min-width:0; container-type:inline-size }
+.award-workspace [hidden],.award-audit [hidden] {display:none!important}
+.award-workspace :is(h2,h3,p),.award-audit h3 {margin:0;overflow-wrap:anywhere}
+.award-workspace :is([data-award-preview],.award-editor),.award-audit {scroll-margin-top:calc(var(--header,56px) + 18px)}
+.award-review-summary,.award-check,.award-audit {display:grid;gap:12px;min-width:0}
+.award-review-summary > p:empty,.award-draft:empty {display:none}
+.award-review-summary h2 {font-size:19px;line-height:1.5}
+.award-review-summary [data-award-busy],.award-draft,.award-queue-title [data-draft-for] {color:var(--accent);font-weight:600}
+.award-stats {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;padding-top:14px;border-top:1px solid var(--border)}
+.award-stats div {display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 9px;min-width:0;overflow-wrap:anywhere}
+.award-stats strong {font-size:22px;line-height:1.25;font-variant-numeric:tabular-nums}
+.award-stats span,.award-queue-heading small,.award-queue-title small,.award-index,.award-audit small {font-size:12px;color:var(--muted)}
+.award-stats div:nth-child(3) strong {color:var(--accent)}
+.award-stats div:nth-child(4) strong,.award-state.pending,.award-hint {color:#975210}
+.award-split {display:grid;grid-template-columns:minmax(287px,.9fr) minmax(0,1.35fr);align-items:start;gap:14px}
+.award-queue,.award-editor,.award-queue-title,.award-check,.award-check li>div,.award-split>*,.award-editor [data-review-detail] {min-width:0}
+.award-queue {overflow:hidden}
+.award-queue-heading,.award-filters,.award-decisions li {display:flex;gap:10px;align-items:center;justify-content:space-between}
+.award-queue-heading {padding:16px 16px 10px}
+.award-queue-heading h3,.award-check h3 {font-size:16px}
+.award-filters {justify-content:flex-start;gap:5px;padding:0 13px 12px;flex-wrap:wrap}
+.award-filters button,.award-list-row {background:transparent;color:var(--text);border:0;cursor:pointer;font:inherit}
+.award-filters button {font-size:13px;border-radius:6px;padding:5px 7px;color:var(--muted)}
+.award-filters button:hover,.award-list-row:hover {background:var(--hover);text-decoration:none}
+.award-filters button[aria-pressed=true] {background:var(--tint);color:var(--accent);font-weight:600}
+.award-list {max-height:min(62vh,660px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;position:relative}
+.award-list .award-list-row {display:grid;grid-template-columns:21px minmax(0,1fr) auto;gap:8px;align-items:baseline;width:100%;border-top:1px solid var(--border);border-radius:0;padding:13px 14px;text-align:start;font-size:14px;line-height:1.52;color:var(--text);white-space:normal}
+.award-list-row[aria-pressed=true] {box-shadow:inset 3px 0 0 var(--accent);background:var(--tint)}
+.award-queue-title {font-weight:600;overflow-wrap:anywhere}
+.award-queue-title small {display:block;font-weight:400;margin-top:4px}
+.award-state,.award-hint {border-radius:7px;font-size:12px;background:var(--soft);color:var(--muted);padding:3px 7px;line-height:1.6}
+.award-state.selected {background:var(--tint);color:var(--accent)}
+.award-state.pending,.award-hint {background:#fff3da;color:#884608}
+.award-workspace .award-hint {padding:10px 12px;font-size:13px;overflow-wrap:anywhere}
+.award-editor .award-entry {display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.award-editor .award-entry .award-side {padding:15px 0 0;border-inline:0;border-top:1px solid var(--border);gap:11px}
+.award-editor .award-topic {font-size:18px;font-weight:650;line-height:1.5;margin:9px 0}
+.award-editor .award-content,.award-editor .award-side,.award-workspace .award-review-feedback,.award-decisions li {overflow-wrap:anywhere}
+.award-editor .award-side textarea {min-height:88px;max-width:100%;resize:vertical;font:inherit;line-height:1.65}
+.award-editor .award-criteria label,.award-management .award-criteria label {display:flex;align-items:center;gap:7px;cursor:pointer}
+.award-editor .award-criteria input,.award-management .award-criteria input {width:17px;height:17px;margin:0;accent-color:var(--accent)}
+.award-editor .award-criteria {gap:10px 20px;font-weight:600}
+.award-workspace button:disabled {opacity:.55;cursor:not-allowed}
+.award-workspace :focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+.award-check .award-decisions {max-height:50vh;overflow:auto;padding:0;border:none;box-shadow:none}
+.award-check .btn.primary {justify-self:start}
+.award-decisions {margin:0;list-style:none;min-width:0}
+.award-decisions li,.award-audit [data-log-row] {padding:12px 0;line-height:1.7;overflow-wrap:anywhere}
+.award-decisions li+li,.award-audit [data-log-row] {border-top:1px solid var(--border)}
+.award-decisions li .btn {flex:none}
+.award-audit [data-log-row] {margin:0;padding-bottom:0}
+.award-audit input {max-width:100%;min-width:0}
+@container (max-width:760px) {
+ .award-split {grid-template-columns:minmax(0,1fr)}
+ .award-list {max-height:35vh}
+ .award-stats {gap:5px}.award-stats div {flex-direction:column;justify-content:start}.award-stats strong {font-size:18px}
+ .award-workspace .card-pad {padding:15px}
+ .award-stats span {font-size:11px}
+ .award-review-summary .flex {gap:6px}
+ .award-editor .award-topic {font-size:16px}
+ .award-filters button {padding:6px 7px}
+ .award-list .award-list-row {padding:11px 12px}
+}
+@container (max-width:380px) {
+ .award-stats {grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+ .award-review-summary .btn,.award-editor .btn {padding:7px 9px;font-size:13px}
+ .award-list .award-list-row {grid-template-columns:15px minmax(0,1fr) auto;gap:6px}
+ .award-decisions li {flex-wrap:wrap}
+}
+
 /* Public awards: keep each period together and use width for the winners. */
 .award-overview h1{margin:0}
 .award-rules{margin-top:6px;color:var(--muted)}

@@ -50,3 +50,11 @@ func TestAwardsRejectUnsafeRequestsBeforeDatabase(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewViewsRequireAdminList(t *testing.T) {
+	for _, name := range []string{"addition", "preview"} {
+		if !validAwardQuery("list", name, "1", true) || validAwardQuery("list", name, "1", false) || validAwardQuery("audit", name, "1", true) || validAwardQuery("list", name, "0", true) {
+			t.Fatal(name)
+		}
+	}
+}

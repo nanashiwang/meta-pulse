@@ -92,7 +92,7 @@ func (uc *UserCenter) awardHandler(op string, session func(*gin.Context) (string
 			return
 		}
 		for k, v := range q {
-			if len(v) != 1 || !(op == "submissions" && (k == "key" || k == "type") || op == "profile" && k == "username" || op == "honors" && k == "page" || op == "status" && k == "question_id" || (op == "list" || op == "audit") && (k == "type" || k == "key" || k == "kind" || k == "page")) {
+			if len(v) != 1 || !validAwardQuery(op, k, v[0], admin) {
 				communityError(c, 400, "invalid_request")
 				return
 			}
@@ -187,13 +187,17 @@ func (uc *UserCenter) awardHandler(op string, session func(*gin.Context) (string
 		case "honors":
 			result, err = store.Honors(ctx, user, "", page)
 		case "list":
-			if archive {
+			if admin && q.Get("addition") == "1" {
+				result, err = store.Addition(ctx, user, p, page, q.Get("preview") == "1")
+			} else if admin && q.Get("preview") == "1" {
+				result, err = store.Preview(ctx, user, p, page)
+			} else if archive {
 				result, err = store.Archive(ctx, p.Type, p.Kind, page)
 			} else {
 				result, err = store.List(ctx, user, p, page, admin)
 			}
 		case "audit":
-			result, err = store.Audit(ctx, user, p)
+			result, err = store.AuditPage(ctx, user, p, page)
 		case "status":
 			result, err = store.Status(ctx, user, id)
 		case "command":
@@ -212,6 +216,10 @@ func (uc *UserCenter) awardHandler(op string, session func(*gin.Context) (string
 				status, code = 409, "period_closed"
 			case errors.Is(err, awards.ErrRecommendationLimit):
 				status, code = 409, "recommendation_limit"
+			case errors.Is(err, awards.ErrAdditionClosed), errors.Is(err, awards.ErrOriginalDecision), errors.Is(err, awards.ErrIncomplete), errors.Is(err, awards.ErrStaleReview), errors.Is(err, awards.ErrDuplicateAuthor), errors.Is(err, awards.ErrPreview):
+				status, code = 409, err.Error()
+			case errors.Is(err, awards.ErrSelfResponse):
+				status, code = 403, awards.ErrSelfResponse.Error()
 			case errors.Is(err, awards.ErrQuota):
 				status, code = 409, "nomination_limit"
 			case errors.Is(err, awards.ErrConflict):
@@ -226,4 +234,23 @@ func (uc *UserCenter) awardHandler(op string, session func(*gin.Context) (string
 		}
 		c.JSON(200, gin.H{"code": 200, "data": result})
 	}
+}
+
+func validAwardQuery(op, key, value string, admin bool) bool {
+	switch op {
+	case "list", "audit":
+		if key == "preview" || key == "addition" {
+			return admin && op == "list" && value == "1"
+		}
+		return key == "type" || key == "key" || key == "kind" || key == "page"
+	case "submissions":
+		return key == "type" || key == "key"
+	case "profile":
+		return key == "username"
+	case "honors":
+		return key == "page"
+	case "status":
+		return key == "question_id"
+	}
+	return false
 }

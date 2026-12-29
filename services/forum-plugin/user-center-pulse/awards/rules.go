@@ -14,6 +14,11 @@ var ErrClosed = errors.New("period_closed")
 var ErrQuota = errors.New("nomination_limit")
 var ErrRecommendationLimit = errors.New("recommendation_limit")
 var ErrConflict = errors.New("conflict")
+var ErrDuplicateAuthor = errors.New("author_already_selected")
+var ErrIncomplete = errors.New("review_incomplete")
+var ErrStaleReview = errors.New("review_changed")
+var ErrPreview = errors.New("preview_changed")
+var ErrSelfResponse = errors.New("own_response")
 var ErrNotFound = errors.New("not_found")
 var ErrNotReady = errors.New("review_not_ready")
 var idRE = regexp.MustCompile("^[1-9][0-9]{0,19}$")
@@ -97,6 +102,8 @@ func MonthWeeks(p Period) ([]string, error) {
 }
 
 type Command struct {
+	Addition      bool   `json:"addition,omitempty"`
+	Preview       string `json:"preview,omitempty"`
 	TitleKey      string `json:"title_key"`
 	Op            string `json:"op"`
 	Period        Period `json:"period"`
@@ -110,6 +117,9 @@ type Command struct {
 }
 
 func (c Command) Validate() error {
+	if c.Addition && (!c.Period.weeklyPost() || (c.Op != "select" && c.Op != "reject" && c.Op != "publish")) {
+		return ErrInvalid
+	}
 	if c.Op == "title" {
 		if !validTitle(c.TitleKey) {
 			return ErrInvalid
@@ -125,7 +135,7 @@ func (c Command) Validate() error {
 	if _, err := c.Period.Start(); err != nil {
 		return err
 	}
-	if c.Version < 0 {
+	if c.Version < 0 || (c.Op != "publish" && c.Preview != "") || len(c.Preview) > 64 {
 		return ErrInvalid
 	}
 	switch c.Op {
@@ -153,11 +163,13 @@ func (c Command) Validate() error {
 			return ErrInvalid
 		}
 		return nil
-	case "select", "reject", "revoke", "reconfirm", "paid":
-		if !idRE.MatchString(c.SubjectID) || strings.TrimSpace(c.Reason) == "" || len([]rune(c.Reason)) > 2000 {
+	case "select", "reject", "reconfirm":
+		if !idRE.MatchString(c.SubjectID) || len([]rune(c.Reason)) > 2000 || (c.Op != "reject" && !c.CriterionOne && !c.CriterionTwo) {
 			return ErrInvalid
 		}
-		if (c.Op == "select" || c.Op == "reconfirm") && (!c.CriterionOne || !c.CriterionTwo) {
+		return nil
+	case "revoke", "paid":
+		if !idRE.MatchString(c.SubjectID) || strings.TrimSpace(c.Reason) == "" || len([]rune(c.Reason)) > 2000 {
 			return ErrInvalid
 		}
 		return nil

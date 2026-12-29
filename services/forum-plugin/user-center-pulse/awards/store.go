@@ -20,6 +20,7 @@ type Store struct {
 func New(db *sql.DB) *Store { return &Store{db, time.Now} }
 func (s *Store) Ensure(ctx context.Context) error {
 	for _, query := range []string{
+		additionDDL,
 		deliveryDDL,
 		"CREATE TABLE IF NOT EXISTS metar_award_title_preference(user_id BIGINT UNSIGNED PRIMARY KEY,title_key VARCHAR(24) NOT NULL) ENGINE=InnoDB",
 		"CREATE TABLE IF NOT EXISTS metar_award_manual_payment(period_type VARCHAR(8) NOT NULL,period_key VARCHAR(10) NOT NULL,kind VARCHAR(10) NOT NULL,user_id BIGINT UNSIGNED NOT NULL,actor_id BIGINT UNSIGNED NOT NULL,paid_at BIGINT NOT NULL,note TEXT NOT NULL,PRIMARY KEY(period_type,period_key,kind,user_id)) ENGINE=InnoDB",
@@ -116,7 +117,7 @@ func (s *Store) Execute(ctx context.Context, actor, key string, c Command, admin
 		return Result{}, ErrForbidden
 	}
 	var opts *sql.TxOptions
-	if c.Op == "grant" || c.Op == "rec_grant" {
+	if c.Op == "publish" || c.Op == "select" || c.Op == "reject" || c.Op == "grant" || c.Op == "rec_grant" {
 		opts = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
 	}
 	tx, err := s.DB.BeginTx(ctx, opts)
@@ -165,7 +166,17 @@ func (s *Store) Execute(ctx context.Context, actor, key string, c Command, admin
 				}
 			case "revoke", "reconfirm", "paid", "rec_paid":
 			default:
-				if status != "open" {
+				if c.Addition {
+					if status != "published" {
+						err = ErrClosed
+					} else {
+						var allowed bool
+						allowed, err = additionAllowed(ctx, tx, p, c.Op == "publish")
+						if err == nil && !allowed {
+							err = ErrAdditionClosed
+						}
+					}
+				} else if status != "open" {
 					err = ErrClosed
 				}
 			}
@@ -177,7 +188,7 @@ func (s *Store) Execute(ctx context.Context, actor, key string, c Command, admin
 			case "select", "reject":
 				err = s.review(ctx, tx, actor, c, now)
 			case "publish":
-				err = s.publish(ctx, tx, actor, p, now)
+				err = s.publish(ctx, tx, actor, c, now)
 			case "revoke":
 				err = s.revoke(ctx, tx, c, now)
 			case "grant", "rec_grant":
@@ -190,13 +201,26 @@ func (s *Store) Execute(ctx context.Context, actor, key string, c Command, admin
 				err = s.reconfirm(ctx, tx, actor, c)
 			}
 		}
-		if err == nil {
+		if errors.Is(err, errUnchanged) {
+			out.Version, out.Already, err = version, true, nil
+			c.Op = "unchanged"
+		} else if err == nil {
 			_, err = tx.ExecContext(ctx, "UPDATE metar_award_period SET version=version+1 WHERE period_type=? AND period_key=? AND kind=?", p.Type, p.Key, p.Kind)
 			out.Version = version + 1
 		}
 	}
 	if err != nil {
+		// Failed attempts must not commit partially applied decisions. Record only
+		// known business denials by a verified admin, never raw text or SQL errors.
+		if admin && (c.Op == "select" || c.Op == "reject" || c.Op == "publish" || c.Op == "reconfirm") && reviewDenial(err) {
+			if tx.Rollback() == nil {
+				s.recordDenial(ctx, actor, c, err, now)
+			}
+		}
 		return Result{}, err
+	}
+	if c.Addition {
+		c.Op = "add_" + c.Op
 	}
 	auditReason := c.Reason
 	if c.Op == "rec_grant" {
