@@ -86,10 +86,15 @@ func (d *Drafts) save(rows []record) error {
 	if err == nil {
 		err = f.Sync()
 	}
+	written, statErr := f.Stat()
 	if e := f.Close(); err == nil {
 		err = e
 	}
 	if err == nil {
+		info, pathErr := os.Lstat(f.Name())
+		if statErr != nil || pathErr != nil || !info.Mode().IsRegular() || !os.SameFile(written, info) {
+			return ErrUnavailable
+		}
 		err = os.Rename(f.Name(), d.file)
 	}
 	if err == nil {

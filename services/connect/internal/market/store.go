@@ -128,12 +128,13 @@ func (st *store) commit(next database) error {
 	if _, err = f.Write(data); err == nil {
 		err = f.Sync()
 	}
-	if closeErr := f.Close(); err != nil || closeErr != nil {
+	written, statErr := f.Stat()
+	if closeErr := f.Close(); err != nil || closeErr != nil || statErr != nil {
 		return errStore
 	}
 	info, err := os.Lstat(f.Name())
-	// Force Windows to load the file ID before its temporary path goes away.
-	if err != nil || !info.Mode().IsRegular() || !private(info) || !os.SameFile(info, info) || !st.unchanged() || os.Rename(f.Name(), st.file) != nil {
+	// Publish only if the temporary name still points at the file we synced.
+	if err != nil || !info.Mode().IsRegular() || !private(info) || !os.SameFile(written, info) || !st.unchanged() || os.Rename(f.Name(), st.file) != nil {
 		return errStore
 	}
 	st.current = info

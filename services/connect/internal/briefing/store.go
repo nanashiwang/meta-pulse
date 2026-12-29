@@ -174,12 +174,13 @@ func (st *store) commit(next map[string]account) error {
 	if _, err = f.Write(raw); err == nil {
 		err = f.Sync()
 	}
-	if closeErr := f.Close(); err != nil || closeErr != nil {
+	written, statErr := f.Stat()
+	if closeErr := f.Close(); err != nil || statErr != nil || closeErr != nil {
 		return errStore
 	}
 	fi, err := os.Lstat(f.Name())
-	// Load the file ID before its temporary name disappears on Windows.
-	if err != nil || !fi.Mode().IsRegular() || !private(fi) || !os.SameFile(fi, fi) || !st.unchanged() || os.Rename(f.Name(), st.file) != nil {
+	// Verify the temporary path still names the file we actually wrote.
+	if err != nil || !fi.Mode().IsRegular() || !private(fi) || !os.SameFile(written, fi) || !st.unchanged() || os.Rename(f.Name(), st.file) != nil {
 		return errStore
 	}
 	st.current, st.accounts = fi, next

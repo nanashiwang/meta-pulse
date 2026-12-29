@@ -226,3 +226,37 @@ func TestDiscardReadAcrossMidnightAndShutdown(t *testing.T) {
 		}
 	})
 }
+
+func TestColdStartWithoutPageAndFailedRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		_, mux := setup(t, dir, goodReport)
+		settings(t, mux, "A", on)
+		calls := 0
+		read := func(ctx context.Context, id string) (json.RawMessage, error) {
+			calls++
+			if calls == 2 {
+				return encode(sample(time.Now().Add(-24 * time.Hour))), nil
+			}
+			return goodReport(ctx, id)
+		}
+		// No request and no queued wakeup on this new server.
+		s, mux := setup(t, dir, read)
+		stop := start(s)
+		if calls != 1 || !strings.Contains(state(t, dir), "1999-12-31") {
+			t.Fatal("persisted opt-in was not processed on startup")
+		}
+		first := settings(t, mux, "A", "")
+		advance(24 * time.Hour)
+		stop()
+		s, mux = setup(t, dir, read)
+		defer start(s)()
+		if calls != 2 || string(encode(settings(t, mux, "A", ""))) != string(encode(first)) {
+			t.Fatal("a failed refresh replaced the last good cache or lost its retry window")
+		}
+		advance(retryDelay)
+		if got := settings(t, mux, "A", ""); calls != 3 || len(got.Items) != 3 || got.Items[0].Date != "2000-01-01" {
+			t.Fatal("retry did not merge the two overlapping dates")
+		}
+	})
+}

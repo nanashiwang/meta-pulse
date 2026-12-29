@@ -62,7 +62,9 @@ func (f fields) get(key string, dst any) bool {
 // by analytics.Report. Never fall back to summary totals or the last available
 // row: a stale or incomplete report is a failed attempt, not today's success.
 func project(raw json.RawMessage, today time.Time) []item {
-	if len(raw) > 1<<20 {
+	// Seven projected days are normally about 1 KiB. Bound decoding as well
+	// as storage, even if an adapter accidentally supplies a much larger view.
+	if len(raw) > 16<<10 {
 		return nil
 	}
 	data := object(raw)

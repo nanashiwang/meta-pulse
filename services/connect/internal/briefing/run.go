@@ -91,7 +91,7 @@ func (s *Server) generate(parent context.Context, id string) {
 	s.reading, s.cancel = "", nil
 	// Opt-out cancels this exact read even if the subject has already opted
 	// back in. Neither late results nor reads spanning midnight can publish.
-	if ctx.Err() != nil || fresh == nil || !today.Equal(morning(time.Now())) {
+	if ctx.Err() != nil || fresh == nil || !s.store.accounts[id].Enabled || !today.Equal(morning(time.Now())) {
 		return
 	}
 	a.Next = today.AddDate(0, 0, 1).Unix()
