@@ -79,6 +79,7 @@ RUN python3 /build/normalize-source.py /build/answer \
     && patch -p1 --fuzz=0 < /build/answer-search-filters.patch \
     && patch -p1 --fuzz=0 < /build/answer-intents.patch \
     && patch -p1 --fuzz=0 < /build/answer-linked-discussions.patch
+RUN --mount=type=bind,source=services/forum/answer-connect-read.patch,target=/build/answer-connect-read.patch cd /build/answer && patch -p1 --fuzz=0 < /build/answer-connect-read.patch && CGO_ENABLED=0 go test ./internal/controller -run '^TestMetarConnectRead' -count=1
 RUN cd /build/answer && CGO_ENABLED=0 go test ./internal/migrations -run '^TestMetarAIContent' -count=1
 ENV ANSWER_MODULE=/build/answer
 

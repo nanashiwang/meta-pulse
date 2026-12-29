@@ -1,4 +1,32 @@
 services:
+  # Single writer, separate from Answer. No host port or database access.
+  connect:
+    profiles: [connect]
+    build:
+      context: .
+      dockerfile: services/connect/Dockerfile
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    expose: ["8092"]
+    environment:
+      CONNECT_ORIGIN: ${CONNECT_ORIGIN:-https://metarhub.com}
+      CONNECT_BEHIND_GATEWAY: "true"
+      CONNECT_BRIDGE_KEY: ${CONNECT_BRIDGE_KEY:-}
+      CONNECT_GAMES_PROVIDER: ${CONNECT_GAMES_PROVIDER:-}
+      CONNECT_GAMES_CERT_DIR: ${CONNECT_GAMES_CERT_DIR:-}
+      CONNECT_SUMMARY_URL: ${CONNECT_SUMMARY_URL:-}
+      CONNECT_SUMMARY_MODEL: ${CONNECT_SUMMARY_MODEL:-}
+      CONNECT_SUMMARY_KEY: ${CONNECT_SUMMARY_KEY:-}
+    volumes:
+      - connect_data:/var/lib/metar-connect
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "--quiet", "http://127.0.0.1:8092/readyz"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+
   dnsprobe:
     profiles: [dnsprobe]
     build:
@@ -204,6 +232,7 @@ services:
       FORUM_BINDING_GUARD_DSN: ${FORUM_BINDING_GUARD_DSN:-forum:${FORUM_DB_PASSWORD:-}@tcp(forum-mysql:3306)/meta_pulse_forum?charset=utf8mb4&parseTime=True&loc=Local}
       FORUM_DB_MODE: ${FORUM_DB_MODE:-local}
       # /admin/models BFF → intel-api. Empty secret leaves the admin unavailable.
+      CONNECT_BRIDGE_KEY: ${CONNECT_BRIDGE_KEY:-}
       METAR_INTEL_ADMIN_URL: ${METAR_INTEL_ADMIN_URL:-http://intel-api:8090}
       METAR_INTEL_ADMIN_HMAC_SECRET: ${INTEL_ADMIN_HMAC_SECRET:-}
       SSL_CERT_FILE: ${SSL_CERT_FILE:-}
@@ -314,4 +343,5 @@ volumes:
   pulse_mysql_data:
   forum_mysql_data:
   forum_data:
+  connect_data:
   intel_mysql_data:

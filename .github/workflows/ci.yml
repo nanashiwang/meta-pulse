@@ -35,6 +35,7 @@ jobs:
             services/pulse/go.sum
             services/forum-plugin/user-center-pulse/go.sum
             services/intel/go.sum
+            services/connect/go.sum
 
       # Checks every Go file in the workspace, not a hardcoded directory list,
       # so new modules cannot silently escape formatting checks.
@@ -52,6 +53,11 @@ jobs:
 
       - name: Test
         run: make test
+
+      - name: Connect race and isolated image checks
+        run: |
+          go test -race ./services/connect/...
+          docker build -f services/connect/Dockerfile -t metar-connect:ci .
 
       - name: DNS probe race and image checks
         run: |
@@ -88,7 +94,8 @@ jobs:
           export KNOWLEDGE_BUILD_DIR="$RUNNER_TEMP/metar-qa" METAR_MARKET_DIST="$RUNNER_TEMP/metar-qa"
           python metar-frontend/production/build.py --output "$KNOWLEDGE_BUILD_DIR"
           python metar-frontend/production/tests/community_flow.py "$KNOWLEDGE_BUILD_DIR"
-          node --test metar-frontend/production/tests/home-v2.test.js \
+          node --test metar-frontend/production/tests/connect*.test.js \
+            metar-frontend/production/tests/home-v2.test.js \
             metar-frontend/production/tests/*.browser.cjs metar-frontend/production/tests/marketplace.browser.js \
             services/forum-plugin/user-center-pulse/reading-progress.test.js
 
@@ -176,6 +183,13 @@ jobs:
         run: make test-integration
       - name: Forum binding and Answer schema regressions
         run: make test-forum-integration
+      - name: Connect account and content isolation
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+          CONNECT_INTEGRATION_DSN: root:pulse_ci_test_only@tcp(127.0.0.1:3306)/community_connect_test?parseTime=true
+        run: |
+          docker exec "$MYSQL_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "CREATE DATABASE community_connect_test;"'
+          go test -race -count=1 ./services/forum-plugin/user-center-pulse/connect -run '^TestMySQLConnect$'
       - name: Community experience concurrency and reversal regressions
         env:
           MYSQL_CONTAINER: ${{ job.services.mysql.id }}

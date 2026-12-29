@@ -3,8 +3,8 @@
 
 # The repo root is not a Go module, so `./...` does not resolve across the
 # workspace. Every Go target lists module paths explicitly.
-GO_MODULES := ./services/forum-plugin/captcha-turnstile/... ./services/dnsprobe/... ./services/pulse/... ./services/forum-plugin/user-center-pulse/... ./services/intel/...
-GO_DIRS := services/dnsprobe services/pulse services/forum-plugin services/intel
+GO_MODULES := ./services/connect/... ./services/forum-plugin/captcha-turnstile/... ./services/dnsprobe/... ./services/pulse/... ./services/forum-plugin/user-center-pulse/... ./services/intel/...
+GO_DIRS := services/connect services/dnsprobe services/pulse services/forum-plugin services/intel
 
 help:
 	@echo "Meta Pulse monorepo"

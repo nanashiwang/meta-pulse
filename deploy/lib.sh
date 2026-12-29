@@ -175,7 +175,7 @@ compose() (
   local key
   for key in $(compgen -e); do
     case "$key" in
-      PULSE_*|NEWAPI_*|FORUM_*|INTEL_*|DNS_PROBE_*|COMPOSE_*|SSL_CERT_FILE|META_PULSE_CA_DIR|META_PULSE_MYSQL_IMAGE|META_PULSE_MYSQL_CLIENT_IMAGE) unset "$key" ;;
+      PULSE_*|NEWAPI_*|FORUM_*|INTEL_*|CONNECT_*|DNS_PROBE_*|COMPOSE_*|SSL_CERT_FILE|META_PULSE_CA_DIR|META_PULSE_MYSQL_IMAGE|META_PULSE_MYSQL_CLIENT_IMAGE) unset "$key" ;;
     esac
   done
   local -a compose_files=(-f "$COMPOSE_FILE")
@@ -200,6 +200,9 @@ compose() (
   local -a profiles=()
   if intel_enabled; then
     profiles=(--profile intel)
+  fi
+  if connect_enabled; then
+    profiles+=(--profile connect)
   fi
   if dnsprobe_enabled; then
     profiles+=(--profile dnsprobe)
@@ -409,6 +412,22 @@ backup_forum_data() {
   mkdir -p "$destination"
   chmod 700 "$destination"
   docker cp "$container:/data/." "$destination/" >/dev/null
+}
+
+# Optional and isolated: failure does not block the community. Stop a previously
+# enabled instance on explicit opt-out, without removing its private volume.
+connect_enabled() { [[ "$(env_value CONNECT_ENABLED)" == true ]]; }
+rollout_connect() {
+  case "$(env_value CONNECT_ENABLED)" in
+    '') return 0 ;;
+    false) compose --profile connect stop connect || return 1; return 0 ;;
+    true) ;;
+    *) warn 'CONNECT_ENABLED 必须为 true/false'; return 1 ;;
+  esac
+  if (( NO_BUILD == 0 )); then compose build connect || return 1; fi
+  compose up -d --no-deps connect || return 1
+  wait_for_service connect 60 || return 1
+  log 'METAR Connect 进程就绪；仍需独立验收外部连接和站点授权'
 }
 
 # Fixed zone/origin are intentionally not caller-controlled; production must

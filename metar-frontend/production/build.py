@@ -131,7 +131,7 @@ def build(output: Path, config_path: Path, verify: bool = False) -> None:
         "pulse-feed": (ROOT / "src/pulse-feed.js").read_text(encoding="utf-8"),
         "pulse-core": (ROOT / "src/pulse-core.js").read_text(encoding="utf-8"),
     }
-    for name in ('intents', 'home-v2', 'search-v2', 'knowledge-v2', 'creators', 'showcase', 'spotlight'):
+    for name in ('intents', 'home-v2', 'search-v2', 'knowledge-v2', 'creators', 'showcase', 'spotlight', 'connect', 'connect-market', 'connect-assistant'):
         sources[name] = (ROOT / 'src' / (name + '.js')).read_text(encoding='utf-8')
     # Keep one lazy studio entry. Attach the non-privileged achievement view
     # before the profile module dispatches its ready event.
@@ -199,9 +199,9 @@ def build(output: Path, config_path: Path, verify: bool = False) -> None:
     shutil.copyfile(ROOT / "src/personal-workspace.css", assets / "personal-workspace.css")
     (assets / "tag-shortcuts.js").write_text(sources["tag-shortcuts"], encoding="utf-8")
     (assets / "search-suggestions.js").write_text(sources["search-suggestions"], encoding="utf-8")
-    for name in ('intents', 'home-v2', 'search-v2', 'knowledge-v2', 'creators'):
+    for name in ('intents', 'home-v2', 'search-v2', 'knowledge-v2', 'creators', 'connect', 'connect-market', 'connect-assistant'):
         (assets / (name + '.js')).write_text(sources[name], encoding='utf-8')
-    for name in ('search-v2', 'knowledge-v2', 'marketplace-v2'):
+    for name in ('search-v2', 'knowledge-v2', 'marketplace-v2', 'connect', 'connect-market', 'connect-assistant'):
         shutil.copyfile(ROOT / 'src' / (name + '.css'), assets / (name + '.css'))
     studio_style = "\n".join((ROOT / 'src' / (module + '.css')).read_text(encoding='utf-8')
                              for module in ('creators', 'showcase', 'spotlight'))

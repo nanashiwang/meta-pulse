@@ -472,6 +472,7 @@ if (( INTEL_ROLLOUT == 1 )); then
   fi
 fi
 
+if ! rollout_connect; then warn "Connect 服务未就绪；不影响论坛浏览与登录，请单独检查"; fi
 if ! rollout_dnsprobe; then warn "DNS 探测服务更新失败，论坛与 Pulse 不受影响"; fi
 
 check_revisions installed

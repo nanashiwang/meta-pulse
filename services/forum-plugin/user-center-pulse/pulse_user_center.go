@@ -368,8 +368,10 @@ func (uc *UserCenter) RegisterUnAuthRouter(r *gin.RouterGroup) {
 	r.GET("/metar/ads", uc.homeAds("list", plugin.SiteURL))
 	r.GET("/metar/ads/:id", uc.homeAds("image", plugin.SiteURL))
 	r.GET("/metar/events", uc.eventHandler("list", nil, false, plugin.SiteURL))
+	r.POST("/metar/connect/read", uc.connectRead(connectForum))
 }
 func (uc *UserCenter) RegisterAuthUserRouter(r *gin.RouterGroup) {
+	r.GET("/metar/connect/identity", connectIdentity(connectSession, connectForum))
 	uc.registerCreators(r, answerSessionUserID, plugin.SiteURL)
 	uc.registerSpotlight(r, answerSessionUserID, plugin.SiteURL)
 	uc.registerCommunityRoutes(r, answerSessionUserID, plugin.SiteURL)

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'connect.dart';
 import 'core.dart';
 
 // Nested routes can outlive the tab that opened them (notably during login).
@@ -1930,6 +1931,12 @@ class _Tools extends StatelessWidget {
             onTap: () => hub.assistant(context),
           ),
           CommunityRow(
+            icon: Icons.manage_search,
+            title: '小衡 · 社区检索',
+            hint: '联网查找公开讨论和已采纳答案',
+            onTap: () => openDiscovery(context, hub, ConnectSearch(hub: hub)),
+          ),
+          CommunityRow(
             icon: Icons.person_search_outlined,
             title: '查找创作者',
             hint: '按用户名访问公开主页',
@@ -1943,6 +1950,9 @@ class _Tools extends StatelessWidget {
           const SizedBox(height: 14),
           for (final (label, path, icon) in const [
             ('模型榜', '/models/leaderboard', Icons.analytics_outlined),
+            ('MCP 连接中心', '/connect', Icons.link),
+            ('AI 工具市场', '/connect/market', Icons.storefront_outlined),
+            ('小衡 · 联网助手', '/connect/assistant', Icons.travel_explore),
             ('Claude 访问环境检测', '/tools/network', Icons.network_check),
             ('社区周报草稿', '/knowledge?view=week', Icons.article_outlined),
             ('代码助手', '/knowledge?view=code', Icons.code),

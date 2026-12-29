@@ -15,6 +15,15 @@
   const columnURL = (id) => `/latest?column=${enc(id)}`;
   const studioURL = (name) => `/me?studio=${name}`;
   const feedURL = '/latest?order=following';
+  // Public directories have no access to the visitor's account. Use only a
+  // canonical server-returned username/column, not the current query string.
+  const libraryAddress = (kind, id) => {
+    if (kind === 'creator' ? !/^[a-zA-Z0-9._-]{1,50}$/.test(id) || id === '.' || id === '..'
+        : kind !== 'column' || !/^[1-9][0-9]{0,18}$/.test(id)) return '';
+    return `/mcp/library/${kind}/${id}`;
+  };
+  const libraryButton = (kind, id, t) => libraryAddress(kind, id)
+    ? button('library', t('复制知识库 MCP', 'Copy library MCP'), `data-kind="${kind}" data-id="${esc(id)}"`) : '';
   const link = (url, label, cls = '') => `<a data-router href="${esc(url)}" class="${cls}">${esc(label)}</a>`;
   const author = (u) => link(authorURL(u.username), u.display_name || `@${u.username}`, 'cr-name');
   const button = (op, label, data = '', cls = '') =>
@@ -383,7 +392,7 @@
         <div class="cr-identity"><div class="cr-person">${portrait(p)}<div><h2>${esc(p.display_name || p.username)}</h2><span class="cr-muted">@${esc(p.username)}</span></div></div>${action}</div>
         <p class="cr-signature" data-cr-signature>${esc(p.signature)}</p>
         <div class="cr-meta"><strong>Lv.${esc(p.level)}</strong><span>${esc(p.followers)} ${t('位关注者', 'followers')}</span>${award}
-        <a class="cr-link" href="/users/${enc(p.username)}">${t('论坛资料 ↗', 'Forum profile ↗')}</a></div>
+        <a class="cr-link" href="/users/${enc(p.username)}">${t('论坛资料 ↗', 'Forum profile ↗')}</a>${libraryButton('creator', p.username, t)}</div>
         ${marks.length ? `<div class="cr-badges">${marks.map((b) => `<span class="cr-medal" data-rank="${esc(b.level)}">${esc(b.name)}${b.earned_count > 1 ? ' × ' + esc(b.earned_count) : ''}</span>`).join('')}</div>` : ''}
         ${badges === null ? note(t('暂时无法核对成就。', 'Achievements are temporarily unavailable.')) : ''}</section>`;
     }
@@ -501,7 +510,7 @@
       return panel(
         link('/knowledge?view=series', t('← 发现更多专栏', '← Discover more columns'), 'cr-link') +
           heading(c.name, this.relationship({ column: c.id }, state)) +
-          `<div class="cr-meta">${author(c.author)} · ${esc(c.subscribers)} ${t('关注', 'followers')}</div>` +
+          `<div class="cr-meta">${author(c.author)} · ${esc(c.subscribers)} ${t('关注', 'followers')}${libraryButton('column', c.id, t)}</div>` +
           (c.description ? note(c.description) : '') +
           (articles.length
             ? `<div class="cr-tools">${chapter(articles[0], t('从第一篇读起', 'Start reading'), 'cr-btn cr-primary')}
@@ -840,6 +849,18 @@
       }
       if (this.pending) return;
       switch (d.cr) {
+        case 'library': {
+          const path = libraryAddress(d.kind, d.id);
+          if (!path) return;
+          const url = root.location.origin + path;
+          const done = (ok) => {
+            if (!this.current()) return;
+            const status = ok ? t('已复制本库的公开 MCP 地址。', 'Public library MCP address copied.') : url;
+            this.notify(status, ' ' + link('/connect', t('查看连接方法', 'How to connect'), 'cr-link'));
+          };
+          if (!root.navigator?.clipboard?.writeText) return done(false);
+          return root.navigator.clipboard.writeText(url).then(() => done(true), () => done(false));
+        }
         case 'forget-chapter':
           try {
             root.sessionStorage.removeItem(this.chapterKey);

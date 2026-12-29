@@ -27,7 +27,15 @@
   const pulse = new PulseAdapter(answer);
   let growth = null, pulseAdmin = null, chatView = null, chatModeration = null, memberView = null, operationsView = null, marketplaceView = null, modelsView = null, modelsAdminView = null, publishingView = null, toolsView = null, awardsView = null;
   // Single tool inventory for the top-bar menu and the /tools hub.
+  const connectPages = new Map([
+    ['/connect', ['connect', 'MetarConnect']],
+    ['/connect/assistant', ['connect-assistant', 'MetarConnectAssistant']],
+    ['/connect/market', ['connect-market', 'MetarConnectMarket']],
+  ]);
   const TOOLS = Object.freeze([
+    {path:'/connect', zh:'MCP 连接中心', en:'MCP connections', descriptionZh:'连接外部 AI，管理应用权限，接收并复核草稿。', descriptionEn:'Connect an AI client, manage access and review drafts.'},
+    {path:'/connect/assistant', zh:'小衡 · 社区助手', en:'Xiaoheng assistant', descriptionZh:'查找有原帖依据的解决办法，对比模型和社区作品。', descriptionEn:'Find sourced answers and compare models and projects.'},
+    {path:'/connect/market', zh:'AI 工具市场', en:'AI tool market', descriptionZh:'发现社区发布的 MCP、技能、智能体和工作流。', descriptionEn:'Explore community MCP servers, skills, agents and workflows.'},
     {path: '/tools/network', zh: 'Claude 访问环境检测', en: 'Claude environment check', descriptionZh: '六项设备信号评分、Claude 域名出口、WebRTC 与 DNS 状态，以及完整检测说明。', descriptionEn: 'Six local signals, Claude egress probes, WebRTC and DNS status, with a detailed guide.'},
   ]);
   let chatUnreadTimer = 0, chatUnreadBusy = false;
@@ -57,12 +65,51 @@
     return path === '/me' && query.has('studio') || path === '/latest' &&
       (query.has('creator') || query.has('column') || query.get('order') === 'following');
   }
+  // Keep the browser session on the same site. A route/identity change invalidates
+  // all outstanding calls, including grants, author-only drafts and market review.
+  function mountConnect(root, path) {
+    const auth = answer.token(), identity = identitySequence, sequence = navigationSequence;
+    const controller = new AbortController();
+    const live = () => !controller.signal.aborted && identity === identitySequence && sequence === navigationSequence && auth === answer.token();
+    const api = async (endpoint, {method = 'GET', body} = {}) => {
+      if (!live() || !/^\/connect\/(?:api|oauth)\//.test(endpoint)) throw Error('Invalid request');
+      const url = new URL(endpoint, location.origin);
+      if (url.origin !== location.origin || !/^\/connect\/(?:api|oauth)\//.test(url.pathname) || /[\\%]/.test(url.pathname)) throw Error('Invalid path');
+      const headers = { Accept: 'application/json' };
+      if (auth && !['/connect/api/status', '/connect/api/tool', '/connect/api/citation'].includes(url.pathname)) {
+        headers.Authorization = auth.startsWith('Bearer ') ? auth : 'Bearer ' + auth;
+      }
+      if (body !== undefined) headers['Content-Type'] = 'application/json';
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      controller.signal.addEventListener('abort', stop, {once:true});
+      const timer = setTimeout(stop, url.pathname === '/connect/api/summarize' ? 38000 : 16000);
+      try {
+        const res = await fetch(url.pathname + url.search, {method, headers, body:JSON.stringify(body), redirect:'error',
+          credentials:'omit', referrerPolicy:'no-referrer', cache:'no-store', signal:abort.signal});
+        const data = await res.json().catch(() => null);
+        if (!live() || !res.ok || !data || typeof data !== 'object') {
+          throw Object.assign(Error('Connect request unavailable'), {status: live() ? res.status : 0});
+        }
+        return data;
+      } finally {
+        clearTimeout(timer);
+        controller.signal.removeEventListener('abort', stop);
+      }
+    };
+    const options = {api, answer, user:currentUser, admin:isCommunityAdministrator(currentUser),
+      navigate: value => { if (live() && router.go(value)) navigate(); }};
+    const stop = window[connectPages.get(path)[1]].mount(root, options);
+    return () => { controller.abort(); if (typeof stop === 'function') stop(); };
+  }
   let extensionCleanup;
   function mountCommunityView(view) {
     extensionCleanup?.(); extensionCleanup = undefined;
     if (!view) return;
     const {path,query} = route();
-    if (view.querySelector?.('.community-discussions')) {
+    if (connectPages.has(path) && view.querySelector?.('[data-metar-connect]')) {
+      extensionCleanup = mountConnect(view.querySelector('[data-metar-connect]'), path);
+    } else if (view.querySelector?.('.community-discussions')) {
       try { extensionCleanup = window.MetarHomeV2?.mount(view, communityOptions()); }
       catch (_) { /* Optional display controls must never replace a usable feed. */ }
     } else if (path === '/knowledge' && view.querySelector?.('[data-knowledge-root]')) {
@@ -328,7 +375,7 @@
     if (path.startsWith('/model/')) return t('模型详情');
     if (path.startsWith('/question/')) return t("问题详情");
     if (path.startsWith('/topic/')) return t("话题");
-    return ({ '/awards': t('优秀内容评选'), '/admin/awards': t('评选审核'), '/me/replies': t('我回过的帖'), '/me/drafts': t('我的草稿'), '/events': t('近期活动'), '/admin/ads': '广告管理', '/admin/publishing': '内容运营', '/admin/operations': t('社区经营'), '/admin/events': t('活动管理'), '/chat': t('聊天'), '/admin/chat': t('聊天举报'), '/latest': t("最新话题"), '/topics': t("类别与标签"), '/admin/taxonomy': t('类别管理'), '/knowledge': t("知识库"), '/search': t("搜索"), '/models': t('模型评分榜'), '/models/leaderboard': t('模型评分榜'), '/admin/models': t('模型榜管理'), '/tools': t('工具'), '/tools/network': t('Claude 访问环境检测'), '/marketplace': t('Vibe Coding 集市'), '/marketplace/mine': t('我的集市发布'), '/marketplace/publish': t('发布到集市'), '/admin/marketplace': t('集市审核'), '/me/settings': t('账号设置'), '/me/badges': t('勋章'), '/me': t("个人空间"), '/me/bookmarks': t("我的收藏"), '/me/growth': t('社区成长'), '/me/notifications': t("通知中心"), '/settings/binding': t("账号绑定"), '/pulse': t("Pulse 权益"), '/admin/pulse': t("Pulse 配置"), '/publish': t("发布内容"), '/login': t("登录"), '/register': t("注册"), '/forgot': t("找回密码"), '/status': t("服务状态"), '/support': t("帮助中心"), '/guidelines': t("社区规范"), '/tos': t("服务条款"), '/privacy': t("隐私政策") })[path] || t("METAR 社区");
+    return ({ '/awards': t('优秀内容评选'), '/admin/awards': t('评选审核'), '/me/replies': t('我回过的帖'), '/me/drafts': t('我的草稿'), '/events': t('近期活动'), '/admin/ads': '广告管理', '/admin/publishing': '内容运营', '/admin/operations': t('社区经营'), '/admin/events': t('活动管理'), '/chat': t('聊天'), '/admin/chat': t('聊天举报'), '/latest': t("最新话题"), '/topics': t("类别与标签"), '/admin/taxonomy': t('类别管理'), '/knowledge': t("知识库"), '/search': t("搜索"), '/models': t('模型评分榜'), '/models/leaderboard': t('模型评分榜'), '/admin/models': t('模型榜管理'), '/connect': 'METAR Connect', '/connect/assistant': t('小衡 · 社区助手', 'Xiaoheng assistant'), '/connect/market': t('AI 工具市场', 'AI tool market'), '/tools': t('工具'), '/tools/network': t('Claude 访问环境检测'), '/marketplace': t('Vibe Coding 集市'), '/marketplace/mine': t('我的集市发布'), '/marketplace/publish': t('发布到集市'), '/admin/marketplace': t('集市审核'), '/me/settings': t('账号设置'), '/me/badges': t('勋章'), '/me': t("个人空间"), '/me/bookmarks': t("我的收藏"), '/me/growth': t('社区成长'), '/me/notifications': t("通知中心"), '/settings/binding': t("账号绑定"), '/pulse': t("Pulse 权益"), '/admin/pulse': t("Pulse 配置"), '/publish': t("发布内容"), '/login': t("登录"), '/register': t("注册"), '/forgot': t("找回密码"), '/status': t("服务状态"), '/support': t("帮助中心"), '/guidelines': t("社区规范"), '/tos': t("服务条款"), '/privacy': t("隐私政策") })[path] || t("METAR 社区");
   }
 
   function languageControl() {
@@ -538,7 +585,7 @@
     const { path, query } = route();
     const item = (url, label, icon) => link(url, I(icon) + `<span>${esc(label)}</span>`, `account-menu-link ${routeMatchesNavigation(path, query.toString(), url) ? 'active' : ''}`);
     const consoleBase = config.consoleUrl?.replace(/\/$/, '').replace(/\/console$/, '');
-    return `<aside class="personal-sidebar" aria-label="${t('我的空间')}"><div class="account-menu-group"><div class="account-menu-label">${t('我的空间')}</div>${item('/chat', t('聊天'), 'chat')}${item('/me', t('个人空间'), 'user')}${item('/me?studio=profile', t('创作者空间'), 'edit')}${item('/latest?order=following', t('关注动态'), 'chat')}${item('/me/growth', t('社区成长'), 'target')}${item('/me/replies', t('我回过的帖'), 'chat')}${item('/me/bookmarks', t('我的收藏'), 'bookmark')}${item('/settings/binding', t('账号绑定'), 'link')}${item('/me/badges', t('勋章'), 'trophy')}${item('/awards?view=honors', t('头衔与评选勋章'), 'trophy')}${item('/me/settings', t('账号设置'), 'settings')}${item('/me/notifications', t('通知中心'), 'bell')}${item('/me/drafts', t('我的草稿'), 'edit')}</div>${accountManagement(item)}<div class="account-menu-group personal-console-group"><div class="account-menu-label">${t('元衡服务')}</div>${item('/pulse', getLanguage() === 'en_US' ? 'Check-in & draw' : '签到抽奖', 'target')}${consoleBase ? outbound(consoleBase + '/console', t('元衡API'), 'account-menu-link') : ''}</div><div class="account-menu-group personal-logout">${external('/users/logout', I('external') + `<span>${t('退出登录')}</span>`, 'account-menu-link')}</div></aside>`;
+    return `<aside class="personal-sidebar" aria-label="${t('我的空间')}"><div class="account-menu-group"><div class="account-menu-label">${t('我的空间')}</div>${item('/chat', t('聊天'), 'chat')}${item('/me', t('个人空间'), 'user')}${item('/me?studio=profile', t('创作者空间'), 'edit')}${item('/latest?order=following', t('关注动态'), 'chat')}${item('/me/growth', t('社区成长'), 'target')}${item('/me/replies', t('我回过的帖'), 'chat')}${item('/me/bookmarks', t('我的收藏'), 'bookmark')}${item('/settings/binding', t('账号绑定'), 'link')}${item('/me/badges', t('勋章'), 'trophy')}${item('/awards?view=honors', t('头衔与评选勋章'), 'trophy')}${item('/me/settings', t('账号设置'), 'settings')}${item('/me/notifications', t('通知中心'), 'bell')}${item('/me/drafts', t('我的草稿'), 'edit')}${item('/connect', 'METAR Connect', 'link')}</div>${accountManagement(item)}<div class="account-menu-group personal-console-group"><div class="account-menu-label">${t('元衡服务')}</div>${item('/pulse', getLanguage() === 'en_US' ? 'Check-in & draw' : '签到抽奖', 'target')}${consoleBase ? outbound(consoleBase + '/console', t('元衡API'), 'account-menu-link') : ''}</div><div class="account-menu-group personal-logout">${external('/users/logout', I('external') + `<span>${t('退出登录')}</span>`, 'account-menu-link')}</div></aside>`;
   }
 
   const isHomePath = (path = route().path) => !creatorRoute(path,route().query) && /^\/(?:latest|questions|discover)?\/?$/.test(path);
@@ -607,7 +654,7 @@
     return `<header class="topbar">
       <button type="button" class="page-back" data-action="back" aria-label="${getLanguage() === 'en_US' ? 'Back to home' : '返回主界面'}"${isHomePath() ? ' hidden' : ''}>←<span> ${getLanguage() === 'en_US' ? 'Back' : '返回'}</span></button>
       ${link('/latest', LOGO + `<span class="brand-word" aria-hidden="true">${esc(config.siteName.toLowerCase())}</span>`, 'brand')}
-      <nav class="topnav" aria-label="${t("主导航")}">${link('/latest', t("社区"), active('/latest') || active('/question') || active('/topic') || active('/topics') ? 'active' : '')}${link('/knowledge', t('发现'), active('/knowledge') ? 'active' : '')}${link('/marketplace', t('集市'), active('/marketplace') ? 'active' : '')}${link('/models', t('模型榜'), active('/models') || active('/model') ? 'active' : '')}${link('/pulse', 'Pulse', active('/pulse') ? 'active' : '')}<a class="gift-nav" data-gift-nav data-router href="/events?view=gift" hidden><span></span><time></time></a>${toolsMenu(active('/tools'))}</nav>
+      <nav class="topnav" aria-label="${t("主导航")}">${link('/latest', t("社区"), active('/latest') || active('/question') || active('/topic') || active('/topics') ? 'active' : '')}${link('/knowledge', t('发现'), active('/knowledge') ? 'active' : '')}${link('/marketplace', t('集市'), active('/marketplace') ? 'active' : '')}${link('/models', t('模型榜'), active('/models') || active('/model') ? 'active' : '')}${link('/pulse', 'Pulse', active('/pulse') ? 'active' : '')}<a class="gift-nav" data-gift-nav data-router href="/events?view=gift" hidden><span></span><time></time></a>${toolsMenu(active('/tools') || active('/connect'))}</nav>
       <form class="searchbox" data-form="search" role="search"><button type="submit" class="search-submit" aria-label="${t("搜索社区")}">${I('search')}</button><input type="search" name="q" maxlength="60" aria-label="${t("搜索社区")}" placeholder="${t("搜索真实问题与回答…")}" value="${path === '/search' ? esc(route().query.get('q') || '') : ''}" autocomplete="off"><kbd>${/Mac|iPhone|iPad/.test(globalThis.navigator?.platform) ? '⌘ K' : 'Ctrl K'}</kbd></form>
       <div class="header-actions">
         <a href="/download" data-router class="client-entry" aria-label="${t('客户端下载')}" title="${t('客户端下载')}">${I('download')}<span>${t('客户端下载')}</span><b aria-hidden="true">App</b></a>
@@ -1949,6 +1996,16 @@
       modelsView = new window.MetarModels.View();
       return await modelsView.page(path, route().query);
     }
+    if (connectPages.has(path)) {
+      await identityReady;
+      const assets = [loadPage(...connectPages.get(path))];
+      if (path !== '/connect/market') assets.push(loadFeatureScript('drafts-store', 'MetarDrafts'));
+      if (path === '/connect/assistant' && isCommunityAdministrator(currentUser)) {
+        assets.push(loadFeatureScript('analytics', 'MetarOperations'));
+      }
+      await Promise.all(assets);
+      return '<section data-metar-connect></section>';
+    }
     if (path === '/tools' || path.startsWith('/tools/')) {
       // Public client-side tools: no identity wait and no Answer, Pulse or Intel dependency.
       await loadFeatureScript('tools', 'MetarTools');
@@ -2355,7 +2412,7 @@
     const sequence = ++navigationSequence;
     const key = location.pathname + location.search;
     const session = answer.token();
-    const specialView = creatorRoute(route().path,route().query) || route().path === '/knowledge';
+    const specialView = creatorRoute(route().path,route().query) || route().path === '/knowledge' || connectPages.has(route().path);
     const restorePublic = !specialView && preservePublicView && shellReady && window.MetarLoading.canRetain(route().path, key, renderedKey, getLanguage(), renderedLanguage, session === renderedSession);
     // bfcache restores the complete stream: do not truncate it to the first 50.
     if (restorePublic && restore && document.querySelector('#view [data-discussion-stream]')) {

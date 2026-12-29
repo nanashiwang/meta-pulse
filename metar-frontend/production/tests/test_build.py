@@ -144,7 +144,7 @@ class ProductionBuildTest(unittest.TestCase):
             self.assertNotIn('BUILD_ASSET_VERSIONS', script)
             for component in ('MetarShowcase', 'MetarSpotlight', 'MetarCreators'):
                 self.assertIn(component, (dist / 'assets/creators.js').read_text(encoding='utf-8'))
-            for name in ('search-v2', 'knowledge-v2', 'creators', 'marketplace'):
+            for name in ('search-v2', 'knowledge-v2', 'creators', 'marketplace', 'connect', 'connect-market', 'connect-assistant'):
                 self.assertNotIn('/metar-assets/' + name + '.js', index)
                 for f in (name + '.js', ('marketplace-v2' if name == 'marketplace' else name) + '.css'):
                     self.assertEqual(versions[f], hashlib.sha256((dist / 'assets' / f).read_bytes()).hexdigest()[:16])

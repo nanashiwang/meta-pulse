@@ -445,3 +445,17 @@ test('an incomplete badge catalog does not replace a valid saved selection with 
   assert.equal(saved.badge_mode, 'chosen');
   assert.deepEqual(saved.badges, ['Z3']);
 });
+
+test('copy public library address from the confirmed creator or column, never the page query', async t => {
+  const p = await open(t, 340);
+  await p.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => { window.copied = text; }}});
+  });
+  for (const [search, target] of [['creator=amy', 'creator/amy'], ['column=8', 'column/8']]) {
+    await view(p, search);
+    await p.locator('[data-cr="library"]').click();
+    assert.equal(await p.evaluate(() => window.copied), 'https://forum.test/mcp/library/' + target);
+    await fits(p);
+  }
+  assert.deepEqual(await writes(p), []);
+});

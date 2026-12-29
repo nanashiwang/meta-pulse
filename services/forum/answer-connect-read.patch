@@ -1,0 +1,220 @@
+diff --git a/internal/controller/question_controller.go b/internal/controller/question_controller.go
+--- a/internal/controller/question_controller.go
++++ b/internal/controller/question_controller.go
+@@ -266 +266,5 @@ func (qc *QuestionController) GetQuestion(ctx *gin.Context) {
+-	info, err := qc.questionService.GetQuestionAndAddPV(ctx, id, userID, req)
++	read := qc.questionService.GetQuestionAndAddPV
++	if metarConnectQuestionRead(ctx, userID) {
++		read = qc.questionService.GetQuestion
++	}
++	info, err := read(ctx, id, userID, req)
+diff --git a/internal/controller/metar_connect_read.go b/internal/controller/metar_connect_read.go
+new file mode 100644
+--- /dev/null
++++ b/internal/controller/metar_connect_read.go
+@@ -0,0 +1,34 @@
++package controller
++
++import (
++	"net/http"
++	"net/netip"
++	"regexp"
++
++	"github.com/gin-gonic/gin"
++)
++
++var metarConnectIDQuery = regexp.MustCompile(`^id=[A-Za-z0-9]{1,20}$`)
++
++// A metric distinction, never an identity or permission check. The gateway
++// always adds forwarding headers. Only match the exact anonymous catalog GET
++// on the internal service, using the actual socket peer, not Gin's ClientIP.
++// Any change to that request falls back to the ordinary counted page view.
++func metarConnectQuestionRead(c *gin.Context, userID string) bool {
++	const path = "/answer/api/v1/question/info"
++	r := c.Request
++	if userID != "" || r.Method != http.MethodGet || c.FullPath() != path ||
++		r.URL.Path != path || r.RequestURI != path+"?"+r.URL.RawQuery || !metarConnectIDQuery.MatchString(r.URL.RawQuery) ||
++		(r.Host != "forum" && r.Host != "forum:80") || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
++		return false
++	}
++	peer, err := netip.ParseAddrPort(r.RemoteAddr)
++	if err != nil || peer.Port() == 0 || peer.Addr().Zone() != "" || !peer.Addr().Unmap().IsPrivate() {
++		return false
++	}
++	// Closed header set excludes proxy headers (even empty ones), browser
++	// context, cookies and authorization. A User-Agent alone does nothing.
++	return len(r.Header) == 4 && len(r.Header.Values("User-Agent")) == 1 &&
++		r.UserAgent() == "METAR-Connect/1.0" && r.Header.Get("Accept") == "application/json" &&
++		r.Header.Get("Accept-Language") == "zh-CN" && r.Header.Get("Accept-Encoding") == "identity"
++}
+diff --git a/internal/controller/metar_connect_read_test.go b/internal/controller/metar_connect_read_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/controller/metar_connect_read_test.go
+@@ -0,0 +1,166 @@
++package controller
++
++import (
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	"github.com/apache/answer/internal/base/data"
++	"github.com/apache/answer/internal/entity"
++	"github.com/apache/answer/internal/repo/question"
++	"github.com/apache/answer/internal/repo/revision"
++	"github.com/apache/answer/internal/repo/tag"
++	tags "github.com/apache/answer/internal/repo/tag_common"
++	"github.com/apache/answer/internal/schema"
++	"github.com/apache/answer/internal/service/content"
++	"github.com/apache/answer/internal/service/object_info"
++	"github.com/apache/answer/internal/service/question_common"
++	"github.com/apache/answer/internal/service/rank"
++	"github.com/apache/answer/internal/service/tag_common"
++	"github.com/apache/answer/internal/service/user_common"
++	"github.com/apache/answer/pkg/uid"
++	"github.com/gin-gonic/gin"
++)
++
++const connectDetail = "/answer/api/v1/question/info"
++const connectQuestionID = "10010000000000001"
++
++func connectDetailRequest(id string) *http.Request {
++	req := httptest.NewRequest(http.MethodGet, connectDetail+"?id="+id, nil)
++	req.Host, req.RemoteAddr = "forum", "172.19.0.4:42000"
++	req.Header.Set("User-Agent", "METAR-Connect/1.0")
++	req.Header.Set("Accept", "application/json")
++	req.Header.Set("Accept-Language", "zh-CN")
++	req.Header.Set("Accept-Encoding", "identity")
++	return req
++}
++
++func TestMetarConnectReadBoundary(t *testing.T) {
++	// Use Gin routing, not a manufactured FullPath. A changed route, peer,
++	// subject or request must select the normal path, never a new privilege.
++	check := func(req *http.Request, user string, want bool) {
++		t.Helper()
++		engine := gin.New()
++		called := false
++		engine.Handle(req.Method, req.URL.Path, func(c *gin.Context) {
++			called = true
++			if metarConnectQuestionRead(c, user) != want {
++				t.Errorf("wrong view policy for %s %s, peer %s", req.Method, req.URL.Path, req.RemoteAddr)
++			}
++		})
++		engine.ServeHTTP(httptest.NewRecorder(), req)
++		if !called {
++			t.Fatal("route not reached")
++		}
++	}
++	request := func() *http.Request { return connectDetailRequest(connectQuestionID) }
++	check(request(), "", true)
++	check(request(), "authenticated", false)
++	for _, peer := range []string{"[fd00::2]:3456", "[::ffff:10.1.2.3]:80", "192.168.3.8:8080"} {
++		req := request()
++		req.Host = "forum:80"
++		req.RemoteAddr = peer
++		check(req, "", true)
++	}
++	for _, peer := range []string{"192.0.2.1:42", "127.0.0.1:42", "[::1]:42", "[2001:db8::2]:42", "169.254.1.1:42", "172.17.0.1", "10.0.0.2:0", ""} {
++		req := request()
++		req.RemoteAddr = peer
++		check(req, "", false)
++	}
++	for _, host := range []string{"community.example", "forum.example", "forum:443", "forum.", ""} {
++		req := request()
++		req.Host = host
++		check(req, "", false)
++	}
++	for _, h := range []string{"X-Forwarded-For", "X-Forwarded-Proto", "Forwarded", "X-Real-IP", "Via", "Cookie", "Authorization", "Origin", "Referer", "Sec-Fetch-Site", "X-Extra"} {
++		req := request()
++		req.Header.Set(h, "")
++		check(req, "", false)
++	}
++	for _, change := range []func(*http.Request){
++		func(r *http.Request) { r.Method = http.MethodHead },
++		func(r *http.Request) { r.Method = http.MethodPost },
++		func(r *http.Request) { r.URL.Path = "/answer/api/v1/answer/info"; r.RequestURI = r.URL.RequestURI() },
++		func(r *http.Request) { r.RequestURI = "/answer/api/v1/question/%69nfo?" + r.URL.RawQuery },
++		func(r *http.Request) { r.URL.RawQuery += "&id=2"; r.RequestURI = r.URL.RequestURI() },
++		func(r *http.Request) { r.ContentLength = 42 },
++		func(r *http.Request) { r.Header.Set("User-Agent", "browser") },
++		func(r *http.Request) { r.Header.Add("User-Agent", "browser") },
++		func(r *http.Request) { r.Header.Del("Accept"); r.Header.Set("Forwarded", "for=10.0.0.1") },
++	} {
++		req := request()
++		change(req)
++		check(req, "", false)
++	}
++}
++
++func TestMetarConnectReadViews(t *testing.T) {
++	// Real controller, permissions, service and view counter, isolated SQLite.
++	db, err := data.NewDB(false, &data.Database{Driver: "sqlite", Connection: ":memory:"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer db.Close()
++	db.SetMaxOpenConns(1)
++	if err = db.Sync(new(entity.Question), new(entity.Tag), new(entity.TagRel), new(entity.Revision)); err != nil {
++		t.Fatal(err)
++	}
++	const pending = "10010000000000002"
++	const deleted = "10010000000000003"
++	for id, status := range map[string]int{connectQuestionID: entity.QuestionStatusAvailable, pending: entity.QuestionStatusPending, deleted: entity.QuestionStatusDeleted} {
++		_, err = db.Insert(&entity.Question{ID: id, UserID: "0", LastEditUserID: "0", LastAnswerID: "0", Title: "sample", OriginalText: "body", ParsedText: "<p>body</p>", Status: status, Show: entity.QuestionShow, ViewCount: 7})
++		if err != nil {
++			t.Fatal(err)
++		}
++	}
++	d := &data.Data{DB: db}
++	qr := question.NewQuestionRepo(d, nil)
++	tc := tag_common.NewTagCommonService(tags.NewTagCommonRepo(d, nil), tag.NewTagRelRepo(d, nil), nil, nil, nil, nil)
++	users := usercommon.NewUserCommon(nil, nil, nil, nil)
++	common := questioncommon.NewQuestionCommon(qr, nil, nil, nil, tc, users, nil, nil, nil, nil, nil, revision.NewRevisionRepo(d, nil), nil, d)
++	service := content.NewQuestionService(nil, qr, nil, tc, nil, common, users, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
++	ranks := rank.NewRankService(users, nil, object_info.NewObjService(nil, qr, nil, nil, tc), nil, nil, nil)
++	controller := NewQuestionController(service, nil, ranks, nil, nil, nil)
++	engine := gin.New()
++	engine.GET(connectDetail, controller.GetQuestion)
++	read := func(req *http.Request, wantCode, wantViews int) {
++		t.Helper()
++		rec := httptest.NewRecorder()
++		engine.ServeHTTP(rec, req)
++		if rec.Code != wantCode {
++			t.Fatalf("status %d, want %d", rec.Code, wantCode)
++		}
++		var result struct {
++			Data *schema.QuestionInfoResp `json:"data"`
++		}
++		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
++			t.Fatal(err)
++		}
++		if wantCode == 200 && (result.Data == nil || result.Data.Title != "sample" || result.Data.Content != "body" || result.Data.ViewCount != wantViews) {
++			t.Fatal("wrong detail or response count")
++		}
++		if wantCode != 200 && result.Data != nil {
++			t.Fatal("unexpected non-public detail")
++		}
++		q, ok, err := qr.GetQuestion(req.Context(), uid.DeShortID(req.URL.Query().Get("id")))
++		if err != nil || !ok || q.ViewCount != wantViews {
++			t.Fatalf("unexpected persisted views, want %d", wantViews)
++		}
++	}
++	read(connectDetailRequest(connectQuestionID), 200, 7)
++	read(connectDetailRequest(uid.EnShortID(connectQuestionID)), 200, 7)
++	gateway := connectDetailRequest(connectQuestionID)
++	gateway.Header.Set("X-Forwarded-For", "192.0.2.1")
++	read(gateway, 200, 8)
++	browser := connectDetailRequest(connectQuestionID)
++	browser.Header.Set("User-Agent", "browser")
++	read(browser, 200, 9)
++	read(connectDetailRequest(connectQuestionID), 200, 9)
++	for _, id := range []string{pending, deleted} {
++		read(connectDetailRequest(id), 404, 7)
++		public := connectDetailRequest(id)
++		public.Host = "community.example"
++		read(public, 404, 8) // Preserve Answer's pre-visibility counting order.
++	}
++}

@@ -286,3 +286,12 @@ Pulse 抽奖卡显示对应闪电奖品的实际附加经验；已确认结果�
 ## 小衡 Bot 绑定（2026-12-26）
 
 [个人空间与账号绑定](../metar-frontend/production/src/app.js) → [小衡 Bot 绑定](../metar-frontend/production/src/assistant-binding.js)。登录的本人从账号快捷入口或原有绑定页发起，回到网页核对 QQ 和群，分别授权，撤销不改变元衡绑定。组件按需加载；站点未接入时明确提示。见[自助流程回归](../metar-frontend/production/tests/assistant-binding.test.js)和[决策](../.agents/notes/implemented/feature/2026-12-26-xiaoheng-binding.md)。
+
+## METAR Connect（v0.4.0）
+
+| 能力与入口 | 实现和权限 | 数据与回归 |
+|---|---|---|
+| 工具 → [连接中心](../metar-frontend/production/src/connect.js)，公开查询、按应用授权、撤销、本人待审草稿 | [服务](../services/connect/cmd/connect/main.go)、[授权](../services/connect/internal/consent/)、[白名单数据源](../services/connect/internal/catalog/)、[个人工具](../services/connect/internal/personal/) | [Answer 本人投影](../services/forum-plugin/user-center-pulse/connect/)、[SDK 流程](../services/connect/cmd/connect/main_test.go)、[网页](../metar-frontend/production/tests/connect.test.js) |
+| 作者与专栏 → 复制知识库 MCP | [创作者空间](../metar-frontend/production/src/creators.js) 与 [限定目录](../services/connect/internal/library/) | 仅本作者公开主帖或本栏章节，逐次复核；[浏览器](../metar-frontend/production/tests/creators.browser.cjs) |
+| 工具 → [工具市场](../metar-frontend/production/src/connect-market.js) | [目录和开发者中心](../services/connect/internal/market/)，本人投稿、独立管理员审阅 | 公开原帖与经审版本；[入口回归](../metar-frontend/production/tests/connect-market.test.js) |
+| 工具 → [小衡联网助手](../metar-frontend/production/src/connect-assistant.js)，[App 工具箱](../mobile/lib/connect.dart) | [站内公共分发](../services/connect/internal/server/)，经营数据另验管理员；[自动日报](../services/connect/internal/briefing/) | [助手回归](../metar-frontend/production/tests/connect-assistant.test.js)、[App 回归](../mobile/test/connect_test.dart)，[验收](CONNECT.md) |
