@@ -16,7 +16,7 @@ Status: implemented
 
 ## Verification
 
-匿名完整下载 Android 内测包，字节数、SHA-256 和签名校验通过；移动预发布指向已验证客户端提交，未影响服务端稳定版。验证[网页入口](../../../../metar-frontend/production/tests/home-v2.test.js)、[正式构建深链接与点击下载](../../../../metar-frontend/production/tests/navigation-v2.browser.cjs)、原生浏览页导航、共享路由、前端资源和二维码识别。覆盖访客、登录成员、身份查询失败、主题、语言、窄屏、返回路径和 iOS 禁用；没有在真机上安装。320 像素英文页在较宽系统字体下会挤出账号按钮；窄屏保留具备无障碍名称的返回箭头，另以加宽字体复测页头。
+匿名完整下载 Android 1.1.1 Build 8（版本码 2008，21,156,037 字节），核对 SHA-256 并确认与 Build 7 使用相同签名；移动预发布指向已验证客户端提交，未影响服务端稳定版。验证[网页入口](../../../../metar-frontend/production/tests/home-v2.test.js)、[正式构建深链接与点击下载](../../../../metar-frontend/production/tests/navigation-v2.browser.cjs)、原生浏览页导航、共享路由、前端资源和二维码识别。覆盖访客、登录成员、身份查询失败、主题、语言、窄屏、返回路径和 iOS 禁用；没有在真机上安装。320 像素英文页在较宽系统字体下会挤出账号按钮；窄屏保留具备无障碍名称的返回箭头，另以加宽字体复测页头。
 
 ## Consequences
 

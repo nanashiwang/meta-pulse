@@ -104,14 +104,15 @@ chromiumTest('app download is public, the APK is explicit and iOS stays disabled
       assert.ok(await page.getByRole('button',{name:english?'Back to home':'返回主界面'}).isVisible());
       assert.equal(new URL(page.url()).pathname,'/download');
       assert.equal(await button.getAttribute('aria-current'),'page');
+      assert.match(await screen.locator('.client-version').innerText(), /v1\.1\.1 .*Build 8 · Android 8\+ · ARM64 · 20\.2 MiB/);
       const android=screen.locator('a.client-android');
-      assert.equal(await android.getAttribute('href'),'https://github.com/nanashiwang/meta-pulse/releases/download/android-1.1.1-beta.7/METAR-Community-1.1.1-arm64.apk');
+      assert.equal(await android.getAttribute('href'),'https://github.com/nanashiwang/meta-pulse/releases/download/android-1.1.1-beta.8/METAR-Community-1.1.1-build8-arm64.apk');
       assert.equal(await android.getAttribute('referrerpolicy'),'no-referrer');
       assert.ok(await screen.getByRole('button',{name:english?'iOS In development':'iOS 待开发中'}).isDisabled());
       assert.equal(await screen.locator('a[href^="https:"]').count(),1);
       assert.equal(await screen.locator('.client-qr').isVisible(),width>720);
       await screen.locator('summary').click();
-      assert.equal(await screen.locator('code').textContent(),'1aa966751d17d48cb1f53a4923e6ff95d91cf23c6ad7be2cd9f18096a223e8c5');
+      assert.equal(await screen.locator('code').textContent(),'3e6a8c47244e348acd9547b10cff30be3f5e9fdad34a8c4a743af56eff4ac933');
       assert.ok(await clear());
       await page.goBack();await page.locator('.home-lobby-row').waitFor();
       await page.locator('details.header-more summary').click();

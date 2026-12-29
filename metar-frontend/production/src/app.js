@@ -1856,8 +1856,8 @@
   function downloadPage() {
     // Pin the reviewed Android beta, not the server's rolling release. The iOS
     // status is intentionally not a link: an unsigned build is not installable.
-    const apk = 'https://github.com/nanashiwang/meta-pulse/releases/download/android-1.1.1-beta.7/METAR-Community-1.1.1-arm64.apk';
-    const digest = '1aa966751d17d48cb1f53a4923e6ff95d91cf23c6ad7be2cd9f18096a223e8c5';
+    const apk = 'https://github.com/nanashiwang/meta-pulse/releases/download/android-1.1.1-beta.8/METAR-Community-1.1.1-build8-arm64.apk';
+    const digest = '3e6a8c47244e348acd9547b10cff30be3f5e9fdad34a8c4a743af56eff4ac933';
     return `<article class="client-page">
       <section class="client-intro" aria-labelledby="client-heading">
         <div class="client-copy">
@@ -1869,7 +1869,7 @@
               <a class="client-android" href="${apk}" download rel="noopener noreferrer" referrerpolicy="no-referrer">
                 ${I('download')}<span>${t('下载 Android 版')}</span>
               </a>
-              <div class="client-version">v1.1.1 ${t('内测版')} · Android 8+ · ARM64 · 20.2 MiB</div>
+              <div class="client-version">v1.1.1 ${t('内测版')} · Build 8 · Android 8+ · ARM64 · 20.2 MiB</div>
               <button type="button" class="client-ios" disabled>${I('phone')} iOS <span>${t('待开发中')}</span></button>
             </div>
             <figure class="client-qr"><img src="${assetURL('community-download-qr.png')}" alt="${t('下载页二维码')}" width="148" height="148"><figcaption>${t('安卓手机扫码打开下载页')}</figcaption></figure>

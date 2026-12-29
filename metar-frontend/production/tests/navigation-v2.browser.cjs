@@ -158,7 +158,7 @@ test('download deep link works as a guest; no asset host request until Android i
   await page.route(url, async route => {
     calls.push(route.request().method());
     await route.fulfill({ status: 200, body: 'synthetic Android fixture', contentType: 'application/vnd.android.package-archive',
-      headers: { 'Content-Disposition': 'attachment; filename="METAR-Community-1.1.1-arm64.apk"' } });
+      headers: { 'Content-Disposition': 'attachment; filename="METAR-Community-1.1.1-build8-arm64.apk"' } });
   });
   await page.locator('.client-ios').evaluate(button => button.click());
   assert.deepEqual(calls, []);
