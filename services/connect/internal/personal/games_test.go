@@ -6,13 +6,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
 func TestOptionalGamesFailClosedAndDropProviderFields(t *testing.T) {
-	var paired bool
+	var paired atomic.Bool
 	answer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !paired {
+		if !paired.Load() {
 			w.WriteHeader(403)
 			return
 		}
@@ -33,9 +34,9 @@ func TestOptionalGamesFailClosedAndDropProviderFields(t *testing.T) {
 			t.Fatal("enabled without private trust material")
 		}
 	}
-	calls := 0
+	var calls atomic.Int32
 	provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
+		calls.Add(1)
 		var in map[string]any
 		json.NewDecoder(r.Body).Decode(&in)
 		if in["subject"] != "101" || in["account"] != "202" || r.Header.Get("Authorization") != "" || r.Header.Get("X-Connect-Bridge") != "" {
@@ -49,10 +50,10 @@ func TestOptionalGamesFailClosedAndDropProviderFields(t *testing.T) {
 	}))
 	defer provider.Close()
 	tools := bridge.gameTools(provider.Client(), provider.URL)
-	if _, err := tools[0].Run(context.Background(), "101", nil); err == nil || calls != 0 {
+	if _, err := tools[0].Run(context.Background(), "101", nil); err == nil || calls.Load() != 0 {
 		t.Fatal("unpaired read")
 	}
-	paired = true
+	paired.Store(true)
 	for _, d := range tools {
 		data, err := d.Run(context.Background(), "101", nil)
 		raw, _ := json.Marshal(data)
@@ -60,7 +61,7 @@ func TestOptionalGamesFailClosedAndDropProviderFields(t *testing.T) {
 			t.Fatal("projection failure")
 		}
 	}
-	if calls != 2 {
+	if calls.Load() != 2 {
 		t.Fatal("provider not called")
 	}
 	for _, v := range []string{`{}`, `{"plots":[{"slot":1,"status":"invalid"}]}`, `{"plots":[{"slot":1,"status":"idle"}],"ready":1}`} {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,9 +15,9 @@ import (
 )
 
 func TestBridgeSessionAndMemberAreSeparate(t *testing.T) {
-	calls := 0
+	var calls atomic.Int32
 	forum := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
+		calls.Add(1)
 		if r.Header.Get("Cookie") != "" {
 			t.Error("unexpected cookie")
 		}
@@ -70,7 +71,7 @@ func TestBridgeSessionAndMemberAreSeparate(t *testing.T) {
 			}
 		}
 	}
-	if calls != 3 || NewBridge(forum.URL, "").Active(ctx, who) {
+	if calls.Load() != 3 || NewBridge(forum.URL, "").Active(ctx, who) {
 		t.Error("disabled bridge made reads")
 	}
 }

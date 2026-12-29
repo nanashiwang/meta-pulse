@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/nanashiwang/meta-pulse/services/connect/internal/tool"
@@ -116,9 +117,9 @@ func TestOptionalSummaryIsolation(t *testing.T) {
 	if _, err := NewSummary("http://example.invalid", "test", "test"); err == nil {
 		t.Error("non-TLS enabled")
 	}
-	var calls int
+	var calls atomic.Int32
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
+		calls.Add(1)
 		var body struct{ Messages []struct{ Content string } }
 		if json.NewDecoder(r.Body).Decode(&body) != nil || len(body.Messages) != 2 || body.Messages[1].Content != "{\"title\":\"example\"}" {
 			t.Error("unexpected summary data")
@@ -130,7 +131,7 @@ func TestOptionalSummaryIsolation(t *testing.T) {
 	if _, err := fn(context.Background(), json.RawMessage(`{"password":"example"}`)); err == nil {
 		t.Error("secret not rejected")
 	}
-	if text, err := fn(context.Background(), json.RawMessage(`{"title":"example","filters":{"q":"do not forward"},"source_url":"https://example.invalid/?q=test","author":"omitted"}`)); err != nil || text != "A summary" || calls != 1 {
+	if text, err := fn(context.Background(), json.RawMessage(`{"title":"example","filters":{"q":"do not forward"},"source_url":"https://example.invalid/?q=test","author":"omitted"}`)); err != nil || text != "A summary" || calls.Load() != 1 {
 		t.Error("summary isolation failed")
 	}
 }

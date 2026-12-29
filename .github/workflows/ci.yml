@@ -54,10 +54,11 @@ jobs:
       - name: Test
         run: make test
 
-      - name: Connect race and isolated image checks
-        run: |
-          go test -race ./services/connect/...
-          docker build -f services/connect/Dockerfile -t metar-connect:ci .
+      - name: Connect race checks
+        run: go test -race -count=1 ./services/connect/...
+
+      - name: Connect isolated image
+        run: docker build -f services/connect/Dockerfile -t metar-connect:ci .
 
       - name: DNS probe race and image checks
         run: |
