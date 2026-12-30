@@ -106,11 +106,16 @@ func (s *Server) open() error {
 	}
 	for id, c := range s.db.Clients {
 		raw, ok := strings.CutPrefix(id, nativePrefix)
-		if !ok || !validDigest(raw) || !c.valid(true) || c.ExpiresAt <= 0 {
+		if !ok || !validDigest(raw) || !s.validClient(c, true) || c.ExpiresAt <= 0 {
 			return errStorage
 		}
 	}
 	changed := s.prune(s.now().Unix())
+	// Keep registrations across restarts, but never reactivate an administrator session.
+	if s.admin != nil && len(s.db.Grants) > 0 {
+		clear(s.db.Grants)
+		changed = true
+	}
 	for id, g := range s.db.Grants {
 		// Removing or changing a static registration invalidates old grants
 		// instead of silently transferring them to the next client.
@@ -121,7 +126,7 @@ func (s *Server) open() error {
 			continue
 		}
 		if !validDigest(id) || !validSubject(g.Subject) || !validDigest(g.CodeHash) || !validDigest(g.Challenge) ||
-			(g.TokenHash != "" && !validDigest(g.TokenHash)) || !subset(g.Scopes, c.allowed()) || !slices.Contains(c.Redirects, g.Redirect) ||
+			(g.TokenHash != "" && !validDigest(g.TokenHash)) || !subset(g.Scopes, s.allowed(c)) || !slices.Contains(c.Redirects, g.Redirect) ||
 			(c.ExpiresAt > 0 && g.ExpiresAt > c.ExpiresAt) {
 			return errStorage
 		}

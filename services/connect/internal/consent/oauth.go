@@ -50,7 +50,7 @@ func (s *Server) authorize(r *http.Request) reply {
 			return badRequest()
 		}
 	}
-	a.scopes = []string{defaultScope}
+	a.scopes = []string{s.initial}
 	if q.Has("scope") {
 		a.scopes = strings.Split(q.Get("scope"), " ")
 	}
@@ -60,7 +60,7 @@ func (s *Server) authorize(r *http.Request) reply {
 		if !ok || !slices.Contains(c.Redirects, a.redirect) {
 			return badRequest()
 		}
-		if !subset(a.scopes, c.allowed()) || !subset(a.scopes, s.enabled) {
+		if !subset(a.scopes, s.allowed(c)) || !subset(a.scopes, s.enabled) {
 			return failure(400, "invalid_scope")
 		}
 		if len(s.pending) >= maxPending {
@@ -69,7 +69,11 @@ func (s *Server) authorize(r *http.Request) reply {
 		a.expiresAt = c.deadline(now + consentLifetime)
 		id := randomID()
 		s.pending[digest(id)] = a
-		return reply{status: 302, location: "/connect?consent=" + id}
+		key := "consent"
+		if s.admin != nil {
+			key = "admin_consent"
+		}
+		return reply{status: 302, location: "/connect?" + key + "=" + id}
 	})
 }
 
@@ -115,9 +119,25 @@ func (s *Server) token(r *http.Request) reply {
 		return invalid
 	}
 	hash, challenge := digest(v.Get("code")), digest(verifier)
+	// Verify a matching PKCE exchange before a remote role lookup. Do not
+	// block the state lock on a network call; the locked path rechecks the grant.
+	var checked string
+	if s.admin != nil {
+		s.mu.Lock()
+		for _, g := range s.db.Grants {
+			if g.CodeHash == hash && g.ClientID == v.Get("client_id") && g.ExpiresAt > s.now().Unix() && subtle.ConstantTimeCompare([]byte(g.Challenge), []byte(challenge)) == 1 {
+				checked = g.Subject
+				break
+			}
+		}
+		s.mu.Unlock()
+		if checked == "" || !s.CheckRole(r.Context(), checked) {
+			return invalid
+		}
+	}
 	return s.locked(func(now int64) reply {
 		for id, g := range s.db.Grants {
-			if g.CodeHash != hash {
+			if g.CodeHash != hash || (s.admin != nil && checked != g.Subject) {
 				continue
 			}
 			// OAuth 2.1 omits redirect_uri from the token request. When
@@ -138,7 +158,11 @@ func (s *Server) token(r *http.Request) reply {
 			}
 			token := tokenPrefix + randomID()
 			g.TokenHash = digest(token)
-			g.ExpiresAt = c.deadline(now + tokenLifetime)
+			lifetime := int64(tokenLifetime)
+			if s.admin != nil {
+				lifetime = 600
+			}
+			g.ExpiresAt = c.deadline(now + lifetime)
 			s.db.Grants[id] = g
 			return reply{status: 200, persist: true, body: map[string]any{
 				"access_token": token, "token_type": "Bearer", "expires_in": g.ExpiresAt - now, "scope": strings.Join(g.Scopes, " "),

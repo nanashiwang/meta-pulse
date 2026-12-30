@@ -391,3 +391,5 @@ journalctl -u metar-disk-maintenance.service --since today
 ## 可选 METAR Connect
 
 参见 [Connect 使用与验收](../docs/CONNECT.md)。首次启用或显式停用须经站点授权，在完整更新中检查对应进程及网关是否符合预期。同提交无变更检查不重载设置。既有论坛和 Pulse 备份不包括 Connect 私有卷，另行加密备份市场并演练恢复。旧版客户端、本机知识库和登录不能因可选上游离线而停用。
+
+独立[管理模式](../docs/CONNECT.md#论坛管理员专用管理模式)由 `CONNECT_ADMIN_ENABLED` 显式控制，默认关闭。依赖同版网关和 Answer 角色投影、独立身份桥与私有卷，不向普通会员授予任何管理权限。升级或撤回时应单独核对工具开关、未决申请、管理授权失效和公开目录；停用管理入口不等于重新启用此前暂停的工具。

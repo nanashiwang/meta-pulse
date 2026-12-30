@@ -222,6 +222,7 @@
 "暂时无法确认签到，请重试；同一天不会重复签到或发券。":"Unable to confirm check-in. Retry safely; daily check-ins and tickets cannot be duplicated.",
 
     "社区经营": "Community operations",
+    "MCP 管理": "MCP admin",
     "元衡 API": "YuanHeng API",
     "元衡API": "YuanHeng API",
     "查看更多": "View more",

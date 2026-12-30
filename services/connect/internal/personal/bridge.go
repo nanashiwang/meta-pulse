@@ -103,6 +103,24 @@ func (b *Bridge) read(ctx context.Context, subject, view string, page int, out a
 	req.Header.Set("Content-Type", "application/json")
 	return b.fetch(req, out)
 }
+
+// Admin is a distinct, uncached Answer read. Account availability alone is insufficient.
+func (b *Bridge) Admin(ctx context.Context, subject string) bool {
+	var who struct {
+		Subject string `json:"subject"`
+		Admin   bool   `json:"admin"`
+	}
+	return subject != "" && b.read(ctx, subject, "admin_role", 1, &who) == nil && who.Subject == subject && who.Admin
+}
+
+func (b *Bridge) AdminSubject(r *http.Request) (string, error) {
+	id, admin, err := b.Identity(r)
+	if err != nil || !admin {
+		return "", ErrUnavailable
+	}
+	return id, nil
+}
+
 func (b *Bridge) Active(ctx context.Context, subject string) bool {
 	var state struct {
 		Active bool `json:"active"`
@@ -147,8 +165,8 @@ func (b *Bridge) Tools() []tool.Definition {
 	return tools
 }
 
-// Briefing is deliberately not a tool. The site scheduler and read-only
-// Answer projection both require an active administrator, not an MCP grant.
+// Briefing never exposes raw rows directly to a client. The forum projection
+// rechecks the administrator; only a validated aggregate can leave the service.
 func (b *Bridge) Briefing(ctx context.Context, id string) (json.RawMessage, error) {
 	var data json.RawMessage
 	if err := b.read(ctx, id, "daily_briefing", 1, &data); err != nil {

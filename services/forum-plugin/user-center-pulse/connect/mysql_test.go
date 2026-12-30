@@ -249,10 +249,19 @@ func TestMySQLConnect(t *testing.T) {
 				t.Fatalf("identity got %+v want %+v", got, who)
 			}
 		}
+		expectMySQL(t, s, "1", "admin_role", 1, Identity{"1", true})
+		for _, member := range []string{"2", "6", "7", "9007199254740993"} {
+			if v, err := s.Read(t.Context(), Query{member, "admin_role", 1}); v != nil || !errors.Is(err, ErrInactive) {
+				t.Fatal("non-admin role projection")
+			}
+		}
 		expectMySQL(t, s, "9007199254740993", "profile", 1, profile{member{"upper", "Upper"}, 0})
 		seed(t, db, `UPDATE user_role_rel SET role_id=1 WHERE user_id=1`)
 		got, err := s.Identity(t.Context(), "1")
 		mysqlOK(t, err)
+		if v, e := s.Read(t.Context(), Query{"1", "admin_role", 1}); v != nil || !errors.Is(e, ErrInactive) {
+			t.Fatal("demotion not enforced")
+		}
 		if got.Admin {
 			t.Fatal("demoted user retained admin")
 		}

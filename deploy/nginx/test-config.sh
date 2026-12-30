@@ -87,6 +87,27 @@ done
 grep -q 'FORUM_BINDING_GUARD_DSN:' "$compose" || die 'forum binding guard DSN is missing'
 awk '/^  forum-mysql:/{inside=1; next} inside && /^  [[:alnum:]_-]+:/{inside=0} inside{print}' "$compose" | grep -q -- '--log-bin-trust-function-creators=1' || die 'forum MySQL cannot install binding guard triggers with binary logging enabled'
 
+# Public, member and administrative discovery must reach the same guarded
+# transport without exposing the forum's internal role projection.
+python3 - "$config" <<'PY'
+import re, sys
+from pathlib import Path
+conf = Path(sys.argv[1]).read_text(encoding='utf-8')
+expr, = [line.strip().split()[2] for line in conf.splitlines() if 'location ~ ^/(?:mcp' in line]
+for path in ('/mcp', '/mcp/member', '/mcp/admin', '/mcp/library/creator/alice', '/mcp/library/column/42',
+             '/connect/oauth/admin/authorize', '/connect/oauth/admin/token', '/connect/api/admin/dashboard',
+             '/.well-known/oauth-protected-resource/mcp/admin', '/.well-known/oauth-authorization-server/connect/oauth/admin',
+             '/.well-known/oauth-protected-resource/mcp/member', '/.well-known/oauth-authorization-server'):
+    if not re.fullmatch(expr, path):
+        sys.exit('missing Connect transport route: ' + path)
+for path in ('/mcp/admin/other', '/mcp/administer', '/answer/api/v1/metar/connect/read', '/connect', '/.well-known/oauth-authorization-server/other'):
+    if re.fullmatch(expr, path):
+        sys.exit('unexpected Connect transport route')
+for key in ('register', 'authorize'):
+    if '/connect/oauth/admin/' + key + ' $binary_remote_addr;' not in conf:
+        sys.exit('admin connection setup must be rate limited')
+PY
+
 command -v docker >/dev/null 2>&1 || die 'docker is required'
 command -v openssl >/dev/null 2>&1 || die 'openssl is required'
 

@@ -1,5 +1,5 @@
 // Package briefing provides opt-in daily operations figures for the signed-in
-// Answer administrator. It has no MCP tool, notification or model integration.
+// Answer administrator. Only the separately authorized recent aggregate is shared.
 package briefing
 
 import (
@@ -177,4 +177,18 @@ func (s *Server) settings(ctx context.Context, id string, change *bool) (respons
 		a.Items = []item{}
 	}
 	return response{Enabled: a.Enabled, Items: a.Items}, nil
+}
+
+// Recent reuses the validated aggregate projection without returning the admin's
+// private subscription, history, or unobserved activity as zero.
+func (s *Server) Recent(ctx context.Context, id string) (any, error) {
+	raw, err := s.read(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	rows := project(raw, time.Now().In(beijing))
+	if len(rows) != 2 {
+		return nil, errors.New("aggregate unavailable")
+	}
+	return map[string]any{"days": rows, "timezone": "Asia/Shanghai"}, nil
 }

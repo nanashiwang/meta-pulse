@@ -230,6 +230,57 @@ if (process.env.PLAYWRIGHT_PACKAGE) {
   before(async () => { browser = await chromium.launch({ headless: true, args: ['--disable-background-networking'] }); });
   after(async () => browser?.close());
 
+  const adminPath = '/connect/api/admin/dashboard';
+  const adminGrantPath = '/connect/oauth/admin/grants';
+  const mockPanel = {
+    overview: {tools:32, paused:1, calls:71, failed:2, applications:1, authorizations:2, market_pending:1, market_live:2, started_at:'2026-12-30T03:00:00Z'},
+    tools: [{name:'list_latest',scope:'',calls:13,failed:1,paused:false}],
+    market: [{name:'Research tools',id:'345',version:'2.0',kind:'agent',revision:7,pending:true,own:true}],
+    pending: [{id:'study-review-123',action:'pause',target:'list_latest',label:'list_latest',external:true,until:1798616000}],
+    apps:[{ref:'untrusted-ref',name:'<i>Application</i>',count:2,expires_at:1798616000,scopes:['profile.read']}],audit:[],
+  };
+  test('ordinary members cannot open management from a deep link or an admin approval URL', async t => {
+    const plain = await open(t, {query:'?mode=admin'});
+    assert.equal(await plain.page.locator('[data-key=manage]').count(),0);
+    assert.ok(!plain.calls.some(([p]) => p.includes('/admin/')));
+    const delegated = await open(t, {query:'?admin_consent=test'});
+    await delegated.page.getByText(/当前账号无权/).waitFor();
+    assert.equal(delegated.calls.length,0);
+    const mixed = await open(t, {query:'?consent=member&admin_consent=admin',admin:true});
+    await mixed.page.getByText(/无效或已过期/).waitFor(); assert.equal(mixed.calls.length,0);
+  });
+  test('admin consent is separate, explicit and cannot authorize member access', async t => {
+    const path = '/connect/oauth/admin/consent';
+    const {page,calls,action}=await open(t,{query:'?admin_consent=example', admin:true, replies:{
+      [path+'?id=example']:{...preview,scopes:['admin.read','admin.request']},[path]:{redirect_uri:preview.redirect_uri+'?code=fixture'},
+    }});
+    await page.getByText(/申请论坛管理员权限/).waitFor();
+    assert.equal(await page.locator('[data-scope]:checked').count(),0);
+    assert.ok(await page.locator('[data-mc=allow]').isDisabled());
+    await page.locator('[data-scope][value="admin.read"]').check(); await action('allow');
+    await page.waitForURL(preview.redirect_uri+'?code=fixture');
+    assert.deepEqual(calls.at(-1),[path,{method:'POST',body:{id:'example',allow:true,scopes:['admin.read']}}]);
+  });
+  for (const width of [390,1440]) test(`admin review and configuration require a verified session at ${width}px`,async t=>{
+    const {page,calls,fits}=await open(t,{query:'?mode=admin',admin:true,width,replies:{[adminPath]:mockPanel,[adminGrantPath]:{items:[]},'/connect/api/admin/decide':{ok:true},'/connect/api/admin/propose':{id:'new'}}});
+    const section = key => page.locator(`[data-act=section][data-key=${key}]`).click();
+    const run = key => page.locator(`[data-act="${key}"]`).click();
+    await page.locator('[data-reviewed]').waitFor();await fits();
+    assert.ok(await page.locator('[data-act=apply]').isDisabled());
+    await page.locator('[data-reviewed]').check(); await run('apply');await page.getByText(/已处理/).waitFor();
+    assert.deepEqual(calls.find(([p])=>p.endsWith('/decide'))[1].body,{id:'study-review-123',allow:true});
+    await section('market');assert.equal(await page.locator('[data-act=return]').count(),0);
+    await section('apps');assert.equal(await page.locator('.mc-admin-row i').count(),0);
+    await section('grants');assert.equal(await page.locator('[data-admin-config]:checked').count(),1);
+    await page.locator('[data-admin-config][value="admin.report"]').check();await run('copy');
+    assert.equal(await page.evaluate(()=>window.copied.at(-1)),connect.adminSettings(origin,['admin.read','admin.report']));await fits();
+    await section('tools');await run('pause');await page.getByText(/已生成申请/).waitFor();
+    assert.deepEqual(calls.find(([p])=>p.endsWith('/propose'))[1].body,{action:'pause',target:'list_latest'});
+    assert.equal(calls.filter(([p])=>p.endsWith('/decide')).length,1);
+    await page.evaluate(()=>{window.replies['/connect/api/admin/dashboard']={error:403};});await page.locator('[data-mc=retry]').click();
+    await page.getByText(/当前账号无权/).waitFor();assert.equal(await page.locator('.mc-management').count(),0);
+  });
+
   async function open(t, { query = '', user = account, admin = false, en = false, width = 390, replies = {} } = {}) {
     const page = await browser.newPage({ viewport: { width, height: 820 }, serviceWorkers: 'block' });
     page.setDefaultTimeout(3000);
@@ -671,3 +722,18 @@ if (process.env.PLAYWRIGHT_PACKAGE) {
     assert.ok(calls.every(([, opts]) => opts.method === 'GET'));
   });
 }
+
+test('separate admin config and consent never import member or unknown permissions', () => {
+  assert.match(connect.adminSettings(origin), /metar_admin\][\s\S]*\/mcp\/admin[\s\S]*\["admin.read"\]/);
+  assert.equal(connect.adminSettings('http://community.test'), '');
+  for (const list of [[], ['admin.read', 'games.read'], ['admin.read', 'admin.read'], ['__proto__'], ['profile.read']]) {
+    assert.equal(connect.adminSettings(origin, list), '');
+    assert.equal(connect.consentData({ ...preview, scopes: list }, true).supported, false);
+  }
+  const scopes = ['admin.read', 'admin.request', 'admin.report'];
+  assert.equal(connect.settings(origin, 'codex', true, scopes).text, '');
+  assert.equal(connect.consentData({ ...preview, scopes }).supported, false);
+  const view = connect.consentData({ ...preview, scopes }, true);
+  assert.equal(view.supported, true); assert.deepEqual(connect.chosenScopes(view, []), []);
+  assert.deepEqual(connect.chosenScopes(view, ['profile.read', 'admin.request']), ['admin.request']);
+});

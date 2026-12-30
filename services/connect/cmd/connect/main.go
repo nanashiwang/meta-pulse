@@ -46,7 +46,11 @@ func handler(ctx context.Context) (http.Handler, error) {
 	if os.Getenv("CONNECT_BRIDGE_KEY") != "" && os.Getenv("CONNECT_BRIDGE_KEY") == os.Getenv("CONNECT_SUMMARY_KEY") {
 		return nil, errors.New("separate service credentials required")
 	}
-	cfg := server.Web{Origin: origin, BehindGateway: os.Getenv("CONNECT_BEHIND_GATEWAY") == "true", Tools: catalog.New(forum, intel, origin), Identity: bridge.Identity}
+	adminFlag := os.Getenv("CONNECT_ADMIN_ENABLED")
+	if adminFlag != "" && adminFlag != "false" && (adminFlag != "true" || !bridge.Enabled()) {
+		return nil, errors.New("invalid administrator configuration")
+	}
+	cfg := server.Web{ControlDir: dir, Origin: origin, BehindGateway: os.Getenv("CONNECT_BEHIND_GATEWAY") == "true", Tools: catalog.New(forum, intel, origin), Identity: bridge.Identity}
 	marketServer, err := market.New(dir, forum, origin, bridge.Identity)
 	if err != nil {
 		return nil, err
@@ -71,6 +75,13 @@ func handler(ctx context.Context) (http.Handler, error) {
 		brief, err := briefing.New(dir, bridge.Identity, bridge.Briefing)
 		if err != nil {
 			return nil, err
+		}
+		if adminFlag == "true" {
+			management, err := consent.NewAdmin(origin, dir, bridge.AdminSubject, bridge.Admin)
+			if err != nil {
+				return nil, err
+			}
+			cfg.Admin = &server.Management{OAuth: management, Members: oauth, Market: marketServer, Report: brief.Recent}
 		}
 		go brief.Run(ctx)
 		cfg.Tools = append(cfg.Tools, bridge.Tools()...)

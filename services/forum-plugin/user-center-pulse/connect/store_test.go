@@ -334,3 +334,27 @@ func TestConnectEventStates(t *testing.T) {
 		t.Fatal("unexpected state returned a partial page")
 	}
 }
+
+func TestAdminRoleProjection(t *testing.T) {
+	s, f := setup(t)
+	q := Query{subject, "admin_role", 1}
+	if (Query{subject, "admin_role", 2}).Valid() {
+		t.Fatal("admin role is not paged")
+	}
+	for _, admin := range []bool{false, true, false} {
+		f.admin = admin
+		v, err := s.Read(t.Context(), q)
+		if admin {
+			if v != (Identity{subject, true}) || err != nil {
+				t.Fatal("live forum administrator was not recognized")
+			}
+		} else if v != nil || !errors.Is(err, ErrInactive) {
+			t.Fatal("non-admin approved")
+		}
+	}
+	f.admin = true
+	f.inactive = true
+	if v, err := s.Read(t.Context(), q); v != nil || err == nil {
+		t.Fatal("inactive administrator")
+	}
+}

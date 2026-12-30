@@ -38,7 +38,7 @@ func (q Query) Valid() bool {
 		return false
 	}
 	switch q.View {
-	case "active", "profile", "growth", "week", "daily_briefing":
+	case "admin_role", "active", "profile", "growth", "week", "daily_briefing":
 		return q.Page == 1
 	case "posts", "answers", "bookmarks", "following", "notifications", "events":
 		return q.Page >= 1 && q.Page <= maxPage
@@ -77,6 +77,13 @@ func (s *Store) Identity(ctx context.Context, subject string) (Identity, error) 
 func (s *Store) Read(ctx context.Context, q Query) (any, error) {
 	if !q.Valid() {
 		return nil, errors.New("invalid connect query")
+	}
+	if q.View == "admin_role" {
+		who, err := s.Identity(ctx, q.Subject)
+		if err != nil || !who.Admin || who.Subject != q.Subject {
+			return nil, ErrInactive
+		}
+		return who, nil
 	}
 	if q.View == "daily_briefing" {
 		return s.briefing(ctx, q.Subject)

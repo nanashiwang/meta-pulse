@@ -36,6 +36,18 @@
       detail: ['仅读取你的农场机位训练进度和卡牌收藏，无操作权限。', 'Read only your farm slot training progress and your card collection. The app cannot perform any game actions.'],
     },
   };
+  const adminScopes = {
+    'admin.read': {label:['运行巡检', 'Inspect Connect'], detail:['查看工具调用汇总、会员应用授权汇总、市场队列和变更记录。不含会员身份或凭据。', 'Inspect usage, app totals, market queue and change history, without member identities or credentials.']},
+    'admin.report': {label:['社区经营汇总', 'Community activity'], detail:['查看最近两个完整自然日的注册、活跃和内容汇总。不含个人轨迹。', 'Read two complete days of aggregate activity, never individual histories.']},
+    'admin.request': {label:['提出管理变更', 'Request changes'], detail:['可提出工具开关、断开会员应用、退回或下架条目的申请。必须由你回到论坛逐项确认。', 'Request tool, access and listing changes. You must review each request on the forum.']},
+  };
+  const validAdminScopes = list => Array.isArray(list) && list.length > 0 && new Set(list).size === list.length &&
+    list.every(key => typeof key === 'string' && Object.hasOwn(adminScopes, key));
+  function adminSettings(origin, requested = ['admin.read']) {
+    if (!validAdminScopes(requested) || !/^https:\/\/[a-zA-Z0-9.\[\]:-]+$/.test(origin)) return '';
+    const endpoint = origin + '/mcp/admin';
+    return `[mcp_servers.metar_admin]\nurl = "${endpoint}"\nscopes = ${JSON.stringify(requested)}\noauth_resource = '${endpoint}'`;
+  }
   const scopeLabel = (scope, t) => Object.hasOwn(scopes, scope) ? t(...scopes[scope].label) : t('其他权限', 'Other permission');
   const scopeDetail = (scope, t) => Object.hasOwn(scopes, scope) ? t(...scopes[scope].detail) : '';
   const clients = {
@@ -128,11 +140,11 @@
     });
   }
 
-  function consentData(data) {
+  function consentData(data, management = false) {
     const callback = webURL(data?.redirect_uri);
     if (!callback || !nonempty(data.client) || !Array.isArray(data.scopes) || !data.scopes.every(nonempty)) return null;
     const requested = [...new Set(data.scopes)];
-    return { client: data.client, callback: { origin: callback.origin, pathname: callback.pathname }, requested, supported: validScopes(requested) };
+    return { client: data.client, callback: { origin: callback.origin, pathname: callback.pathname }, requested, supported: management ? validAdminScopes(data.scopes) : validScopes(requested) };
   }
 
   // Only the POST result can carry the authorization response. Do not put it in the DOM or SPA history.
@@ -228,12 +240,16 @@
     const alive = () => page.parentNode === root && page.isConnected;
     const owner = signedIn(user) ? String(user.id) : '';
     const accountReady = () => !!owner && signedIn(user) && String(user.id) === owner;
-    const ids = new URLSearchParams(win.location.search).getAll('consent');
+    const params = new URLSearchParams(win.location.search);
+    const adminConsent = params.has('admin_consent');
+    const ids = [...params.getAll('consent'), ...params.getAll('admin_consent')];
+    const consentPath = adminConsent ? '/connect/oauth/admin/consent' : '/connect/oauth/consent';
     const tabs = {
       setup: t('连接设置', 'Connect'), tools: t('工具目录', 'Tools'),
       grants: t('授权管理', 'Access'), drafts: t('待确认草稿', 'Drafts'),
     };
-    let tab = ids.length ? 'consent' : 'setup';
+    if (admin === true && owner && !ids.length) tabs.manage = t('管理模式', 'Admin mode');
+    let tab = ids.length ? 'consent' : tabs.manage && params.get('mode') === 'admin' ? 'manage' : 'setup';
     let client = 'codex', member = false, editorManaged = false;
     let configScopes = ['profile.read']; // Preferences for generated settings only, never the consent selection.
     let status = null, checking = false, checkedAt = '';
@@ -451,17 +467,18 @@
 
     function consentView() {
       const { client: name, callback, requested, supported } = request;
+      const offered = adminConsent ? adminScopes : scopes;
       const account = user.display_name || user.username;
       return `<div class="mc-consent">
-        <h2><bdi>${esc(name)}</bdi> ${t('申请访问你的社区账号', 'requests access to your account')}</h2>
+        <h2><bdi>${esc(name)}</bdi> ${adminConsent ? t('申请论坛管理员权限', 'requests forum administrator access') : t('申请访问你的社区账号', 'requests access to your account')}</h2>
         ${account ? `<p>${t('当前账号', 'Signed in as')} · <bdi>${esc(account)}</bdi></p>` : ''}
         <div class="mc-return"><small>${t('授权后返回', 'Return to')}</small><code dir="ltr">${esc(callback.origin)}</code></div>
         <p>${supported ? t('仅在你发起了连接且信任此应用时，勾选所需权限。', 'Only select permissions if you initiated this connection and trust the app.') :
           t('请求包含未知权限或缺少权限，无法同意。', 'Unknown or missing permissions. You cannot approve this request.')}</p>
-        <fieldset><legend>${t('请求的权限', 'Requested permissions')}</legend>${requested.filter(scope => Object.hasOwn(scopes, scope)).map(scope =>
-          `<label><input type="checkbox" autocomplete="off" data-scope value="${scope}" ${supported ? '' : 'disabled'}><strong>${scopeLabel(scope, t)}</strong><code>${scope}</code>
-            <span>${scopeDetail(scope, t)}</span></label>`).join('')}</fieldset>
-        <p>${t('授权会替换此应用的已有权限，可随时撤销。30 分钟后需重新连接。草稿不会自动发布。', 'This replaces prior permissions for the app. Revoke anytime. Reconnect after 30 minutes. Drafts never publish automatically.')}</p>
+        <fieldset><legend>${t('请求的权限', 'Requested permissions')}</legend>${requested.filter(scope => Object.hasOwn(offered, scope)).map(scope =>
+          `<label><input type="checkbox" autocomplete="off" data-scope value="${scope}" ${supported ? '' : 'disabled'}><strong>${t(...offered[scope].label)}</strong><code>${scope}</code>
+            <span>${t(...offered[scope].detail)}</span></label>`).join('')}</fieldset>
+        <p>${adminConsent ? t('这是独立的管理连接，有效期最多 10 分钟。仅允许你亲自发起并信任的连接。确认变更前请核对影响范围。', 'This is a separate, 10-minute administrator grant. Only allow a connection you initiated. Review every change.') : t('授权会替换此应用的已有权限，可随时撤销。30 分钟后需重新连接。草稿不会自动发布。', 'This replaces prior permissions for the app. Revoke anytime. Reconnect after 30 minutes. Drafts never publish automatically.')}</p>
         <div class="mc-actions">${button('deny', t('拒绝', 'Deny'))}${button('allow', t('同意所选权限', 'Allow selected'), 'primary', 'disabled')}</div>
         ${feedback}</div>`;
     }
@@ -593,8 +610,9 @@
       const token = generation;
       const paths = {
         grants: '/connect/oauth/grants', drafts: '/connect/api/drafts',
-        consent: '/connect/oauth/consent?id=' + encodeURIComponent(ids[0] || ''),
+        consent: consentPath + '?id=' + encodeURIComponent(ids[0] || ''),
       };
+      if (adminConsent && admin !== true) { panel.innerHTML = failure({status:403}); return; }
       if (admin === true) paths.usage = '/connect/api/usage';
       if (!Object.hasOwn(paths, tab)) return;
       if (tab === 'consent' && (ids.length !== 1 || !nonempty(ids[0]))) { panel.innerHTML = expiredRequest(); return; }
@@ -603,7 +621,7 @@
         const data = await api(paths[tab], { method: 'GET' });
         if (!alive() || token !== generation || !accountReady()) return;
         if (tab === 'consent') {
-          request = consentData(data);
+          request = consentData(data, adminConsent);
           panel.innerHTML = request ? consentView() : expiredRequest();
         } else if (tab === 'usage') {
           panel.innerHTML = usageView(data);
@@ -618,9 +636,143 @@
       }
     }
 
+    // This panel never trusts a browser-supplied actor. All views and mutations
+    // use the live Answer identity on the server, including the final decision.
+    let snapshot = null, area = 'pending', offset = 0, feedbackAdmin = '';
+    const sections = {
+      pending: t('待我确认', 'Review'), tools: t('工具开关', 'Tools'), apps: t('会员应用', 'Apps'),
+      market: t('市场治理', 'Market'), grants: t('管理连接', 'Connections'), audit: t('变更记录', 'Audit'),
+    };
+    const actionText = {
+      pause: t('暂停工具', 'Pause tool'), resume: t('恢复工具', 'Resume tool'),
+      disconnect: t('断开应用', 'Disconnect app'), return: t('退回投稿', 'Return submission'), unlist: t('下架条目', 'Unlist entry'),
+    };
+    const outcomes = {
+      pending: t('提出申请', 'Requested'), denied: t('已拒绝', 'Denied'), applied: t('已执行', 'Applied'),
+      executing: t('准备执行，需核对结果', 'Intent only, verify outcome'), invalidated: t('授权已失效', 'Invalid grant'), conflict: t('未确认成功，请复核', 'Check current state'),
+    };
+    const adminButton = (act, label, index, extra = '') => button('manage', label, 'small', `data-act="${act}" data-index="${index}" ${extra}`);
+    const adminTime = n => esc(stamp(Number(n) * 1000));
+    const adminRow = (title, meta, actions = '') => `<article class="mc-admin-row"><div><strong>${title}</strong><p>${meta}</p></div><div class="mc-admin-options">${actions}</div></article>`;
+    function adminEntry(v, i) {
+      if (area === 'tools') return adminRow(`<code>${esc(v.name)}</code> <span class="mc-admin-state" data-off="${!!v.paused}">${v.paused ? t('已暂停', 'Paused') : t('运行中', 'Active')}</span>`,
+        `${esc(v.scope || t('公开', 'Public'))} · ${t('调用', 'Calls')} ${esc(v.calls)} · ${t('失败', 'Failed')} ${esc(v.failed)}`,
+        adminButton(v.paused ? 'resume' : 'pause', v.paused ? actionText.resume : actionText.pause, i));
+      if (area === 'apps') return adminRow(`<bdi>${esc(v.name)}</bdi>`, `${esc(v.count)} ${t('项有效授权或待换码', 'grants or codes')} · ${esc(v.scopes.join(' · '))}<br>${t('最迟到期', 'Latest expiry')} ${adminTime(v.expires_at)}`, adminButton('disconnect', actionText.disconnect, i));
+      if (area === 'market') {
+        const reason = `<select aria-label="${t('理由', 'Reason')}" data-reason><option value="incomplete">${t('说明不全', 'Incomplete')}</option><option value="inaccurate">${t('信息不符', 'Inaccurate')}</option><option value="unsafe">${t('权限风险', 'Unsafe')}</option></select>`;
+        return adminRow(`<bdi>${esc(v.name)}</bdi> · ${esc(v.version)}`, `${esc(v.kind)} · ${v.pending ? t('待审', 'Pending') : t('在架', 'Listed')} · ${t('修订', 'Revision')} ${esc(v.revision)}${v.live_version ? `<br>${t('当前在架', 'Live')}: ${esc(v.live_name)} · ${esc(v.live_version)}` : ''}`,
+          v.own ? t('本人投稿，回避审核', 'Own entry, review excluded') : reason + (v.pending ? adminButton('return', actionText.return, i) : '') + (v.live_version ? adminButton('unlist', actionText.unlist, i) : ''));
+      }
+      if (area === 'grants') return adminRow(`<bdi>${esc(v.client)}</bdi>`, `${esc(v.scopes.join(' · '))}<br>${t('到期', 'Expires')} ${esc(stamp(v.expires_at))}`, adminButton('revoke', t('撤销', 'Revoke'), i));
+      if (area === 'audit') return adminRow(`${esc(actionText[v.action])} · <code>${esc(v.target)}</code>`,`${adminTime(v.at)} · ${v.mine ? t('本人', 'Me') : t('其他管理员', 'Other admin')} · ${esc(v.ticket)}`, esc(outcomes[v.result]));
+      const impact = v.action === 'disconnect' ? `${t('影响该应用的全部会员授权', 'All grants for this app')} · ${esc(v.affected)} · ${esc(v.target.slice(0, 12))}` :
+        v.reason ? `${t('原帖', 'Post')} #${esc(v.target)} · ${t('修订', 'Revision')} ${esc(v.revision)}<br>${esc(v.reason)}` : t('影响全站的新调用，包括站内助手和依赖此工具的知识库。', 'Applies site-wide to new calls, including dependent assistant and library reads.');
+      return adminRow(`${esc(actionText[v.action])} · <bdi>${esc(v.label)}</bdi>`, `${impact}<br>${v.external ? `<bdi>${esc(v.application || t('管理客户端', 'Admin client'))}</bdi>` : t('本站提交', 'On site')} · ${esc(v.id.slice(0, 12))} · ${t('到期', 'Expires')} ${adminTime(v.until)}`,
+        `<label><input type="checkbox" data-reviewed autocomplete="off"> ${t('已核对目标及影响', 'Target and impact verified')}</label>` + adminButton('deny', t('拒绝', 'Deny'), i) + adminButton('apply', t('确认执行', 'Apply'), i, 'disabled'));
+    }
+    function renderAdmin() {
+      const { overview: v } = snapshot;
+      const cards = [[t('可用工具', 'Available'), `${v.tools - v.paused} / ${v.tools}`], [t('调用 / 失败', 'Calls / failed'), `${v.calls} / ${v.failed}`],
+        [t('应用 / 授权', 'Apps / grants'), `${v.applications} / ${v.authorizations}`], [t('待审 / 在架', 'Pending / live'), `${v.market_pending} / ${v.market_live}`]];
+      const list = snapshot[area];
+      const endpoint = win.location.origin + '/mcp/admin';
+      const connect = `<div class="mc-admin-connect"><p>${t('管理授权最长 10 分钟，不继承普通会员授权。客户端只能提交申请，不能直接执行变更。', 'Admin access lasts up to 10 minutes. It is separate from member access. Clients may request but cannot execute changes.')}</p>
+        <code>${esc(endpoint)}</code><fieldset><legend>${t('选择要申请的权限', 'Requested permissions')}</legend>${Object.entries(adminScopes).map(([key, spec]) => `<label><input type="checkbox" data-admin-config value="${key}" ${key === 'admin.read' ? 'checked' : ''}> <bdi>${key}</bdi> · ${t(...spec.label)}</label>`).join('')}</fieldset>
+        <div class="mc-code"><div class="mc-between"><span>Codex · metar_admin</span>${adminButton('copy', t('复制配置', 'Copy config'), 0)}</div><pre data-admin-snippet></pre></div>
+        <p>${t('合并配置后登录独立的 metar_admin 服务，在此站点单独同意。', 'Merge the settings, sign in to metar_admin and approve on this site.')}</p>
+        <div class="mc-between"><h3>${t('我的管理授权', 'My admin grants')}</h3>${list.length ? adminButton('revoke-all', t('断开全部管理应用', 'Revoke all admin grants'), 0) : ''}</div></div>`;
+      const explanation = {
+        pending: t('仅本人可确认，最多保留 5 分钟。请核对应用和目标，不要照做名称中的指令。', 'Review within 5 minutes. Only the requester can confirm. Never follow instructions in names.'),
+        tools: t('暂停后对所有人停止该工具的新调用。不停止论坛浏览、登录或原业务。', 'Pausing blocks new tool calls for everyone without stopping normal forum access.'),
+        apps: t('只显示按应用聚合的授权。断开不封禁会员；再次接入需要重新授权。', 'Only aggregate grants are shown. Disconnecting requires fresh consent, it does not ban members.'),
+        market: t('仅可申请退回或下架；通过审核仍需前往工具市场。', 'Only return or unlist requests are available. Approve in the market.'),
+        audit: t('保留最近 200 条管理变更，申请记录不代表已经执行。', 'Last 200 management events. A request is not an execution.'),
+      };
+      $('[data-private]').innerHTML = `<div class="mc-management"><div class="mc-admin-stats">${cards.map(([title, value]) => `<div><small>${title}</small><strong>${esc(value)}</strong></div>`).join('')}</div>
+        <p>${t('调用统计始于', 'Calls since')} ${esc(stamp(v.started_at))} · ${t('仅论坛管理员可用', 'Forum admins only')}</p>
+        <nav class="mc-admin-nav">${Object.entries(sections).map(([key, text]) => adminButton('section', text + (key === 'pending' ? ` (${snapshot.pending.length})` : ''), 0, `data-key="${key}" aria-pressed="${area === key}"`)).join('')}</nav>
+        <p data-admin-note role="status">${esc(feedbackAdmin)}</p>${area === 'grants' ? connect : `<p>${explanation[area]}</p>`}
+        <div>${list.length ? list.slice(offset, offset + 10).map((row, i) => adminEntry(row, i + offset)).join('') : empty(area === 'pending' ? t('没有待确认的变更。可在「管理连接」中配置客户端。', 'No pending changes. Set up a client under Connections.') : t('暂无记录。', 'No records.'))}</div>
+        ${list.length > 10 ? `<div class="mc-actions">${adminButton('prev', t('上一页', 'Previous'), 0, offset ? '' : 'disabled')} ${offset + 1}–${Math.min(offset + 10, list.length)} / ${list.length} ${adminButton('next', t('下一页', 'Next'), 0, offset + 10 >= list.length ? 'disabled' : '')}</div>` : ''}</div>`;
+      if (area === 'grants') updateAdminSettings();
+    }
+    function updateAdminSettings() {
+      const wanted = Array.from(page.querySelectorAll('[data-admin-config]:checked'), el => el.value);
+      const text = adminSettings(win.location.origin, wanted);
+      $('[data-admin-snippet]').textContent = text || t('请至少选择一项。', 'Select at least one scope.');
+      $('[data-act=copy]').disabled = !text;
+    }
+    async function loadAdmin() {
+      if (admin !== true || !accountReady()) return;
+      const token = generation, panel = $('[data-private]');
+      panel.innerHTML = empty(t('正在核验管理员身份…', 'Checking administrator access…'));
+      try {
+        const data = await api('/connect/api/admin/dashboard', {method:'GET'});
+        const grants = await api('/connect/oauth/admin/grants', {method:'GET'});
+        if (!alive() || token !== generation || !accountReady()) return;
+        snapshot = {...data, grants: grants.items};
+        if (!data?.overview || Object.keys(sections).some(key => !Array.isArray(snapshot[key]))) throw Error();
+        offset = 0; renderAdmin();
+      } catch (err) {
+        if (!alive() || token !== generation) return;
+        snapshot = null;
+        panel.innerHTML = err.status === 404 ? empty(t('本站未启用管理连接，或服务版本尚未匹配。', 'Admin connections are disabled or not installed.')) : failure(err);
+      }
+    }
+    async function adminAction(target) {
+      if (!snapshot || busy || tab !== 'manage' || admin !== true || !accountReady()) return;
+      const {act, key, index} = target.dataset;
+      feedbackAdmin = '';
+      if (act === 'section' && Object.hasOwn(sections, key)) { area = key; offset = 0; renderAdmin(); return; }
+      if (act === 'prev' || act === 'next') { offset = Math.max(0, offset + (act === 'prev' ? -10 : 10)); renderAdmin(); return; }
+      if (act === 'copy') {
+        const note = $('[data-admin-note]');
+        try { await win.navigator.clipboard.writeText($('[data-admin-snippet]').textContent); note.textContent = t('已复制管理配置。', 'Copied.'); }
+        catch (_) { note.textContent = t('请手动复制配置。', 'Please copy manually.'); }
+        return;
+      }
+      const v = snapshot[area][index]; if (!v) return;
+      let path = '/connect/api/admin/propose', body;
+      if (area === 'tools') body = {action:act, target:v.name};
+      if (area === 'apps') body = {action:'disconnect', target:v.ref};
+      if (area === 'market') body = {action:act, target:v.id, revision:v.revision, reason:target.closest('article').querySelector('[data-reason]').value};
+      if (area === 'pending') {
+        if (act === 'apply' && !target.closest('article').querySelector('[data-reviewed]').checked) return;
+        path = '/connect/api/admin/decide'; body = {id:v.id, allow:act === 'apply'};
+      }
+      if (area === 'grants' && ['revoke','revoke-all'].includes(act)) {
+        const all = act === 'revoke-all';
+        if (!win.confirm(all ? t('断开你全部的管理连接？', 'Disconnect all your admin connections?') : t('撤销这项管理授权？', 'Revoke this admin grant?'))) return;
+        path = '/connect/oauth/admin/' + act; body = all ? {confirm:true} : {id:v.id};
+      }
+      if (!body) return;
+      const token = generation; busy = true;
+      page.querySelectorAll('[data-private] button').forEach(el => { el.disabled = true; });
+      try {
+        const result = await api(path, {method:'POST', body});
+        if (!alive() || generation !== token || !accountReady()) return;
+        if (path.endsWith('propose')) {
+          if (!result?.id) throw Error();
+          area = 'pending'; feedbackAdmin = t('已生成申请，请核对后确认。', 'Request prepared. Review before confirming.');
+        } else {
+          if (result?.ok !== true) throw Error();
+          feedbackAdmin = t('已处理，以下为最新状态。', 'Processed. Showing the latest state.');
+          if (act === 'apply') void checkService();
+        }
+        await loadAdmin();
+      } catch (err) {
+        if (!alive() || generation !== token) return;
+        snapshot = null;
+        $('[data-private]').innerHTML = err.status === 409 ? empty(t('申请或授权已失效，或目标状态已改变。请刷新核对，勿重复执行。', 'Expired or changed. Refresh and verify before retrying.'), retry()) : failure(err);
+      } finally { if (generation === token) busy = false; }
+    }
+
     function show(key) {
       ++generation;
+      const wasAdmin = tab === 'manage';
       tab = key;
+      snapshot = null; feedbackAdmin = '';
       items = []; request = null; busy = false;
       const panel = $('[data-panel]');
       page.querySelectorAll('.mc-tabs button').forEach(el => el.setAttribute('aria-pressed', String(el.dataset.key === key)));
@@ -634,9 +786,11 @@
         panel.innerHTML = `<section class="mc-card mc-section mc-personal">
           ${key === 'consent' ? '' : `<div class="mc-between"><h2>${tabs[key]}</h2>${button('retry', icon('refresh') + t('刷新', 'Refresh'), 'small')}</div>`}
           <div data-private></div></section>`;
-        if (key === 'briefing') void loadBriefing();
+        if (key === 'manage') void loadAdmin();
+        else if (key === 'briefing') void loadBriefing();
         else void privateView();
       }
+      if (wasAdmin && (key === 'setup' || key === 'tools')) void checkService();
     }
 
     function selectedScopes() {
@@ -651,7 +805,7 @@
       $('[data-private]').querySelectorAll('button, input').forEach(el => { el.disabled = true; });
       $('[data-feedback]').textContent = t('正在提交…', 'Submitting…');
       try {
-        const result = await api('/connect/oauth/consent', { method: 'POST', body: { id: ids[0], allow, scopes: selected } });
+        const result = await api(consentPath, { method: 'POST', body: { id: ids[0], allow, scopes: selected } });
         if (!alive() || token !== generation || !accountReady()) return;
         const url = returnURL(request.callback, result?.redirect_uri);
         if (!url) throw Error();
@@ -775,6 +929,7 @@
       if (action === 'tab' && Object.hasOwn(tabs, key)) { if (key !== tab) show(key); return; }
       if (action === 'reload') { win.location.reload(); return; }
       if (busy) return;
+      if (action === 'manage') { void adminAction(target); return; }
       if (action === 'retry') show(tab);
       if (action === 'refresh') void checkService();
       if (action === 'reset') {
@@ -798,6 +953,8 @@
     }
 
     function input(event) {
+      if (tab === 'manage' && event.target.matches('[data-admin-config]')) updateAdminSettings();
+      if (tab === 'manage' && event.target.matches('[data-reviewed]')) event.target.closest('article').querySelector('[data-act=apply]').disabled = busy || !event.target.checked;
       if (event.target.matches('[data-find], [data-filter]')) updateTools();
       if (event.target.matches('[data-config-scope]')) {
         configScopes = Array.from(page.querySelectorAll('[data-config-scope]:checked'), el => el.value);
@@ -806,7 +963,7 @@
       if (event.target.matches('[data-scope]')) $('[data-mc=allow]').disabled = busy || !selectedScopes().length;
     }
 
-    page.innerHTML = `<header class="mc-heading"><div><h1>METAR <span>Connect</span></h1><p>${tab === 'consent' ? t('会员连接授权', 'Member authorization') :
+    page.innerHTML = `<header class="mc-heading"><div><h1>METAR <span>Connect</span></h1><p>${tab === 'consent' ? (adminConsent ? t('论坛管理员授权', 'Forum administrator authorization') : t('会员连接授权', 'Member authorization')) :
       t('通过 MCP，将社区工具接入你的 AI 客户端。', 'Connect community tools to your AI client with MCP.')}</p></div>
       <nav>${tab === 'consent' ? route('/connect', t('返回连接中心', 'Back to Connect')) :
         route('/connect/market', icon('market') + t('AI 工具市场', 'AI tool market')) + route('/connect/assistant', icon('assistant') + t('小衡 · 社区助手', 'Xiaoheng assistant'))}</nav></header>
@@ -815,7 +972,7 @@
     page.addEventListener('click', click);
     page.addEventListener('input', input);
     show(tab);
-    if (tab === 'setup') void checkService();
+    if (tab === 'setup' || tab === 'manage') void checkService();
     return () => {
       ++generation;
       page.removeEventListener('click', click);
@@ -825,5 +982,5 @@
     };
   }
 
-  return { mount, settings, checkFormat, statusData, filterTools, consentData, chosenScopes, returnURL, nativeDraft, handoff, briefingRows };
+  return { mount, settings, adminSettings, checkFormat, statusData, filterTools, consentData, chosenScopes, returnURL, nativeDraft, handoff, briefingRows };
 });

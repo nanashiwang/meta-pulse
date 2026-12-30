@@ -31,13 +31,13 @@ func (s *Server) browser(r *http.Request) reply {
 	auth.Body = http.NoBody
 	auth.ContentLength = 0
 	subject, err := s.identity(auth)
-	if err != nil || !validSubject(subject) {
+	if err != nil || !validSubject(subject) || (s.admin != nil && !s.CheckRole(r.Context(), subject)) {
 		return failure(401, "unauthorized")
 	}
 	switch r.URL.Path {
-	case prefix + "grants":
+	case s.base + "grants":
 		return s.list(subject)
-	case prefix + "revoke-all":
+	case s.base + "revoke-all":
 		var confirm bool
 		if !jsonBody(r, map[string]any{"confirm": &confirm}) || !confirm {
 			return badRequest()
@@ -55,13 +55,13 @@ func (s *Server) browser(r *http.Request) reply {
 			}
 			return reply{status: 200, persist: true, body: map[string]bool{"ok": true}}
 		})
-	case prefix + "revoke":
+	case s.base + "revoke":
 		var id string
 		if !jsonBody(r, map[string]any{"id": &id}) || !validDigest(id) {
 			return badRequest()
 		}
 		return s.revoke(subject, id)
-	case prefix + "consent":
+	case s.base + "consent":
 		if r.Method == "GET" {
 			q, err := url.ParseQuery(r.URL.RawQuery)
 			if err != nil || len(q) != 1 || len(q["id"]) != 1 || !validDigest(q.Get("id")) {
@@ -108,7 +108,7 @@ func (s *Server) decide(subject, key string, allow bool, chosen []string) reply 
 		}
 		if !allow {
 			delete(s.pending, key)
-			return ok(map[string]string{"redirect_uri": a.callback(s.origin, "")})
+			return ok(map[string]string{"redirect_uri": a.callback(s.issuer, "")})
 		}
 		c, found := s.client(a.clientID)
 		if !found {
@@ -135,7 +135,7 @@ func (s *Server) decide(subject, key string, allow bool, chosen []string) reply 
 			Subject: subject, ClientID: a.clientID, Registration: c.fingerprint(), Redirect: a.redirect,
 			Scopes: chosen, Challenge: a.challenge, CodeHash: digest(code), ExpiresAt: c.deadline(now + codeLifetime),
 		}
-		return reply{status: 200, persist: true, body: map[string]string{"redirect_uri": a.callback(s.origin, code)}}
+		return reply{status: 200, persist: true, body: map[string]string{"redirect_uri": a.callback(s.issuer, code)}}
 	})
 }
 

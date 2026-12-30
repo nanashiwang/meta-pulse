@@ -26,6 +26,8 @@ import (
 // MCP; similarly, MCP grants cannot operate the browser management endpoints.
 type Web struct {
 	Origin        string
+	ControlDir    string
+	Admin         *Management
 	BehindGateway bool
 	Tools         []tool.Definition
 	Register      func(*http.ServeMux)
@@ -59,8 +61,31 @@ func New(cfg Web) (http.Handler, error) {
 	if cfg.Register != nil {
 		cfg.Register(mux)
 	}
-	pub := reg.protocol("", nil)
-	publicStream := stream(func(*http.Request) *mcp.Server { return pub })
+	policy, err := openPolicy(cfg.ControlDir)
+	if err != nil {
+		return nil, err
+	}
+	reg.paused = policy.disabled
+	if cfg.Admin != nil {
+		if err := registerManagement(mux, cfg, reg, policy); err != nil {
+			return nil, err
+		}
+	}
+	// Cache public servers by policy revision. A resume after process restart
+	// must replace the list built while the tool was paused.
+	var publicMu sync.Mutex
+	var pub *mcp.Server
+	var published uint64
+	publicStream := stream(func(*http.Request) *mcp.Server {
+		publicMu.Lock()
+		defer publicMu.Unlock()
+		revision := policy.revision()
+		if pub == nil || published != revision {
+			pub = reg.protocol("", nil)
+			published = revision
+		}
+		return pub
+	})
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RawQuery != "" {
 			reject(w, 400)
@@ -90,6 +115,9 @@ func New(cfg Web) (http.Handler, error) {
 		}
 		narrow.library = true
 		narrow.parent = reg
+		narrow.paused = func(name string) bool {
+			return reg.disabled("list_creator") || (name == "read_article" && reg.disabled("get_thread"))
+		}
 		stream(func(*http.Request) *mcp.Server { return narrow.protocol("", nil) }).ServeHTTP(w, r)
 	})
 	if cfg.Member != nil {
@@ -175,7 +203,7 @@ func New(cfg Web) (http.Handler, error) {
 			}
 		}
 		for _, e := range reg.entries {
-			if in.Name != e.Name || e.Scope != "" {
+			if in.Name != e.Name || e.Scope != "" || reg.disabled(e.Name) {
 				continue
 			}
 			result, err := reg.invoke(r.Context(), e, "", in.Args)

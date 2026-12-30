@@ -318,3 +318,44 @@
   .mc-tabs { gap: 11px; }
   .mc-tabs:has([data-key=usage]) .btn.ghost { font-size: 12px; }
 }
+
+/* Administrator controls are scoped to the verified Connect view. */
+.mc-center .mc-personal:has(.mc-management) { max-width: none; }
+.mc-management { display: grid; gap: 14px; grid-template-columns: minmax(0,1fr); }
+.mc-management [data-admin-note]:empty { display:none; }
+.mc-management [data-admin-note]:not(:empty) { background:var(--soft); color:var(--mc-ink); padding:10px 14px; border-radius:9px; }
+.mc-admin-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.mc-admin-stats > div { display:grid; gap:8px; background:var(--soft); padding:16px 18px; border-radius:12px; }
+.mc-admin-stats strong { font-size:22px; line-height:1.25; font-variant-numeric:tabular-nums; }
+.mc-admin-nav, .mc-admin-options, .mc-admin-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.mc-admin-nav { border-bottom:1px solid var(--border); padding-bottom:12px; }
+.mc-center .mc-admin-nav button[aria-pressed=true] { background:var(--mc-ink); color:white; border-color:var(--mc-ink); }
+.mc-admin-row { justify-content:space-between; padding:14px 0; border-top:1px solid var(--border); font-size:14px; }
+.mc-admin-row > div:first-child { flex:1 1 280px; min-width:0; }
+.mc-admin-row p { margin-top:4px; }
+.mc-admin-row code { font-size:13px; }
+.mc-admin-state { margin-left:5px; font-size:12px; color:var(--mc-ok); }
+.mc-admin-state[data-off=true], .mc-admin-row [data-act=unlist], .mc-admin-row [data-act=disconnect], .mc-admin-row [data-act=pause] { color:var(--mc-danger); }
+.mc-admin-options select { font-size:13px; border:1px solid var(--border); background:var(--soft); color:var(--text); padding:7px; border-radius:8px; }
+.mc-center .mc-admin-row [data-act=apply]:not(:disabled) { background:var(--mc-ink); color:white; }
+.mc-admin-connect, .mc-admin-connect fieldset { display:grid; min-width:0; gap:12px; font-size:13px; }
+.mc-admin-connect fieldset { border:1px solid var(--border); border-radius:10px; margin:0; padding:15px; }
+.mc-admin-connect > code { color:var(--mc-ink); }
+.mc-admin-connect label,.mc-admin-row label { cursor:pointer; line-height:1.6; }
+.mc-management input[type=checkbox] { accent-color:var(--mc-ink); vertical-align:middle; }
+@media(max-width:760px) {
+  .mc-admin-stats { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .mc-admin-stats > div { padding:12px; }
+  .mc-admin-stats strong { font-size:19px; }
+  .mc-admin-nav { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; }
+  .mc-admin-nav .btn.small { min-width:0; padding:7px 2px; font-size:12px; white-space:normal; }
+  .mc-admin-options { width:100%; }
+  .mc-admin-options label { width:100%; }
+  .mc-center .mc-tabs:has([data-key=manage]) { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0 6px; overflow:visible; }
+  .mc-center .mc-tabs:has([data-key=manage]):has([data-key=briefing]) { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .mc-center .mc-tabs:has([data-key=manage]) .btn.ghost { padding:7px 0; font-size:12px; white-space:normal; }
+  .mc-center:has(.mc-management) { margin-bottom:calc(var(--community-bottom-nav,64px) + 28px); }
+  .mc-center:has(.mc-management) .mc-heading :is(nav,p) { display:none; }
+  .mc-management { gap:10px; }
+  .mc-admin-connect .mc-between { flex-wrap:wrap; }
+}

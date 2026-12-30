@@ -3,6 +3,7 @@
 package consent
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -41,6 +42,8 @@ type Server struct {
 	origin, host, resource, dir string
 	enabled                     []string
 	identity                    Identity
+	admin                       func(context.Context, string) bool
+	base, path, issuer, initial string
 	now                         func() time.Time
 	static                      map[string]client
 
@@ -61,19 +64,33 @@ func New(origin, dir string, identity Identity) (*Server, error) {
 // NewWithGames only advertises the additional consent when a separately
 // provisioned read-only data provider is available on this installation.
 func NewWithGames(origin, dir string, identity Identity, games bool) (*Server, error) {
+	return newServer(origin, dir, identity, games, nil)
+}
+
+func newServer(origin, dir string, identity Identity, games bool, admin func(context.Context, string) bool) (*Server, error) {
 	origin = strings.TrimSuffix(origin, "/")
 	u, err := url.Parse(origin)
 	if err != nil || !validHTTPS(u) || origin != "https://"+u.Host || identity == nil || strings.TrimSpace(dir) == "" {
 		return nil, errors.New("invalid consent configuration")
 	}
 	s := &Server{
-		origin: origin, host: u.Host, resource: origin + memberPath,
+		origin: origin, host: u.Host, resource: origin + memberPath, base: prefix, path: memberPath, issuer: origin, initial: defaultScope,
 		dir: filepath.Join(dir, "consent"), identity: identity, now: time.Now,
 		static: make(map[string]client), pending: make(map[string]authorization),
 	}
 	s.enabled = slices.Clone(scopes)
 	if !games {
 		s.enabled = slices.DeleteFunc(s.enabled, func(v string) bool { return v == "games.read" })
+	}
+	if admin != nil {
+		s.admin = admin
+		s.enabled = []string{AdminRead, AdminReport, AdminRequest}
+		s.base = prefix + "admin/"
+		s.initial = AdminRead
+		s.path = AdminPath
+		s.resource = origin + AdminPath
+		s.issuer = origin + strings.TrimSuffix(s.base, "/")
+		s.dir = filepath.Join(dir, "admin-consent")
 	}
 	if err := s.open(); err != nil {
 		return nil, err
@@ -84,16 +101,18 @@ func NewWithGames(origin, dir string, identity Identity, games bool) (*Server, e
 // Register mounts only discovery and OAuth endpoints. /connect and the MCP
 // transport belong to the caller. Preserve the external Host at the proxy.
 func (s *Server) Register(mux *http.ServeMux) {
-	s.route(mux, protectedMetadata+memberPath, "GET", s.protectedResource)
-	s.route(mux, protectedMetadata, "GET", s.protectedResource)
-	s.route(mux, serverMetadata, "GET", s.metadata)
-	s.route(mux, prefix+"register", "POST", s.registerClient)
-	s.route(mux, prefix+"authorize", "GET", s.authorize)
-	s.route(mux, prefix+"token", "POST", s.token)
-	s.route(mux, prefix+"consent", "GET, POST", s.browser)
-	s.route(mux, prefix+"grants", "GET", s.browser)
-	s.route(mux, prefix+"revoke", "POST", s.browser)
-	s.route(mux, prefix+"revoke-all", "POST", s.browser)
+	s.route(mux, protectedMetadata+s.path, "GET", s.protectedResource)
+	if s.admin == nil {
+		s.route(mux, protectedMetadata, "GET", s.protectedResource)
+	}
+	s.route(mux, serverMetadata+strings.TrimPrefix(s.issuer, s.origin), "GET", s.metadata)
+	s.route(mux, s.base+"register", "POST", s.registerClient)
+	s.route(mux, s.base+"authorize", "GET", s.authorize)
+	s.route(mux, s.base+"token", "POST", s.token)
+	s.route(mux, s.base+"consent", "GET, POST", s.browser)
+	s.route(mux, s.base+"grants", "GET", s.browser)
+	s.route(mux, s.base+"revoke", "POST", s.browser)
+	s.route(mux, s.base+"revoke-all", "POST", s.browser)
 }
 
 func (s *Server) target(r *http.Request, path string) bool {
@@ -105,7 +124,7 @@ func (s *Server) target(r *http.Request, path string) bool {
 
 func (s *Server) route(mux *http.ServeMux, path, methods string, handle func(*http.Request) reply) {
 	allowed := strings.Split(methods, ", ")
-	acceptsQuery := path == prefix+"authorize" || path == prefix+"consent"
+	acceptsQuery := path == s.base+"authorize" || path == s.base+"consent"
 	mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Cache-Control", "no-store")
@@ -156,17 +175,17 @@ func unavailable() reply { return failure(503, "temporarily_unavailable") }
 func (s *Server) protectedResource(*http.Request) reply {
 	// A client may request everything advertised here on its first visit.
 	return ok(map[string]any{
-		"resource": s.resource, "authorization_servers": []string{s.origin},
-		"bearer_methods_supported": []string{"header"}, "scopes_supported": []string{defaultScope},
+		"resource": s.resource, "authorization_servers": []string{s.issuer},
+		"bearer_methods_supported": []string{"header"}, "scopes_supported": []string{s.initial},
 	})
 }
 
 func (s *Server) metadata(*http.Request) reply {
 	return ok(map[string]any{
-		"issuer":                                         s.origin,
-		"authorization_endpoint":                         s.origin + prefix + "authorize",
-		"token_endpoint":                                 s.origin + prefix + "token",
-		"registration_endpoint":                          s.origin + prefix + "register",
+		"issuer":                                         s.issuer,
+		"authorization_endpoint":                         s.origin + s.base + "authorize",
+		"token_endpoint":                                 s.origin + s.base + "token",
+		"registration_endpoint":                          s.origin + s.base + "register",
 		"response_types_supported":                       []string{"code"},
 		"response_modes_supported":                       []string{"query"},
 		"grant_types_supported":                          []string{"authorization_code"},
@@ -198,11 +217,19 @@ func hasCredentials(h http.Header) bool {
 	return len(h.Values("Cookie")) != 0 || len(h.Values("Proxy-Authorization")) != 0
 }
 
-// Verify accepts only an MCP bearer for the exact member resource. It returns
+// Verify accepts only an MCP bearer for this issuer’s exact resource. It returns
 // a copy of the grant's scopes. The caller checks the tool-specific scope and
 // current account status before accessing member data.
 func (s *Server) Verify(r *http.Request) (subject string, scopes []string, err error) {
-	if !s.target(r, memberPath) || r.URL.RawQuery != "" || r.URL.ForceQuery ||
+	subject, scopes, err = s.verifyToken(r)
+	if err == nil && s.admin != nil && !s.Current(r.Context(), subject, s.Proof(r), "") {
+		return "", nil, errUnauthorized
+	}
+	return
+}
+
+func (s *Server) verifyToken(r *http.Request) (string, []string, error) {
+	if !s.target(r, s.path) || r.URL.RawQuery != "" || r.URL.ForceQuery ||
 		!s.sameOrigin(r, false) || hasCredentials(r.Header) {
 		return "", nil, errUnauthorized
 	}

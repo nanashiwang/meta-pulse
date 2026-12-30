@@ -487,3 +487,35 @@ func TestAuthorProjectionAndLegacyOperator(t *testing.T) {
 	x.change(p)
 	excludes(t, x.want("", "items", nil, 200), id)
 }
+
+func TestAdminQueueAndRestrictiveDecisions(t *testing.T) {
+	x := setup(t)
+	x.publish()
+	x.want(owner, "submit", command(2, "2.0"), 200)
+	rows := x.s.Reviews(moderator)
+	if len(rows) != 1 || rows[0].Revision != 3 || rows[0].Own || !rows[0].Pending || rows[0].LiveVersion != "1.0" {
+		t.Fatal("queue does not show separate pending/live states")
+	}
+	raw, _ := json.Marshal(rows)
+	excludes(t, string(raw), owner, moderator, "APP_KEY", "changes", "config", "permissions", "safety", "summary")
+	if !x.s.Reviews(owner)[0].Own {
+		t.Fatal("missing owner warning")
+	}
+	for _, action := range []string{"approve", "return", "unlist", "withdraw"} {
+		if x.s.Moderate(t.Context(), owner, id, 3, action, "test") {
+			t.Fatal("owner review")
+		}
+	}
+	if x.s.Moderate(t.Context(), moderator, id, 3, "approve", "") {
+		t.Fatal("automatic publication")
+	}
+	if !x.s.Moderate(t.Context(), moderator, id, 3, "return", "Please check the version.") {
+		t.Fatal("return failed")
+	}
+	if x.s.Moderate(t.Context(), moderator, id, 3, "unlist", "Please check the version.") {
+		t.Fatal("stale revision")
+	}
+	if !x.s.Moderate(t.Context(), moderator, id, 4, "unlist", "Please check the version.") || len(x.s.Reviews(moderator)) != 0 {
+		t.Fatal("unlist failed")
+	}
+}

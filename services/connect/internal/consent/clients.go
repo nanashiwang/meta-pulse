@@ -25,9 +25,9 @@ type client struct {
 	ExpiresAt int64    `json:"expires_at,omitempty"`
 }
 
-func (c client) allowed() []string {
+func (s *Server) allowed(c client) []string {
 	if c.Scope == "" {
-		return scopes
+		return s.universe()
 	}
 	return strings.Split(c.Scope, " ")
 }
@@ -103,8 +103,8 @@ func validRedirect(raw string, native bool) bool {
 	return !native && validHTTPS(u)
 }
 
-func (c client) valid(native bool) bool {
-	if len(c.Redirects) == 0 || len(c.Redirects) > 4 || !subset(c.allowed(), scopes) ||
+func (s *Server) validClient(c client, native bool) bool {
+	if len(c.Redirects) == 0 || len(c.Redirects) > 4 || !subset(s.allowed(c), s.universe()) ||
 		c.Name == "" || strings.TrimSpace(c.Name) != c.Name || utf8.RuneCountInString(c.Name) > 64 {
 		return false
 	}
@@ -130,7 +130,7 @@ func (s *Server) loadStatic(data []byte) bool {
 		var c client
 		var id string
 		if !object(row, map[string]any{"client_id": &id, "client_name": &c.Name, "redirect_uris": &c.Redirects, "scope": &c.Scope}, false) ||
-			!unreserved(id, "") || len(id) > 128 || strings.HasPrefix(id, nativePrefix) || !c.valid(false) {
+			!unreserved(id, "") || len(id) > 128 || strings.HasPrefix(id, nativePrefix) || !s.validClient(c, false) {
 			return false
 		}
 		if _, exists := s.static[id]; exists {
@@ -192,7 +192,7 @@ func (s *Server) registerClient(r *http.Request) reply {
 	if grants == nil {
 		grants = []string{"authorization_code"}
 	}
-	if !c.valid(true) || (c.Scope != "" && !subset(c.allowed(), s.enabled)) || (app != "" && app != "native") || (auth != "" && auth != "none") ||
+	if !s.validClient(c, true) || (c.Scope != "" && !subset(s.allowed(c), s.enabled)) || (app != "" && app != "native") || (auth != "" && auth != "none") ||
 		!slices.Contains(grants, "authorization_code") || !subset(grants, []string{"authorization_code", "refresh_token"}) ||
 		(responses != nil && !slices.Equal(responses, []string{"code"})) {
 		return failure(400, "invalid_client_metadata")
