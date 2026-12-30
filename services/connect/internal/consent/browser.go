@@ -93,7 +93,7 @@ func (s *Server) preview(subject, key string) reply {
 		}
 		a.subject = subject
 		s.pending[key] = a
-		return ok(map[string]any{"client": c.label(a.clientID), "redirect_uri": a.redirect, "scopes": a.scopes})
+		return ok(map[string]any{"client": c.label(a.clientID), "redirect_uri": a.redirect, "scopes": a.scopes, "session": s.previewSession(c, a.scopes)})
 	})
 }
 
@@ -117,13 +117,20 @@ func (s *Server) decide(subject, key string, allow bool, chosen []string) reply 
 		// Re-consent replaces, never unions, scopes and invalidates any older
 		// code or bearer for this application and user. Preserve its revoke ID.
 		var id string
+		count := 0
 		for old, g := range s.db.Grants {
-			if g.Subject == subject && g.ClientID == a.clientID {
-				id = old
-				break
+			if g.Subject == subject {
+				count++
+				if g.ClientID == a.clientID {
+					id = old
+					break
+				}
 			}
 		}
 		if id == "" {
+			if s.admin != nil && count >= s.policy.MaxAdminApps {
+				return failure(409, "application_limit")
+			}
 			if len(s.db.Grants) >= maxGrants {
 				return unavailable()
 			}
@@ -133,18 +140,20 @@ func (s *Server) decide(subject, key string, allow bool, chosen []string) reply 
 		code := randomID()
 		s.db.Grants[id] = grant{
 			Subject: subject, ClientID: a.clientID, Registration: c.fingerprint(), Redirect: a.redirect,
-			Scopes: chosen, Challenge: a.challenge, CodeHash: digest(code), ExpiresAt: c.deadline(now + codeLifetime),
+			Scopes: chosen, Epoch: s.epoch, Challenge: a.challenge, CodeHash: digest(code), ExpiresAt: c.deadline(now + codeLifetime),
 		}
 		return reply{status: 200, persist: true, body: map[string]string{"redirect_uri": a.callback(s.issuer, code)}}
 	})
 }
 
 type item struct {
-	ID         string     `json:"id"`
-	Client     string     `json:"client"`
-	Scopes     []string   `json:"scopes"`
-	ExpiresAt  time.Time  `json:"expires_at"`
-	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	ID            string     `json:"id"`
+	Client        string     `json:"client"`
+	Scopes        []string   `json:"scopes"`
+	ExpiresAt     time.Time  `json:"expires_at"`
+	LastUsedAt    *time.Time `json:"last_used_at,omitempty"`
+	Refresh       bool       `json:"refresh"`
+	IdleExpiresAt *time.Time `json:"idle_expires_at,omitempty"`
 }
 
 func (s *Server) list(subject string) reply {
@@ -163,7 +172,12 @@ func (s *Server) list(subject string) reply {
 				stamp := time.Unix(g.LastUsedAt, 0).UTC()
 				last = &stamp
 			}
-			items = append(items, item{ID: id, Client: c.label(g.ClientID), Scopes: g.Scopes, ExpiresAt: time.Unix(g.ExpiresAt, 0).UTC(), LastUsedAt: last})
+			var idle *time.Time
+			if g.IdleUntil > 0 && g.IdleUntil < g.ExpiresAt {
+				stamp := time.Unix(g.IdleUntil, 0).UTC()
+				idle = &stamp
+			}
+			items = append(items, item{ID: id, Refresh: g.RefreshHash != "", IdleExpiresAt: idle, Client: c.label(g.ClientID), Scopes: g.Scopes, ExpiresAt: time.Unix(g.ExpiresAt, 0).UTC(), LastUsedAt: last})
 		}
 		slices.SortFunc(items, func(a, b item) int {
 			if a.Client != b.Client {

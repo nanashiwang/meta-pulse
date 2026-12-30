@@ -46,6 +46,11 @@ type Server struct {
 	base, path, issuer, initial string
 	now                         func() time.Time
 	static                      map[string]client
+	source                      func(bool) (SecurityPolicy, uint64)
+	active                      func(context.Context, string) bool
+	// Snapshot for the current locked transaction, refreshed before pruning.
+	policy SecurityPolicy
+	epoch  uint64
 
 	mu      sync.Mutex
 	pending map[string]authorization // In-memory only: never persist client state.
@@ -181,6 +186,11 @@ func (s *Server) protectedResource(*http.Request) reply {
 }
 
 func (s *Server) metadata(*http.Request) reply {
+	p, _ := s.settings()
+	grants := []string{"authorization_code"}
+	if s.canRefresh(p) {
+		grants = append(grants, "refresh_token")
+	}
 	return ok(map[string]any{
 		"issuer":                                         s.issuer,
 		"authorization_endpoint":                         s.origin + s.base + "authorize",
@@ -188,7 +198,7 @@ func (s *Server) metadata(*http.Request) reply {
 		"registration_endpoint":                          s.origin + s.base + "register",
 		"response_types_supported":                       []string{"code"},
 		"response_modes_supported":                       []string{"query"},
-		"grant_types_supported":                          []string{"authorization_code"},
+		"grant_types_supported":                          grants,
 		"token_endpoint_auth_methods_supported":          []string{"none"},
 		"code_challenge_methods_supported":               []string{"S256"},
 		"authorization_response_iss_parameter_supported": true,
@@ -222,7 +232,7 @@ func hasCredentials(h http.Header) bool {
 // current account status before accessing member data.
 func (s *Server) Verify(r *http.Request) (subject string, scopes []string, err error) {
 	subject, scopes, err = s.verifyToken(r)
-	if err == nil && s.admin != nil && !s.Current(r.Context(), subject, s.Proof(r), "") {
+	if err == nil && s.admin != nil && !s.CheckAccess(r.Context(), subject, s.Proof(r), "") {
 		return "", nil, errUnauthorized
 	}
 	return
@@ -249,10 +259,11 @@ func (s *Server) verifyToken(r *http.Request) (string, []string, error) {
 		if g.TokenHash != key {
 			continue
 		}
-		if g.ExpiresAt > now {
+		policy, epoch := s.settings()
+		if policy.Valid() && g.validAccess(now, epoch) {
 			// Coalesce observations to avoid rewriting the state file on every
 			// discovery, ping and tool call. No request content is recorded.
-			if g.LastUsedAt == 0 || now-g.LastUsedAt >= 60 {
+			if s.admin == nil && (g.LastUsedAt == 0 || now-g.LastUsedAt >= 60) {
 				g.LastUsedAt = now
 				s.db.Grants[id] = g
 				if !s.commit() {
@@ -261,10 +272,10 @@ func (s *Server) verifyToken(r *http.Request) (string, []string, error) {
 			}
 			return g.Subject, slices.Clone(g.Scopes), nil
 		}
-		// A known bearer has just expired. Purge it even if no browser
-		// or registration traffic follows this MCP request.
-		s.prune(now)
-		s.commit()
+		// A short bearer may expire before its renewable grant.
+		if s.prune(now) {
+			s.commit()
+		}
 		break
 	}
 	return "", nil, errUnauthorized

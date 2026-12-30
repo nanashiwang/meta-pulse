@@ -68,12 +68,12 @@ func oauthParams(raw string) (url.Values, bool) {
 		if len(vs) != 1 || !utf8.ValidString(vs[0]) {
 			return nil, false
 		}
-		if vs[0] == "" && k != "redirect_uri" {
+		if vs[0] == "" && k != "redirect_uri" && k != "resource" && k != "refresh_token" {
 			delete(v, k)
 			continue
 		}
 		switch k {
-		case "request", "request_uri", "client_secret", "client_assertion", "client_assertion_type", "access_token", "refresh_token", "password":
+		case "request", "request_uri", "client_secret", "client_assertion", "client_assertion_type", "access_token", "password":
 			return nil, false
 		}
 	}

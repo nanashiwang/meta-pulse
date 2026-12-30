@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
@@ -107,11 +108,21 @@ func TestSDKDiscoveryDCRAndScopeSelection(t *testing.T) {
 					t.Fatal("no SDK token source")
 				}
 				tok, err := ts.Token()
-				if err != nil || tok.RefreshToken != "" || tok.TokenType != "Bearer" {
+				if err != nil || tok.RefreshToken == "" || tok.TokenType != "Bearer" {
 					t.Fatal("unexpected SDK token result")
 				}
 				f.verify(tok.AccessToken, "first", expected...)
-				return tok.AccessToken
+				// Advance the isolated clocks instead of sleeping for a real
+				// access lifetime. Let the SDK's own token source do the POST.
+				f.now = f.now.Add(30 * time.Minute)
+				tok.Expiry = time.Now().Add(-time.Second)
+				next, err := ts.Token()
+				if err != nil || next.AccessToken == tok.AccessToken || next.RefreshToken == "" || next.RefreshToken == tok.RefreshToken {
+					t.Fatal("SDK did not rotate the pair")
+				}
+				f.rejected(member(tok.AccessToken))
+				f.verify(next.AccessToken, "first", expected...)
+				return next.AccessToken
 			}
 			first := challenge(401, "")
 			if test.configure == nil {

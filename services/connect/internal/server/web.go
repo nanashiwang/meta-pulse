@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"maps"
 	"mime"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/nanashiwang/meta-pulse/services/connect/internal/consent"
 	"github.com/nanashiwang/meta-pulse/services/connect/internal/library"
 	"github.com/nanashiwang/meta-pulse/services/connect/internal/tool"
 	"golang.org/x/time/rate"
@@ -25,6 +27,7 @@ import (
 // Web owns only the explicitly enabled add-ons. Answer sessions never authenticate
 // MCP; similarly, MCP grants cannot operate the browser management endpoints.
 type Web struct {
+	Lifetime      context.Context
 	Origin        string
 	ControlDir    string
 	Admin         *Management
@@ -64,6 +67,12 @@ func New(cfg Web) (http.Handler, error) {
 	policy, err := openPolicy(cfg.ControlDir)
 	if err != nil {
 		return nil, err
+	}
+	// Keep enforcing the member policy even if the admin surface is disabled.
+	if members, ok := cfg.Member.(*consent.Server); ok {
+		if err := members.ConfigureSessions(policy.sessionPolicy, cfg.Active); err != nil {
+			return nil, err
+		}
 	}
 	reg.paused = policy.disabled
 	if cfg.Admin != nil {
@@ -233,6 +242,22 @@ func New(cfg Web) (http.Handler, error) {
 	mux.HandleFunc("POST /connect/api/summarize", publicCall)
 	// The service has no host port in Compose. Only the gateway is allowed to
 	// set the observed address, and the limiter never logs or persists it.
+	if cfg.Lifetime != nil && cfg.Lifetime.Done() != nil && policy.file != "" {
+		go func() {
+			tick := time.NewTicker(time.Hour)
+			defer tick.Stop()
+			for {
+				select {
+				case <-cfg.Lifetime.Done():
+					return
+				case <-tick.C:
+					if policy.cleanup() != nil {
+						log.Print("Connect audit cleanup failed")
+					}
+				}
+			}
+		}()
+	}
 	ips := newLimits(2, 35)
 	slots := make(chan struct{}, 64)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

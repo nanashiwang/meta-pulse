@@ -36,17 +36,18 @@ type panel struct {
 }
 
 type change struct {
-	ID             string `json:"id"`
-	Action         string `json:"action"`
-	Target         string `json:"target"`
-	Label          string `json:"label"`
-	Reason         string `json:"reason,omitempty"`
-	Revision       int    `json:"revision,omitempty"`
-	PolicyRevision uint64 `json:"policy_revision"`
-	Until          int64  `json:"until"`
-	External       bool   `json:"external"`
-	Application    string `json:"application,omitempty"`
-	Affected       int    `json:"affected,omitempty"`
+	ID             string                  `json:"id"`
+	Action         string                  `json:"action"`
+	Target         string                  `json:"target"`
+	Label          string                  `json:"label"`
+	Reason         string                  `json:"reason,omitempty"`
+	Revision       int                     `json:"revision,omitempty"`
+	PolicyRevision uint64                  `json:"policy_revision"`
+	Until          int64                   `json:"until"`
+	External       bool                    `json:"external"`
+	Application    string                  `json:"application,omitempty"`
+	Affected       int                     `json:"affected,omitempty"`
+	Security       *consent.SecurityPolicy `json:"security,omitempty"`
 	owner, proof   string
 }
 
@@ -58,6 +59,12 @@ func registerManagement(mux *http.ServeMux, cfg Web, reg *registry, p *policy) e
 	a := cfg.Admin
 	if !a.OAuth.IsAdminResource(cfg.Origin) || cfg.Identity == nil || a.Members == nil || a.Market == nil || a.Report == nil || p.file == "" {
 		return errors.New("incomplete administrator configuration")
+	}
+	if cfg.Member != a.Members {
+		return errors.New("different member consent store")
+	}
+	if err := a.OAuth.ConfigureSessions(p.sessionPolicy, nil); err != nil {
+		return err
 	}
 	hub := &panel{Management: a, registry: reg, policy: p, now: time.Now, pending: map[string]change{}}
 	if _, err := buildRegistry(hub.tools(""), true); err != nil {
@@ -148,6 +155,7 @@ func controlInput(r *http.Request) (tool.Args, bool) {
 		return nil, false
 	}
 	d := json.NewDecoder(strings.NewReader(string(raw)))
+	d.UseNumber()
 	fields := tool.Args{}
 	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
 		return nil, false
@@ -162,6 +170,13 @@ func controlInput(r *http.Request) (tool.Args, bool) {
 		if d.Decode(&value) != nil || value == nil {
 			return nil, false
 		}
+		if number, ok := value.(json.Number); ok {
+			n, err := number.Int64()
+			if err != nil || n < 0 || n > 1<<53-1 {
+				return nil, false
+			}
+			value = float64(n)
+		}
 		fields[key] = value
 	}
 	end, err := d.Token()
@@ -172,7 +187,7 @@ func (h *panel) prune(now int64) {
 	for k, c := range h.pending {
 		revoked := false
 		if c.External {
-			_, _, ok := h.OAuth.Source(c.owner, c.proof, consent.AdminRequest)
+			_, _, ok := h.OAuth.Source(c.owner, c.proof)
 			revoked = !ok
 		}
 		if now >= c.Until || revoked {
@@ -210,13 +225,36 @@ func (h *panel) stage(id, proof string, args tool.Args) (change, error) {
 	var zero change
 	action, _ := args["action"].(string)
 	target, _ := args["target"].(string)
+	if action == "security" {
+		// Only an authenticated forum proposal can reach this branch. An
+		// external grant cannot alter the conditions of its own delegation.
+		if proof != "" {
+			return zero, errChange
+		}
+		target = "session_policy"
+	}
 	if id == "" || target == "" {
 		return zero, errChange
 	}
+	if proof != "" {
+		ref, ok := h.OAuth.RequestGrant(id, proof)
+		if !ok {
+			return zero, errChange
+		}
+		proof = ref
+	}
 	c := change{owner: id, proof: proof, Action: action, Target: target, External: proof != ""}
 	switch action {
+	case "security":
+		proposed, ok := securityInput(args)
+		current := h.policy.security()
+		if !ok || proposed.Revision != current.Revision || proposed == current {
+			return zero, errChange
+		}
+		c.Label = "MCP 会话安全策略"
+		c.Security = &proposed
 	case "pause", "resume":
-		state := h.policy.snapshot()
+		state := h.policy.toolState()
 		if len(args) != 2 || state.Paused[target] != (action == "resume") || !slices.ContainsFunc(h.registry.entries, func(e entry) bool { return e.Name == target }) {
 			return zero, errChange
 		}
@@ -271,7 +309,7 @@ func (h *panel) stage(id, proof string, args tool.Args) (change, error) {
 	for _, v := range h.pending {
 		if v.owner == id {
 			count++
-			if v.Action == action && v.Target == target && v.Revision == c.Revision && v.PolicyRevision == c.PolicyRevision && v.Reason == c.Reason && v.proof == proof {
+			if v.Action == action && v.Target == target && v.Revision == c.Revision && v.PolicyRevision == c.PolicyRevision && v.Reason == c.Reason && v.proof == proof && (c.Security == nil || v.Security != nil && *v.Security == *c.Security) {
 				return v, nil
 			}
 		}
@@ -284,7 +322,7 @@ func (h *panel) stage(id, proof string, args tool.Args) (change, error) {
 	c.ID = base64.RawURLEncoding.EncodeToString(b[:])
 	c.Until = now + 300
 	if c.External {
-		label, expiry, ok := h.OAuth.Source(id, proof, consent.AdminRequest)
+		label, expiry, ok := h.OAuth.Source(id, proof)
 		if !ok || expiry <= now {
 			return zero, errChange
 		}
@@ -311,11 +349,18 @@ func (h *panel) decide(ctx context.Context, id, ticket string, allow bool) error
 	if !allow {
 		return h.policy.record(id, c, "denied")
 	}
-	if (c.External && !h.OAuth.Current(ctx, id, c.proof, consent.AdminRequest)) || h.now().Unix() >= c.Until || ctx.Err() != nil {
+	valid := true
+	if c.External {
+		valid = h.OAuth.CheckRole(ctx, id)
+		if valid {
+			_, _, valid = h.OAuth.Source(id, c.proof)
+		}
+	}
+	if !valid || h.now().Unix() >= c.Until || ctx.Err() != nil {
 		_ = h.policy.record(id, c, "invalidated")
 		return errChange
 	}
-	if c.Action == "pause" || c.Action == "resume" {
+	if c.Action == "pause" || c.Action == "resume" || c.Action == "security" {
 		if err := h.policy.record(id, c, "applied"); err != nil {
 			_ = h.policy.record(id, c, "conflict")
 			return errChange
@@ -337,4 +382,28 @@ func (h *panel) decide(ctx context.Context, id, ticket string, allow bool) error
 		return errChange
 	}
 	return h.policy.record(id, c, "applied")
+}
+
+// controlInput enforces unique keys and integral, exactly representable JSON
+// numbers. Require a complete current revision, not a patch with zero defaults.
+func securityInput(args tool.Args) (consent.SecurityPolicy, bool) {
+	var p consent.SecurityPolicy
+	refresh, hasFlag := args["auto_refresh"].(bool)
+	revision, hasRevision := args["revision"].(float64)
+	if len(args) != 9 || args["action"] != "security" || !hasFlag || !hasRevision || revision < 0 || revision >= 1<<53-1 || revision != float64(uint64(revision)) {
+		return p, false
+	}
+	p.AutoRefresh = refresh
+	p.Revision = uint64(revision)
+	for key, dst := range map[string]*int{
+		"member_minutes": &p.MemberMinutes, "read_minutes": &p.ReadMinutes, "report_minutes": &p.ReportMinutes,
+		"request_minutes": &p.RequestMinutes, "idle_minutes": &p.IdleMinutes, "max_admin_apps": &p.MaxAdminApps,
+	} {
+		v, ok := args[key].(float64)
+		if !ok || v < 1 || v > 10080 || v != float64(int(v)) {
+			return p, false
+		}
+		*dst = int(v)
+	}
+	return p, p.Valid()
 }

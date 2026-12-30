@@ -1,6 +1,7 @@
 package consent
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -62,6 +63,9 @@ func (f *fixture) reopen() {
 		f.Fatal(err)
 	}
 	s.now = func() time.Time { return f.now }
+	if err := s.ConfigureSessions(func(bool) (SecurityPolicy, uint64) { return DefaultSecurityPolicy(), 0 }, func(context.Context, string) bool { return true }); err != nil {
+		f.Fatal(err)
+	}
 	f.s = s
 	f.mux = http.NewServeMux()
 	s.Register(f.mux)

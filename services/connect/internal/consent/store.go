@@ -40,6 +40,11 @@ type grant struct {
 	CodeHash     string   `json:"code_hash"`
 	TokenHash    string   `json:"token_hash,omitempty"`
 	LastUsedAt   int64    `json:"last_used_at,omitempty"`
+	Epoch        uint64   `json:"epoch,omitempty"`
+	FamilyHash   string   `json:"family_hash,omitempty"`
+	RefreshHash  string   `json:"refresh_hash,omitempty"`
+	AccessUntil  int64    `json:"access_until,omitempty"`
+	IdleUntil    int64    `json:"idle_until,omitempty"`
 	ExpiresAt    int64    `json:"expires_at"`
 }
 
@@ -125,7 +130,7 @@ func (s *Server) open() error {
 			changed = true
 			continue
 		}
-		if !validDigest(id) || !validSubject(g.Subject) || !validDigest(g.CodeHash) || !validDigest(g.Challenge) ||
+		if !g.validSessionState(c) || !validDigest(id) || !validSubject(g.Subject) || !validDigest(g.CodeHash) || !validDigest(g.Challenge) ||
 			(g.TokenHash != "" && !validDigest(g.TokenHash)) || !subset(g.Scopes, s.allowed(c)) || !slices.Contains(c.Redirects, g.Redirect) ||
 			(c.ExpiresAt > 0 && g.ExpiresAt > c.ExpiresAt) {
 			return errStorage
@@ -148,6 +153,9 @@ func (s *Server) locked(fn func(now int64) reply) reply {
 	}
 	now := s.now().Unix()
 	expired := s.prune(now)
+	if s.failed {
+		return unavailable()
+	}
 	out := fn(now)
 	if (expired || out.persist) && !s.commit() {
 		return unavailable()
@@ -164,8 +172,13 @@ func (s *Server) commit() bool {
 }
 
 func (s *Server) prune(now int64) bool {
+	s.policy, s.epoch = s.settings()
+	if !s.policy.Valid() {
+		s.failed = true
+		return false
+	}
 	for id, a := range s.pending {
-		if a.expiresAt <= now {
+		if a.expiresAt <= now || a.epoch != s.epoch {
 			delete(s.pending, id)
 		}
 	}
@@ -177,7 +190,9 @@ func (s *Server) prune(now int64) bool {
 		}
 	}
 	for id, g := range s.db.Grants {
-		if g.ExpiresAt <= now {
+		// open() runs before the policy source is installed; never discard
+		// a saved non-zero epoch until its real policy is available.
+		if g.deadline() <= now || (s.source != nil && g.Epoch != s.epoch) {
 			delete(s.db.Grants, id)
 			changed = true
 		}

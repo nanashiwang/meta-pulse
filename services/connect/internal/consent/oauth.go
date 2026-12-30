@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// All deadlines in the store are exclusive Unix seconds. No refresh tokens.
+// All deadlines in the store are exclusive Unix seconds.
 const (
 	consentLifetime = 5 * 60
 	codeLifetime    = 90
@@ -21,6 +21,7 @@ type authorization struct {
 	scopes                               []string
 	subject                              string // assigned on the first authenticated preview
 	expiresAt                            int64
+	epoch                                uint64
 }
 
 func (c client) deadline(until int64) int64 {
@@ -32,7 +33,7 @@ func (c client) deadline(until int64) int64 {
 
 func (s *Server) authorize(r *http.Request) reply {
 	q, ok := oauthParams(r.URL.RawQuery)
-	if !ok || q.Get("client_id") == "" || q.Get("redirect_uri") == "" || q.Has("code_verifier") {
+	if !ok || q.Get("client_id") == "" || q.Get("redirect_uri") == "" || q.Has("code_verifier") || q.Has("refresh_token") {
 		return badRequest()
 	}
 	if q.Get("response_type") != "code" {
@@ -67,6 +68,7 @@ func (s *Server) authorize(r *http.Request) reply {
 			return failure(429, "temporarily_unavailable")
 		}
 		a.expiresAt = c.deadline(now + consentLifetime)
+		a.epoch = s.epoch
 		id := randomID()
 		s.pending[digest(id)] = a
 		key := "consent"
@@ -101,7 +103,13 @@ func (s *Server) token(r *http.Request) reply {
 		return badRequest()
 	}
 	v, ok := oauthParams(string(b))
-	if !ok || !v.Has("grant_type") || v.Has("scope") {
+	if !ok || !v.Has("grant_type") {
+		return badRequest()
+	}
+	if v.Get("grant_type") == "refresh_token" {
+		return s.refresh(r, v)
+	}
+	if v.Has("scope") || v.Has("refresh_token") {
 		return badRequest()
 	}
 	if v.Get("grant_type") != "authorization_code" {
@@ -156,17 +164,15 @@ func (s *Server) token(r *http.Request) reply {
 			if !ok {
 				return invalid
 			}
-			token := tokenPrefix + randomID()
-			g.TokenHash = digest(token)
-			lifetime := int64(tokenLifetime)
+			g.ExpiresAt = c.deadline(now + s.policy.lifetime(g.Scopes))
 			if s.admin != nil {
-				lifetime = 600
+				g.IdleUntil = now + int64(s.policy.IdleMinutes)*60
 			}
-			g.ExpiresAt = c.deadline(now + lifetime)
-			s.db.Grants[id] = g
-			return reply{status: 200, persist: true, body: map[string]any{
-				"access_token": token, "token_type": "Bearer", "expires_in": g.ExpiresAt - now, "scope": strings.Join(g.Scopes, " "),
-			}}
+			family := ""
+			if c.Refresh && s.canRefresh(s.policy) && g.ExpiresAt > now+s.accessLifetime() {
+				family = randomID()
+			}
+			return s.issue(id, g, family, now)
 		}
 		return invalid
 	})

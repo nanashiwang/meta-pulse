@@ -63,34 +63,84 @@ func (s *Server) CheckRole(ctx context.Context, id string) bool {
 // Proof stays in process, never in an audit record or a browser response.
 func (s *Server) Proof(r *http.Request) string { return digest(bearer(r.Header)) }
 
-// Current must be called again at invocation and when a browser confirms a
-// pending action. A new grant for the same client is not the same authorization.
-func (s *Server) Current(ctx context.Context, id, proof, scope string) bool {
+// CheckAccess is called after transport authentication and again immediately
+// before each validated, scoped tool invocation. Only the latter is activity:
+// discovery, pings, token rotation and browser review do not extend idle time.
+func (s *Server) CheckAccess(ctx context.Context, id, proof, scope string) bool {
 	if s.admin == nil || !validDigest(proof) || !s.CheckRole(ctx, id) {
 		return false
 	}
-	_, _, ok := s.Source(id, proof, scope)
-	return ok
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed || ctx.Err() != nil {
+		return false
+	}
+	p, epoch := s.settings()
+	if !p.Valid() {
+		return false
+	}
+	now := s.now().Unix()
+	for key, g := range s.db.Grants {
+		if g.Subject != id || g.TokenHash != proof || !g.validAccess(now, epoch) {
+			continue
+		}
+		if scope == "" {
+			return true
+		}
+		if !slices.Contains(g.Scopes, scope) {
+			return false
+		}
+		// Privileged grants are never recovered after restart. Keep their
+		// exact idle clock in memory instead of fsyncing on every tool call.
+		g.LastUsedAt = now
+		g.IdleUntil = now + int64(p.IdleMinutes)*60
+		s.db.Grants[key] = g
+		return true
+	}
+	return false
 }
 
-// Source identifies the exact still-current app to its human reviewer. Never
-// rely on the self-asserted display name as evidence of authorization.
-func (s *Server) Source(id, proof, scope string) (string, int64, bool) {
+// RequestGrant trades a verified, current bearer proof for an internal grant
+// reference. A browser revoke ID is reused at re-consent; the code digest is
+// unique to this approval and remains stable only across its own rotations.
+func (s *Server) RequestGrant(id, proof string) (string, bool) {
 	if s.admin == nil || !validDigest(proof) {
+		return "", false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, epoch := s.settings()
+	if s.failed || !p.Valid() {
+		return "", false
+	}
+	for _, g := range s.db.Grants {
+		if g.Subject == id && g.TokenHash == proof && g.validAccess(s.now().Unix(), epoch) && slices.Contains(g.Scopes, AdminRequest) {
+			return g.CodeHash, true
+		}
+	}
+	return "", false
+}
+
+// Source identifies the still-current authorization to its human reviewer.
+// Only a live grant can keep its own pending change alive. This function
+// cannot authenticate a transport request or authorize an MCP invocation.
+func (s *Server) Source(id, grantRef string) (string, int64, bool) {
+	if s.admin == nil || !validDigest(grantRef) {
 		return "", 0, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.failed {
+	p, epoch := s.settings()
+	if s.failed || !p.Valid() {
 		return "", 0, false
 	}
 	for _, g := range s.db.Grants {
-		if g.Subject == id && g.TokenHash == proof && g.ExpiresAt > s.now().Unix() && (scope == "" || slices.Contains(g.Scopes, scope)) {
+		if g.Subject == id && g.CodeHash == grantRef && g.TokenHash != "" && g.Epoch == epoch && g.deadline() > s.now().Unix() && slices.Contains(g.Scopes, AdminRequest) {
 			c, ok := s.client(g.ClientID)
 			if !ok {
 				return "", 0, false
 			}
-			return c.label(g.ClientID), g.ExpiresAt, true
+			return c.label(g.ClientID), g.deadline(), true
 		}
 	}
 	return "", 0, false
@@ -109,8 +159,12 @@ type Application struct {
 func (s *Server) applications(now int64) map[string]Application {
 	sets := make(map[string][]string)
 	apps := make(map[string]Application)
+	p, epoch := s.settings()
+	if !p.Valid() {
+		return apps
+	}
 	for _, g := range s.db.Grants {
-		if g.ExpiresAt <= now {
+		if g.Epoch != epoch || g.ExpiresAt <= now {
 			continue
 		}
 		key := g.ClientID

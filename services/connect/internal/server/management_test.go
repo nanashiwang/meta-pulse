@@ -2,6 +2,9 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,11 +134,14 @@ func TestInvalidControlConfigurationsFailClosed(t *testing.T) {
 func TestHistoryBoundAndPrivateFields(t *testing.T) {
 	h := testPanel(t)
 	h.policy.state.Events = make([]auditEvent, auditLimit)
+	for i := range h.policy.state.Events {
+		h.policy.state.Events[i].At = time.Now().Unix()
+	}
 	app := strings.Repeat("B", 43)
 	if err := h.policy.record("1", change{ID: strings.Repeat("A", 32), Action: "disconnect", Target: app, proof: "never-save", Label: "user text"}, "executing"); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.audit("1")) != auditLimit {
+	if len(h.policy.snapshot().Events) != auditLimit || len(h.audit("1")) != 200 {
 		t.Fatal("retention")
 	}
 	data, err := os.ReadFile(h.policy.file)
@@ -167,5 +173,61 @@ func TestNoOverwriteOfExternallyReplacedPolicy(t *testing.T) {
 	data, err := os.ReadFile(h.policy.file)
 	if err != nil || string(data) != "external" {
 		t.Fatal("overwrote another snapshot")
+	}
+}
+
+func TestForumSessionPolicyValidationAndIndependentReviews(t *testing.T) {
+	h := testPanel(t)
+	raw, _ := json.Marshal(consent.DefaultSecurityPolicy())
+	var in tool.Args
+	if json.Unmarshal(raw, &in) != nil {
+		t.Fatal("default policy is not JSON")
+	}
+	in["action"] = "security"
+	if _, err := h.stage("1", "", in); err == nil {
+		t.Fatal("accepted unchanged policy")
+	}
+	in["read_minutes"] = 10080.0
+	if _, err := h.stage("1", "external", in); err == nil {
+		t.Fatal("external client proposed its own policy")
+	}
+	for key, bad := range map[string]any{"revision": 1.0, "member_minutes": 10080.0, "report_minutes": 45.0, "request_minutes": 10080.0, "idle_minutes": 0.0, "max_admin_apps": 11.0, "auto_refresh": 1.0, "unrecognized": true} {
+		malformed := maps.Clone(in)
+		malformed[key] = bad
+		if _, err := h.stage("1", "", malformed); err == nil {
+			t.Errorf("invalid setting: %s", key)
+		}
+		if key != "unrecognized" {
+			delete(malformed, key)
+			if _, err := h.stage("1", "", malformed); err == nil {
+				t.Errorf("missing setting: %s", key)
+			}
+		}
+	}
+	for _, body := range []string{`{"revision":0,"revision":0}`, `{"revision":0.00000000000000001}`, `{"revision":9007199254740993}`, `{"read_minutes":120.00000000000001}`} {
+		r := httptest.NewRequest("POST", "/", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if _, ok := controlInput(r); ok {
+			t.Error("accepted ambiguous numeric input")
+		}
+	}
+	proposal, err := h.stage("1", "", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if duplicate, err := h.stage("1", "", in); err != nil || duplicate.ID != proposal.ID {
+		t.Fatal("duplicate did not reuse proposal")
+	}
+	in["report_minutes"] = 480.0
+	other, err := h.stage("1", "", in)
+	if err != nil || other.ID == proposal.ID || len(h.mine("1")) != 2 {
+		t.Fatal("different policies collapsed into one review")
+	}
+	if h.decide(t.Context(), "1", proposal.ID, true) != nil || h.decide(t.Context(), "1", other.ID, true) == nil {
+		t.Fatal("stale decision overwrote policy")
+	}
+	got := h.policy.security()
+	if got.Revision != 1 || got.ReadMinutes != 10080 || got.ReportMinutes != 1440 {
+		t.Fatal("applied wrong proposal")
 	}
 }

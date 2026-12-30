@@ -23,6 +23,7 @@ type client struct {
 	Redirects []string `json:"redirect_uris"`
 	Scope     string   `json:"scope,omitempty"`
 	ExpiresAt int64    `json:"expires_at,omitempty"`
+	Refresh   bool     `json:"refresh,omitempty"`
 }
 
 func (s *Server) allowed(c client) []string {
@@ -129,10 +130,15 @@ func (s *Server) loadStatic(data []byte) bool {
 	for _, row := range rows {
 		var c client
 		var id string
-		if !object(row, map[string]any{"client_id": &id, "client_name": &c.Name, "redirect_uris": &c.Redirects, "scope": &c.Scope}, false) ||
+		var grants []string
+		if !object(row, map[string]any{"client_id": &id, "client_name": &c.Name, "redirect_uris": &c.Redirects, "scope": &c.Scope, "grant_types": &grants}, false) ||
 			!unreserved(id, "") || len(id) > 128 || strings.HasPrefix(id, nativePrefix) || !s.validClient(c, false) {
 			return false
 		}
+		if grants != nil && !validGrants(grants) {
+			return false
+		}
+		c.Refresh = slices.Contains(grants, "refresh_token")
 		if _, exists := s.static[id]; exists {
 			return false
 		}
@@ -147,6 +153,10 @@ func (s *Server) client(id string) (client, bool) {
 		c, found = s.db.Clients[id]
 	}
 	return c, found
+}
+
+func validGrants(grants []string) bool {
+	return slices.Contains(grants, "authorization_code") && subset(grants, []string{"authorization_code", "refresh_token"})
 }
 
 func (s *Server) registerClient(r *http.Request) reply {
@@ -186,14 +196,13 @@ func (s *Server) registerClient(r *http.Request) reply {
 	if c.Name == "" {
 		c.Name = "MCP"
 	}
-	// RFC 7591 §3.2.1 permits the server to narrow registration metadata.
-	// A refresh-capable client may also ask for refresh_token. Only register
-	// authorization_code, and tell the client the actual policy in the 201.
+	// Missing grant_types remains code-only. Never silently upgrade a
+	// registration, even if the operator enables renewal later.
 	if grants == nil {
 		grants = []string{"authorization_code"}
 	}
 	if !s.validClient(c, true) || (c.Scope != "" && !subset(s.allowed(c), s.enabled)) || (app != "" && app != "native") || (auth != "" && auth != "none") ||
-		!slices.Contains(grants, "authorization_code") || !subset(grants, []string{"authorization_code", "refresh_token"}) ||
+		!validGrants(grants) ||
 		(responses != nil && !slices.Equal(responses, []string{"code"})) {
 		return failure(400, "invalid_client_metadata")
 	}
@@ -201,13 +210,17 @@ func (s *Server) registerClient(r *http.Request) reply {
 		if len(s.db.Clients) >= maxClients {
 			return failure(429, "temporarily_unavailable")
 		}
+		if !s.canRefresh(s.policy) {
+			grants = []string{"authorization_code"}
+		}
+		c.Refresh = slices.Contains(grants, "refresh_token")
 		id := nativePrefix + randomID()
 		c.ExpiresAt = now + clientLifetime
 		s.db.Clients[id] = c
 		body := map[string]any{
 			"client_id": id, "client_id_issued_at": now, "client_name": c.Name,
 			"redirect_uris": c.Redirects, "token_endpoint_auth_method": "none", "application_type": "native",
-			"grant_types": []string{"authorization_code"}, "response_types": []string{"code"},
+			"grant_types": grants, "response_types": []string{"code"},
 		}
 		if c.Scope != "" {
 			body["scope"] = c.Scope

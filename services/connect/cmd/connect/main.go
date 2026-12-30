@@ -50,7 +50,7 @@ func handler(ctx context.Context) (http.Handler, error) {
 	if adminFlag != "" && adminFlag != "false" && (adminFlag != "true" || !bridge.Enabled()) {
 		return nil, errors.New("invalid administrator configuration")
 	}
-	cfg := server.Web{ControlDir: dir, Origin: origin, BehindGateway: os.Getenv("CONNECT_BEHIND_GATEWAY") == "true", Tools: catalog.New(forum, intel, origin), Identity: bridge.Identity}
+	cfg := server.Web{Lifetime: ctx, ControlDir: dir, Origin: origin, BehindGateway: os.Getenv("CONNECT_BEHIND_GATEWAY") == "true", Tools: catalog.New(forum, intel, origin), Identity: bridge.Identity}
 	marketServer, err := market.New(dir, forum, origin, bridge.Identity)
 	if err != nil {
 		return nil, err

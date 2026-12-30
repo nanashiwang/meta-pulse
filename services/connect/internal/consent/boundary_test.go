@@ -37,7 +37,7 @@ func TestDiscoveryAndMethodBoundaries(t *testing.T) {
 	for key, want := range map[string][]string{
 		"scopes_supported":                 {"profile.read", "library.read", "inbox.read", "draft.write"},
 		"code_challenge_methods_supported": {"S256"}, "response_types_supported": {"code"},
-		"token_endpoint_auth_methods_supported": {"none"}, "grant_types_supported": {"authorization_code"},
+		"token_endpoint_auth_methods_supported": {"none"}, "grant_types_supported": {"authorization_code", "refresh_token"},
 	} {
 		var v []string
 		if json.Unmarshal(meta[key], &v) != nil || !slices.Equal(v, want) {
@@ -294,8 +294,8 @@ func TestDCRNarrowsMetadata(t *testing.T) {
 	}
 	w := f.check(jsonRequest("register", "", reg), 201)
 	var data map[string]json.RawMessage
-	if json.Unmarshal(w.Body.Bytes(), &data) != nil || string(data["grant_types"]) != `["authorization_code"]` || string(data["application_type"]) != `"native"` {
-		t.Fatal("registration not narrowed to code")
+	if json.Unmarshal(w.Body.Bytes(), &data) != nil || string(data["grant_types"]) != `["authorization_code","refresh_token"]` || string(data["application_type"]) != `"native"` {
+		t.Fatal("registration dropped the requested renewal capability")
 	}
 	for _, key := range []string{"sdk_hint", "client_uri", "logo_uri", "policy_uri", "tos_uri", "contacts", "software_id", "software_version", "client_secret", "registration_access_token"} {
 		if data[key] != nil {

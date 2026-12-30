@@ -18,6 +18,10 @@ const status = { available: true, member: true, tools };
 const briefingPath = '/connect/api/briefing';
 const snapshot = (date, extra = {}) => ({ date, registered: 5, effective: 0, authors: 2, posts: 3, answers: 4, ...extra });
 const preview = { client: 'Editor', scopes: ['profile.read', 'draft.write'], redirect_uri: 'http://127.0.0.1:4521/finish' };
+const adminPreview = { ...preview, scopes: ['admin.read', 'admin.report', 'admin.request'], session: {
+  refresh: true, access_minutes: 10, idle_minutes: 30,
+  scope_minutes: { 'admin.read': 10080, 'admin.report': 1440, 'admin.request': 120 },
+} };
 const question = { id: 'one', kind: 'question', title: 'How?', body: 'Text\n\n**review it**' };
 const answer = { id: 'two', kind: 'answer', question_id: '18446744073709551615', body: 'Answer' };
 
@@ -156,6 +160,23 @@ test('consent requires an explicit intersection with known permissions; unsuppor
   assert.equal(connect.consentData({ ...preview, scopes: 'profile.read' }), null);
 });
 
+test('session previews are restricted to requested scopes; only a missing preview means legacy short access', () => {
+  const { session } = adminPreview;
+  const read = connect.consentData({ ...adminPreview, scopes: ['admin.read'] }, true);
+  assert.deepEqual(read.session.scope_minutes, { 'admin.read': 10080 });
+  assert.deepEqual(connect.chosenScopes(read, adminPreview.scopes), ['admin.read']);
+  assert.equal(connect.consentData(preview).session.access_minutes, 30);
+  assert.equal(connect.consentData({ ...adminPreview, session: undefined }, true).session.access_minutes, 10);
+  assert.equal(connect.consentData(preview).session.refresh, false);
+  for (const bad of [null, {}, { ...session, refresh: 'false' }, { ...session, idle_minutes: 45 },
+    { ...session, access_minutes: 1440 }, { ...session, scope_minutes: { 'admin.read': 120 } },
+    { ...session, scope_minutes: { ...session.scope_minutes, 'admin.request': 10080 } }]) {
+    const request = connect.consentData({ ...adminPreview, session: bad }, true);
+    assert.equal(request.invalidSession, true);
+    assert.deepEqual(connect.chosenScopes(request, adminPreview.scopes), []);
+  }
+});
+
 test('only a safe, server-returned callback matching the preview origin, port and path may be followed', () => {
   const { callback } = connect.consentData(preview);
   const result = preview.redirect_uri + '?error=access_denied';
@@ -232,6 +253,11 @@ if (process.env.PLAYWRIGHT_PACKAGE) {
 
   const adminPath = '/connect/api/admin/dashboard';
   const adminGrantPath = '/connect/oauth/admin/grants';
+  const adminConsentPath = '/connect/oauth/admin/consent';
+  const policy = { revision: 0, member_minutes: 1440, read_minutes: 1440, report_minutes: 1440, request_minutes: 120,
+    idle_minutes: 30, max_admin_apps: 5, auto_refresh: true };
+  const securityRequest = security => ({ id: 'policy-review-1', action: 'security', security, target: 'session_policy',
+    label: '<img src=x>', external: false, until: 1798616000 });
   const mockPanel = {
     overview: {tools:32, paused:1, calls:71, failed:2, applications:1, authorizations:2, market_pending:1, market_live:2, started_at:'2026-12-30T03:00:00Z'},
     tools: [{name:'list_latest',scope:'',calls:13,failed:1,paused:false}],
@@ -320,6 +346,108 @@ if (process.env.PLAYWRIGHT_PACKAGE) {
     return { page, calls, navigations, action, tab, fits };
   }
 
+  for (const [width, en] of [[320, true], [1280, false]]) test(`policy changes require a separate personal review at ${width}px`, async t => {
+    const propose = '/connect/api/admin/propose', decide = '/connect/api/admin/decide';
+    const next = { ...policy, report_minutes: 10080, request_minutes: 30, idle_minutes: 15, max_admin_apps: 10, auto_refresh: false };
+    const pending = securityRequest(next);
+    const { page, calls, fits } = await open(t, { width, en, query: '?mode=admin', admin: true, replies: {
+      [adminPath]: { ...mockPanel, pending: [], security: { ...policy, extra: '<img src=x>' } },
+      [adminGrantPath]: { items: [] }, [propose]: pending, [decide]: { ok: true },
+    } });
+    const section = key => page.locator(`[data-act=section][data-key=${key}]`).click();
+    const field = key => page.locator(`[data-security=${key}]`);
+    const submit = page.locator('[data-act=propose-security]');
+    const posts = () => calls.filter(([, opts]) => opts.method === 'POST');
+    const impact = page.locator('.mc-policy-impact');
+    await section('security');
+    assert.ok(await submit.isDisabled());
+    assert.ok(await field('auto_refresh').isChecked());
+    const regular = [30, 120, 480, 1440], extended = [...regular, 10080];
+    for (const [key, options] of Object.entries({ member_minutes: regular, read_minutes: extended, report_minutes: extended,
+      request_minutes: regular, idle_minutes: [15, 30, 60], max_admin_apps: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] })) {
+      assert.deepEqual(await field(key).evaluate(el => [...el.options].map(option => Number(option.value))), options);
+      assert.equal(await field(key).inputValue(), String(policy[key]));
+    }
+    assert.match(await page.locator('.mc-fixed').innerText(), en ? /5 minutes.*revokes.*restart.*90 days.*5,000.*200/s : /5 分钟.*异常.*撤销.*重启.*90 天.*5000.*200/s);
+    await field('member_minutes').selectOption('480');
+    assert.match(await impact.innerText(), en ? /member grants will expire.*Admin grants are unaffected/ : /会员授权将失效，管理员授权不变/);
+    await page.locator('[data-act=reset-security]').click();
+    assert.equal(await field('member_minutes').inputValue(), '1440');
+    assert.ok(await submit.isDisabled());
+    await field('max_admin_apps').selectOption('10');
+    assert.match(await impact.innerText(), en ? /admin grants will expire.*Member grants are unaffected/ : /管理员授权将失效，会员授权不变/);
+    for (const key of ['report_minutes', 'request_minutes', 'idle_minutes']) await field(key).selectOption(String(next[key]));
+    await field('auto_refresh').uncheck();
+    const both = en ? /member and admin grants will expire/ : /会员和管理员授权都将失效/;
+    assert.match(await impact.innerText(), both);
+    const diff = await page.locator('.mc-policy-diff > div').allTextContents();
+    assert.equal(diff.length, 5);
+    assert.match(diff[0], en ? /24 hours → 7 days/ : /24 小时 → 7 天/);
+    assert.match(diff.at(-1), en ? /On → Off/ : /开启 → 关闭/);
+    await fits();
+    assert.deepEqual(posts(), []);
+    await page.evaluate(({ path, pending }) => { window.replies[path].pending = [pending]; }, { path: adminPath, pending });
+    await submit.click();
+    await page.locator('[data-reviewed]').waitFor();
+    assert.deepEqual(posts(), [[propose, { method: 'POST', body: { action: 'security', ...next } }]]);
+    assert.deepEqual(await page.locator('.mc-policy-diff > div').allTextContents(), diff);
+    assert.match(await impact.innerText(), both);
+    assert.equal(await page.locator('.mc-management img').count(), 0);
+    const apply = page.locator('[data-act=apply]');
+    assert.ok(await apply.isDisabled());
+    await page.locator('[data-reviewed]').check();
+    assert.ok(await apply.isEnabled());
+    await fits();
+    await page.evaluate(({ path, next }) => {
+      const data = window.replies[path];
+      data.security = { ...next, revision: 1 };
+      data.pending = [];
+      data.audit = [{ at: 1798616000, action: 'security', target: 'session_policy', result: 'applied', ticket: '<img src=x>', mine: true }];
+    }, { path: adminPath, next });
+    await apply.click();
+    await page.locator('[data-admin-note]').filter({ hasText: en ? 'Processed' : '已处理' }).waitFor();
+    assert.deepEqual(posts().slice(1), [[decide, { method: 'POST', body: { id: pending.id, allow: true } }]]);
+    await section('security');
+    assert.equal(await field('auto_refresh').isChecked(), false);
+    assert.ok(await submit.isDisabled());
+    assert.match(await page.locator('.mc-policy small').first().innerText(), /1/);
+    await section('audit');
+    assert.match(await page.locator('.mc-management').innerText(), en ? /90 days.*5,000.*200.*Change security policy.*Applied/s : /90 天.*5000.*200.*调整安全策略.*已执行/s);
+    assert.equal(await page.locator('.mc-management img').count(), 0);
+    await fits();
+  });
+
+  test('older dashboards, malformed settings and stale policy requests cannot trigger a blind change', async t => {
+    const stale = securityRequest({ ...policy, idle_minutes: 15 });
+    const { page, calls, action } = await open(t, { admin: true, query: '?mode=admin', replies: {
+      [adminPath]: mockPanel, [adminGrantPath]: { items: [] }, '/connect/api/admin/propose': { error: 409 },
+    } });
+    const security = page.locator('[data-act=section][data-key=security]');
+    const reload = async data => {
+      await page.evaluate(({ path, data }) => Object.assign(window.replies[path], data), { path: adminPath, data });
+      await action('retry'); await security.waitFor();
+    };
+    await security.click();
+    await page.getByText(/未能读取完整的安全策略/).waitFor();
+    assert.equal(await page.locator('[data-security]').count(), 0);
+    await reload({ security: { ...policy, max_admin_apps: '<img src=x>' } });
+    assert.equal(await page.locator('[data-security], .mc-management img').count(), 0);
+    await reload({ security: { ...policy, revision: 2 }, pending: [stale,
+      { ...stale, id: 'bad', security: { ...policy, revision: 2, read_minutes: '<img src=x>' } },
+      { ...stale, id: 'foreign', external: true, security: { ...stale.security, revision: 2 } }] });
+    await page.locator('[data-act=section][data-key=pending]').click();
+    assert.equal(await page.locator('[data-act=apply], [data-reviewed], .mc-management img').count(), 0);
+    assert.equal(await page.locator('[data-act=deny]').count(), 3);
+    await security.click();
+    await page.locator('[data-security=idle_minutes]').selectOption('60');
+    await page.locator('[data-act=propose-security]').click();
+    await page.getByText(/状态已改变/).waitFor();
+    await action('retry'); await security.waitFor();
+    assert.ok(await page.locator('[data-act=propose-security]').isDisabled());
+    assert.deepEqual(calls.filter(([, opts]) => opts.method === 'POST').map(([, opts]) => opts.body),
+      [{ action: 'security', ...policy, revision: 2, idle_minutes: 60 }]);
+  });
+
   test('guest setup, local copy/check, live status retry, filtering, navigation and private gates', async t => {
     const { page, calls, tab, action, fits } = await open(t, { width: 320, user: null, replies: { '/connect/api/status': { error: 503 } } });
     await page.getByText('未能获取服务状态').waitFor();
@@ -366,7 +494,8 @@ if (process.env.PLAYWRIGHT_PACKAGE) {
     for (const scope of ['draft.write', 'library.read']) await page.locator(`[data-config-scope][value="${scope}"]`).check();
     await action('check'); await action('copy');
     assert.equal(await page.evaluate(() => window.copied.at(-1)), connect.settings(origin, 'codex', true, ['library.read', 'draft.write']).text);
-    assert.match(await page.locator('[data-endpoint]').innerText(), /loopback IP.*30 minutes/s);
+    assert.match(await page.locator('[data-endpoint]').innerText(), /loopback IP.*consent page.*renewal.*client/s);
+    assert.doesNotMatch(await page.locator('[data-endpoint]').innerText(), /Reconnect after 30 minutes/);
     await fits();
     for (const client of ['cursor', 'claude', 'vscode', 'other']) {
       await page.locator(`[data-key=${client}]`).click();
@@ -410,6 +539,79 @@ if (process.env.PLAYWRIGHT_PACKAGE) {
     await option.check(); await refresh({ error: 503 });
     assert.equal(await option.count(), 0);
     assert.doesNotMatch(await page.locator('[data-config]').innerText(), /games\.read/);
+  });
+
+  test('renewable admin consent follows the shortest checked limit; app capacity errors allow a deliberate retry', async t => {
+    for (const en of [false, true]) {
+      const { page, calls, action, fits } = await open(t, { en, width: 320, admin: true, query: '?admin_consent=P', replies: {
+        [adminConsentPath + '?id=P']: adminPreview, [adminConsentPath]: { error: 409 },
+      } });
+      const limit = page.locator('[data-session-limit]');
+      const scope = key => page.locator(`[data-scope][value="admin.${key}"]`);
+      assert.match(await limit.innerText(), en ? /Select permissions/ : /请先选择权限/);
+      assert.match(await page.locator('.mc-session').innerText(), en ? /10 minutes.*shortest.*30 minutes.*does not count/s : /10 分钟.*最短.*30 分钟.*不计为使用/s);
+      assert.equal(await page.locator('[data-scope]:checked').count(), 0);
+      await scope('read').check(); assert.equal(await limit.innerText(), en ? '7 days' : '7 天');
+      await scope('report').check(); assert.equal(await limit.innerText(), en ? '24 hours' : '24 小时');
+      await scope('request').check(); assert.equal(await limit.innerText(), en ? '2 hours' : '2 小时');
+      await scope('request').uncheck(); assert.equal(await limit.innerText(), en ? '24 hours' : '24 小时');
+      await fits();
+      assert.equal(calls.length, 1);
+      await action('allow');
+      await page.getByText(en ? /Disconnect one app.*retry/ : /断开一项授权.*重试/).waitFor();
+      assert.deepEqual(calls.at(-1), [adminConsentPath, { method: 'POST', body: { id: 'P', allow: true, scopes: ['admin.read', 'admin.report'] } }]);
+      assert.equal(await page.locator('[data-private] a[target=_blank][rel~=noreferrer]').getAttribute('href'), '/connect?mode=admin');
+      await fits();
+      await action('retry'); await limit.waitFor();
+      assert.equal(await page.locator('[data-scope]:checked').count(), 0);
+      assert.ok(await page.locator('[data-mc=allow]').isDisabled());
+      assert.equal(calls.filter(([, opts]) => opts.method === 'POST').length, 1);
+    }
+  });
+
+  test('member consent separates short access from renewal, and never enables approval for unverified limits', async t => {
+    const path = '/connect/oauth/consent';
+    for (const refresh of [true, false]) {
+      const session = { refresh, access_minutes: 30, idle_minutes: 0, scope_minutes: { 'profile.read': 480, 'draft.write': 480 } };
+      const { page, fits } = await open(t, { en: true, query: '?consent=P', width: 320, replies: {
+        [path + '?id=P']: { ...preview, session },
+      } });
+      await page.locator('[data-scope]').first().check();
+      assert.equal(await page.locator('[data-session-limit]').innerText(), refresh ? '8 hours' : '30 minutes');
+      assert.match(await page.locator('.mc-session').innerText(), refresh ? /30 minutes.*renew/s : /No renewal.*client.*Reauthorize/s);
+      assert.doesNotMatch(await page.locator('.mc-consent').innerText(), /idle|admin tool/);
+      if (!refresh) assert.doesNotMatch(await page.locator('.mc-consent').innerText(), /8 hours/);
+      await fits();
+    }
+    const { page, action, calls } = await open(t, { query: '?consent=P', replies: {
+      [path + '?id=P']: { ...preview, session: { refresh: true, access_minutes: 30, idle_minutes: 0,
+        scope_minutes: { 'profile.read': '<img src=x>', 'draft.write': 30 } } }, [path]: { redirect_uri: preview.redirect_uri },
+    } });
+    await page.getByText(/无法核实授权时长/).waitFor();
+    assert.equal(await page.locator('[data-scope]:enabled, [data-mc=allow]:enabled, .mc-consent img').count(), 0);
+    await action('deny'); await page.waitForURL(preview.redirect_uri);
+    assert.deepEqual(calls.at(-1), [path, { method: 'POST', body: { id: 'P', allow: false, scopes: [] } }]);
+  });
+
+  test('member and admin grants distinguish the latest expiry from an optional earlier idle cutoff', async t => {
+    const grant = { id: 'g', client: '<img src=x>', refresh: true, scopes: ['admin.read'],
+      expires_at: '2027-01-02T03:00:00Z', idle_expires_at: '2027-01-01T03:30:00Z' };
+    const { page, tab, fits } = await open(t, { query: '?mode=admin', admin: true, width: 320, replies: {
+      [adminPath]: mockPanel, [adminGrantPath]: { items: [grant] },
+      '/connect/oauth/grants': { items: [{ id: 'm', client: 'Viewer', scopes: ['profile.read'], refresh: false, expires_at: grant.expires_at }] },
+    } });
+    await page.locator('[data-act=section][data-key=grants]').click();
+    const times = await page.evaluate(values => values.map(value => new Date(value).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })),
+      [grant.expires_at, grant.idle_expires_at]);
+    assert.deepEqual(await page.locator('.mc-grant-times small').allTextContents(),
+      ['最近使用 · 暂无使用记录', '最晚到期 · ' + times[0], '闲置到期 · ' + times[1]]);
+    assert.match(await page.locator('.mc-grant-times').innerText(), /可自动续期/);
+    assert.equal(await page.locator('.mc-admin-row img').count(), 0);
+    await fits(); await tab('grants');
+    const member = await page.locator('.mc-grant-times').innerText();
+    assert.match(member, /不续期.*最晚到期/s);
+    assert.doesNotMatch(member, /闲置到期/);
+    await fits();
   });
 
   test('OAuth displays only requested game access, unchecked, without a service discovery request', async t => {
