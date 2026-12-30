@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -29,12 +30,19 @@ func advance(d time.Duration) {
 	synctest.Wait()
 }
 
+// synctest.Wait orders observations of completed callbacks. It does not
+// order an earlier read before a later timer firing. Synchronize the test
+// counters independently so a clock advance cannot race a map inspection.
+func counters() map[string]*atomic.Int32 {
+	return map[string]*atomic.Int32{"1001": {}, "1002": {}}
+}
+
 func TestClockWakeupRestartAndRetention(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dir := t.TempDir()
-		calls := map[string]int{}
+		calls := counters()
 		read := func(ctx context.Context, id string) (json.RawMessage, error) {
-			calls[id]++
+			calls[id].Add(1)
 			if _, ok := ctx.Deadline(); !ok {
 				t.Error("unbounded report read")
 			}
@@ -49,12 +57,12 @@ func TestClockWakeupRestartAndRetention(t *testing.T) {
 		defer func() { stop() }()
 		settings(t, mux, "A", on)
 		advance(29 * time.Second)
-		if len(calls) != 0 {
+		if calls["1001"].Load() != 0 || calls["1002"].Load() != 0 {
 			t.Fatal("read before 08:00")
 		}
 		advance(time.Second)
-		if len(calls) != 1 || calls["1001"] != 1 {
-			t.Fatalf("expected a background read at 08:00: %v", calls)
+		if calls["1002"].Load() != 0 || calls["1001"].Load() != 1 {
+			t.Fatalf("expected a background read at 08:00: %d / %d", calls["1001"].Load(), calls["1002"].Load())
 		}
 		got := settings(t, mux, "A", "")
 		if !got.Enabled || len(got.Items) != 2 || got.Items[0].Date != "2000-01-01" || got.Items[1].Date != "1999-12-31" || got.Items[1].Effective != nil {
@@ -70,8 +78,8 @@ func TestClockWakeupRestartAndRetention(t *testing.T) {
 		advance(7 * time.Second)
 		settings(t, mux, "B", on)
 		synctest.Wait() // no tick or GET needed after opt-in
-		if calls["1002"] != 1 || calls["1001"] != 1 {
-			t.Fatalf("missing fast wakeup or repeated another subject: %v", calls)
+		if calls["1002"].Load() != 1 || calls["1001"].Load() != 1 {
+			t.Fatalf("missing fast wakeup or repeated another subject: %d / %d", calls["1001"].Load(), calls["1002"].Load())
 		}
 		if got := settings(t, mux, "A", on); len(got.Items) != 2 {
 			t.Fatal("idempotent opt-in lost the cache")
@@ -79,7 +87,7 @@ func TestClockWakeupRestartAndRetention(t *testing.T) {
 		stop()
 		s, mux = setup(t, dir, read)
 		stop = start(s)
-		if calls["1001"] != 1 || calls["1002"] != 1 || len(settings(t, mux, "A", "").Items) != 2 {
+		if calls["1001"].Load() != 1 || calls["1002"].Load() != 1 || len(settings(t, mux, "A", "").Items) != 2 {
 			t.Fatal("restart lost a success or reissued the read")
 		}
 		if got := settings(t, mux, "A", off); got.Enabled || len(got.Items) != 0 || len(settings(t, mux, "B", "").Items) != 2 {
@@ -90,7 +98,7 @@ func TestClockWakeupRestartAndRetention(t *testing.T) {
 		stop = start(s)
 		settings(t, mux, "A", on)
 		advance(2 * time.Minute)
-		if calls["1001"] != 1 || len(settings(t, mux, "A", "").Items) != 0 {
+		if calls["1001"].Load() != 1 || len(settings(t, mux, "A", "").Items) != 0 {
 			t.Fatal("off/on after restart bypassed today's success marker")
 		}
 		settings(t, mux, "B", off)
@@ -99,8 +107,8 @@ func TestClockWakeupRestartAndRetention(t *testing.T) {
 		}
 		advance(8 * 24 * time.Hour)
 		got = settings(t, mux, "A", "")
-		if len(got.Items) != 7 || calls["1001"] != 9 || calls["1002"] != 1 || strings.Contains(state(t, dir), "1002") {
-			t.Fatalf("retention or call count: %s %v", encode(got), calls)
+		if len(got.Items) != 7 || calls["1001"].Load() != 9 || calls["1002"].Load() != 1 || strings.Contains(state(t, dir), "1002") {
+			t.Fatalf("retention or call count: %s %d / %d", encode(got), calls["1001"].Load(), calls["1002"].Load())
 		}
 		for n, row := range got.Items {
 			if want := time.Now().UTC().Add(8*time.Hour).AddDate(0, 0, -1-n).Format(time.DateOnly); row.Date != want {
@@ -113,11 +121,11 @@ func TestClockWakeupRestartAndRetention(t *testing.T) {
 func TestBackoffAndFailureIsolation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dir := t.TempDir()
-		calls := map[string]int{}
+		calls := counters()
 		read := func(ctx context.Context, id string) (json.RawMessage, error) {
-			calls[id]++
+			calls[id].Add(1)
 			if id == "1001" {
-				switch calls[id] {
+				switch calls[id].Load() {
 				case 1:
 					return encode(sample(time.Now())), errors.New("sensitive role revoked")
 				case 2:
@@ -134,7 +142,7 @@ func TestBackoffAndFailureIsolation(t *testing.T) {
 		settings(t, mux, "A", on)
 		settings(t, mux, "B", on)
 		stop := start(s)
-		if calls["1001"] != 1 || calls["1002"] != 1 || len(settings(t, mux, "B", "").Items) != 2 {
+		if calls["1001"].Load() != 1 || calls["1002"].Load() != 1 || len(settings(t, mux, "B", "").Items) != 2 {
 			t.Fatal("one account blocked another")
 		}
 		settings(t, mux, "A", off)
@@ -144,13 +152,13 @@ func TestBackoffAndFailureIsolation(t *testing.T) {
 		defer start(s)()
 		for n := 1; n <= 4; n++ {
 			advance(retryDelay - time.Second)
-			if calls["1001"] != n || len(settings(t, mux, "A", "").Items) != 0 {
-				t.Fatalf("failure %d leaked a report or retried too soon: %v", n, calls)
+			if calls["1001"].Load() != int32(n) || len(settings(t, mux, "A", "").Items) != 0 {
+				t.Fatalf("failure %d leaked a report or retried too soon: %d", n, calls["1001"].Load())
 			}
 			advance(time.Second)
 		}
-		if calls["1001"] != 5 || calls["1002"] != 1 || len(settings(t, mux, "A", "").Items) != 2 {
-			t.Fatalf("did not recover independently: %v", calls)
+		if calls["1001"].Load() != 5 || calls["1002"].Load() != 1 || len(settings(t, mux, "A", "").Items) != 2 {
+			t.Fatalf("did not recover independently: %d", calls["1001"].Load())
 		}
 		state(t, dir)
 	})
@@ -160,9 +168,9 @@ func TestCancelInFlightAndConcurrentEnable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		var inFlight context.Context
-		calls := 0
+		var calls atomic.Int32
 		s, mux := setup(t, t.TempDir(), func(ctx context.Context, id string) (json.RawMessage, error) {
-			calls++
+			calls.Add(1)
 			inFlight = ctx
 			<-release // emulate a late success even after cancellation
 			return goodReport(ctx, id)
@@ -182,7 +190,7 @@ func TestCancelInFlightAndConcurrentEnable(t *testing.T) {
 		}
 		wg.Wait()
 		synctest.Wait()
-		if calls != 1 || inFlight.Err() != nil {
+		if calls.Load() != 1 || inFlight.Err() != nil {
 			t.Fatal("expected a single active read")
 		}
 		settings(t, mux, "A", off)
@@ -192,7 +200,7 @@ func TestCancelInFlightAndConcurrentEnable(t *testing.T) {
 		settings(t, mux, "A", on)
 		close(release)
 		synctest.Wait()
-		if got := settings(t, mux, "A", ""); calls != 1 || !got.Enabled || len(got.Items) != 0 {
+		if got := settings(t, mux, "A", ""); calls.Load() != 1 || !got.Enabled || len(got.Items) != 0 {
 			t.Fatal("stale in-flight result survived opt-out and re-enable")
 		}
 	})
@@ -201,11 +209,11 @@ func TestCancelInFlightAndConcurrentEnable(t *testing.T) {
 func TestDiscardReadAcrossMidnightAndShutdown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		advance(16*time.Hour - time.Second)
-		calls := 0
+		var calls atomic.Int32
 		s, mux := setup(t, t.TempDir(), func(ctx context.Context, id string) (json.RawMessage, error) {
-			calls++
+			calls.Add(1)
 			raw, _ := goodReport(ctx, id)
-			if calls == 1 {
+			if calls.Load() == 1 {
 				time.Sleep(2 * time.Second)
 			} else {
 				<-ctx.Done()
@@ -215,13 +223,13 @@ func TestDiscardReadAcrossMidnightAndShutdown(t *testing.T) {
 		settings(t, mux, "A", on)
 		stop := start(s)
 		advance(8 * time.Hour)
-		if calls != 1 || len(settings(t, mux, "A", "").Items) != 0 {
+		if calls.Load() != 1 || len(settings(t, mux, "A", "").Items) != 0 {
 			t.Fatal("cross-midnight results must not be stored")
 		}
 		advance(time.Second)
 		stop()
 		advance(24 * time.Hour)
-		if calls != 2 || len(settings(t, mux, "A", "").Items) != 0 {
+		if calls.Load() != 2 || len(settings(t, mux, "A", "").Items) != 0 {
 			t.Fatal("shutdown published a late result or scheduler did not stop")
 		}
 	})
@@ -232,10 +240,10 @@ func TestColdStartWithoutPageAndFailedRefresh(t *testing.T) {
 		dir := t.TempDir()
 		_, mux := setup(t, dir, goodReport)
 		settings(t, mux, "A", on)
-		calls := 0
+		var calls atomic.Int32
 		read := func(ctx context.Context, id string) (json.RawMessage, error) {
-			calls++
-			if calls == 2 {
+			calls.Add(1)
+			if calls.Load() == 2 {
 				return encode(sample(time.Now().Add(-24 * time.Hour))), nil
 			}
 			return goodReport(ctx, id)
@@ -243,7 +251,7 @@ func TestColdStartWithoutPageAndFailedRefresh(t *testing.T) {
 		// No request and no queued wakeup on this new server.
 		s, mux := setup(t, dir, read)
 		stop := start(s)
-		if calls != 1 || !strings.Contains(state(t, dir), "1999-12-31") {
+		if calls.Load() != 1 || !strings.Contains(state(t, dir), "1999-12-31") {
 			t.Fatal("persisted opt-in was not processed on startup")
 		}
 		first := settings(t, mux, "A", "")
@@ -251,11 +259,11 @@ func TestColdStartWithoutPageAndFailedRefresh(t *testing.T) {
 		stop()
 		s, mux = setup(t, dir, read)
 		defer start(s)()
-		if calls != 2 || string(encode(settings(t, mux, "A", ""))) != string(encode(first)) {
+		if calls.Load() != 2 || string(encode(settings(t, mux, "A", ""))) != string(encode(first)) {
 			t.Fatal("a failed refresh replaced the last good cache or lost its retry window")
 		}
 		advance(retryDelay)
-		if got := settings(t, mux, "A", ""); calls != 3 || len(got.Items) != 3 || got.Items[0].Date != "2000-01-01" {
+		if got := settings(t, mux, "A", ""); calls.Load() != 3 || len(got.Items) != 3 || got.Items[0].Date != "2000-01-01" {
 			t.Fatal("retry did not merge the two overlapping dates")
 		}
 	})
