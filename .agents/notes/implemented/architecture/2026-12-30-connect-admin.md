@@ -25,6 +25,8 @@ Status: implemented
 
 需要同版插件、客户端支持带路径的独立发行者以及同版网关。管理授权最长 10 分钟，申请最长 5 分钟，身份和角色再次检查会增加调用延迟。管理状态单写者，临时请求丢失后需重新发起。工具暂停跨进程重启保留；关闭管理入口不清空策略。审计保留最近 200 条变更事件，不保存凭据或任意文本。断开应用和市场决定分别写入原有存储，审计先写执行意图；中断后只能据现状复核，不能推断已完成或自动重放。
 
+网关按原始请求路径识别连接页，不能使用 `try_files` 已改写的静态文件路径。共享 HTML 不覆盖响应头，代理响应只设置一条来源策略。这样授权和管理页不会沿用普通页面的同源完整来源。见[真实网关回归](../../../../deploy/nginx/test-seo.py)。
+
 ## Verification
 
 [独立 OAuth SDK](../../../../services/connect/internal/consent/admin_test.go)、[跨资源联调](../../../../services/connect/cmd/connect/admin_test.go)、[策略与并发测试](../../../../services/connect/internal/server/management_test.go)和[浏览器回归](../../../../metar-frontend/production/tests/connect.test.js)覆盖角色降级、两种资源互斥、独立撤销、到期、错人确认、并发重放、暂停与恢复。合成账号在隔离环境完成授权、申请、站内确认和撤销。真实站点启用需另行授权与验收。

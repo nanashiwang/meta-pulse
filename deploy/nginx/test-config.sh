@@ -103,6 +103,12 @@ for path in ('/mcp', '/mcp/member', '/mcp/admin', '/mcp/library/creator/alice', 
 for path in ('/mcp/admin/other', '/mcp/administer', '/answer/api/v1/metar/connect/read', '/connect', '/.well-known/oauth-authorization-server/other'):
     if re.fullmatch(expr, path):
         sys.exit('unexpected Connect transport route')
+block = conf.split('location ~ ' + expr + ' {', 1)[1].split('\n    }', 1)[0]
+for header in ('proxy_hide_header Referrer-Policy;', 'add_header Referrer-Policy no-referrer always;',
+               'add_header Strict-Transport-Security ', 'add_header X-Content-Type-Options nosniff always;',
+               'add_header X-Robots-Tag "noindex, nofollow" always;', 'add_header X-Frame-Options SAMEORIGIN always;'):
+    if header not in block:
+        sys.exit('Connect response security headers are incomplete')
 for key in ('register', 'authorize'):
     if '/connect/oauth/admin/' + key + ' $binary_remote_addr;' not in conf:
         sys.exit('admin connection setup must be rate limited')

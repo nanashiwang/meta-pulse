@@ -72,6 +72,14 @@ def main():
             else:
                 raise AssertionError('Gateway failed to become ready')
             regular = get('/')
+            assert regular[1].get('Referrer-Policy') == 'strict-origin-when-cross-origin'
+            assert get('/search?q=sample')[1].get('Referrer-Policy') == 'strict-origin-when-cross-origin'
+            for path in ('/connect', '/connect/', '/connect?mode=admin', '/connect?admin_consent=fixture',
+                         '/connect?consent=fixture', '/connect/market', '/connect/assistant'):
+                status, headers, body = get(path)
+                assert status == 200 and headers.get('Referrer-Policy') == 'no-referrer', path
+                assert '<meta name="referrer"' not in body.lower(), path
+                assert headers.get('X-Robots-Tag') == 'noindex, nofollow', path
             for path in ['/', '/latest', '/latest/', '/discover', '/discover/', '/questions', '/questions/']:
                 for method in ['GET', 'HEAD']:
                     status, headers, body = get(path + '?order=unanswered&page=2', method=method)
