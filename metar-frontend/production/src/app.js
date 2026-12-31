@@ -411,12 +411,13 @@
   }
 
   // The header retains only a visibility deadline, never a personal snapshot.
-  let packetNavDeadline = 0, packetNavTimer, packetNavRead;
+  let packetNavDeadline = 0, packetNavTimer, packetNavRead, packetNavState = null;
   async function syncPacketNav(retry = true) {
     const entry = document.querySelector('[data-packet-nav]');
     if (!entry || isPacketPage() || document.hidden) return;
     if (!packetNavDeadline) {
       packetNavRead ??= publicPacket().then(state => {
+        packetNavState = state;
         if (state?.phase === 'closed' || state?.server_time_ms >= packetEnd) return -1;
         if (!Number.isSafeInteger(state?.server_time_ms) || state.server_time_ms <= 0 ||
             !['waiting','preparing','login','open','unavailable','pending','paid'].includes(state.phase)) return 0;
@@ -444,6 +445,7 @@
     clearTimeout(packetNavTimer);
     if (!document.hidden) {
       if (packetNavDeadline > 0) packetNavDeadline = 0;
+      packetNavState = null;
       void syncPacketNav();
     void syncGreetingNav();
     }
@@ -901,7 +903,7 @@
     const entry = document.querySelector('[data-greeting-nav]');
     if (!entry || document.hidden) return;
     try {
-      const state = await publicPacket(true);
+      const state = packetNavRead ? await packetNavRead : (packetNavState || await publicPacket());
       const ms = Number(state?.server_time_ms);
       entry.hidden = !(Number.isSafeInteger(ms) && ms > 0 && ms < greetingEnd);
     } catch { entry.hidden = true; }
