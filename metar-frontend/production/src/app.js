@@ -902,10 +902,12 @@
   function syncGreetingNav() {
     const entry = document.querySelector('[data-greeting-nav]');
     if (!entry || isPacketPage() || document.hidden) return;
-    // This is only a public shortcut. Eligibility and the actual claim remain
-    // server-controlled on the greeting page; local time only keeps the second
-    // activity visible beside the sealed packet during its fixed week.
-    entry.hidden = !(Date.now() > 0 && Date.now() < greetingEnd);
+    // This is only a public shortcut. Use the server-time snapshot already
+    // fetched for the sealed-packet shortcut; never trust the device clock for
+    // eligibility. If that optional read failed, keep the harmless link visible
+    // and let the greeting page enforce the real window server-side.
+    const ms = Number(packetNavState?.server_time_ms);
+    entry.hidden = Number.isSafeInteger(ms) && ms >= greetingEnd;
   }
   function renderView(html, {focus = true, restore = null} = {}) {
     const view = document.getElementById('view');
