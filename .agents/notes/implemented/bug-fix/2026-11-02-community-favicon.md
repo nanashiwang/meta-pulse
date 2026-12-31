@@ -8,33 +8,32 @@ Status: implemented
 
 2026-12-29 反馈：网页顶栏已恢复 M，但 `/latest` 标签与收藏仍是旧笑脸。核对线上 SVG 确已内嵌原版 JPEG；新旧页面使用相同的 SVG 地址。保留旧图标缓存的浏览器再次访问时没有请求这张图。
 
+2027-01-01 反馈：`/latest` 标签和书签显示黑色三角，活动页是 M。本地核对旧 ICO 的六张图都是原版 M。此前插件只处理无参数的根图标，遇到自定义地址会让出默认图标；Answer 的 PageTags 还可能同时写入方形图标和触屏图标。不同页面复用旧缓存和后加载的声明都可能影响结果，不能仅凭截图判定具体客户端的原因。
+
 ## Decision
 
-2026-11-05 后台用户页反馈仍显示旧蓝色图标。实时核对发现原生后台首屏 HTML 不声明图标，React PageTags 继续使用未版本化的 `/favicon.ico`，公开 branding 为空。根资源已是 METAR 原图，固定 URL 无法可靠刷新浏览器独立的 favicon 缓存。补充 `native-favicon.js`：插件加载时声明带 ICO 内容摘要的默认资源 URL，监听 head 中图标节点的建立/替换，只归一化同源无参数 `/favicon.ico`，并修正 type 为 image/x-icon。写入幂等且仅观察 head，适用于后台、登录及其他原生页面的 React 导航。管理员配置的其他图标保持原值，迟到的自定义图标会移除插件临时回退；不改品牌数据库。
+[蓝色渐变 M 原图](../../../../metar-frontend/shared/brand-original.jpg)是唯一来源。页头、加载占位、下载页和知识库继续使用原始 JPEG 的逐字节副本。[导出工具](../../../../metar-frontend/shared/export-brand.cjs)从原图生成 16、32、48、64、128、256 像素的白底不透明 PNG，封装为真正的 32 位 ICO。`--favicon-only` 只更新 ICO、插件和博客中的内容版本，不重写移动端。
 
-使用用户随后提供的蓝色渐变原图 `production/src/images/brand-logo.jpg`，保留原图字节与白底。主页、加载占位、原生页头与博客标题统一引用该图片；构建时生成嵌入原图的自包含 SVG，并发布从原图导出的多尺寸 ICO。网关仅精确接管 `/favicon.ico`，返回真实 ICO 字节、正确类型及需重新验证的缓存策略；原生 SSR 与默认 manifest 继续共用根资源；React 默认图标另使用上述版本化路径。[正式壳层](../../../../metar-frontend/production/build.py)和[博客](../../../../sites/blog/docs/.vitepress/config.mts)也直接声明这一带版本号的 ICO。各入口只声明一个图标，避免 SVG 和 ICO 竞争；旧 SVG 资源保留兼容。壳层按输出字节计算 SHA-256 前 12 位，[导出工具](../../../../metar-frontend/shared/export-brand.cjs)同步独立构建的博客与原生插件。VitePress 标题插槽绕过默认 logo 的 `/blog/` 前缀；原生页头用运行时 CSS 变量引用共享图片，防止 Answer 构建器将网关路径当成源文件解析。管理员已设置的其他图标 URL 继续由 Answer 控制，不改数据库和上游代码。
+[静态构建](../../../../metar-frontend/production/build.py)按 ICO 的 SHA-256 前 12 位生成 `metar-m-<摘要>.ico`，并从中提取同名的 256 像素 PNG 供已有触屏链接使用。静态 HTML 和 [VitePress](../../../../sites/blog/docs/.vitepress/config.mts) 首屏各声明一个同源 ICO。博客使用站点根路径，资源由社区构建提供，不在 `/blog/` 下重复打包。[网关](../../../../deploy/nginx/meta-pulse.conf)沿用 `/metar-assets/` 和精确 `/favicon.ico` 两处映射。旧 ICO 地址和内嵌 JPEG 的 SVG 仍有效，Answer 默认 SSR 和默认 manifest 仍可回退到根图标。
+
+[原生插件](../../../../services/forum-plugin/user-center-pulse/native-favicon.js)与静态页、博客共用同一段逻辑。仅观察 `head`，把首个标签图标规范为 M，缺失则补齐；去除重复候选、尺寸与媒体限制及单色遮罩。已有 Apple 触屏声明使用同源 PNG。Helmet 重建或后台配置的其他图标不再覆盖网页标签；不改数据库、上游模板、分享图片、manifest 或账号设置。
 
 ## Alternatives considered
 
-- 不使用刷新时间戳或要求用户清缓存。复用现有 ICO 的内容版本，只在图标文件变化时更新地址，不需要额外脚本、用户权限或修改收藏。
-- 只在 Answer 后台上传图标：能即时修复已初始化站点，但仓库默认回退仍错误，博客也遗漏；无法随版本交付完整修复。
-- 只在插件用 JavaScript 改 head：不能单独覆盖 SSR 与 manifest，故保留根资源接管；针对浏览器旧缓存，补充小范围、幂等的默认链接归一化，并验证 Helmet 替换与自定义图标。
-- 将 `.ico` 路径返回 SVG：无需派生产物，但格式、响应类型和 Answer 声明可能冲突；使用真正的多尺寸 ICO 保持兼容。
+- 仅更换查询参数或重新验证 HTTP 缓存：改动小，但浏览器可单独缓存收藏图标。改为内容派生的新文件名，避免每次访问都加时间戳。
+- 仅在后台换图或由脚本补链接：前者遗漏静态页，后者不能保证无脚本首屏。保留真实 ICO 回退和首屏声明，再处理运行时替换。
+- 将 `.ico` 路径返回 SVG：省去派生产物，但格式和响应类型可能冲突；旧 SVG 只作兼容资源。
 
 ## Verification
 
-[构建测试](../../../../metar-frontend/production/tests/test_build.py)校验每份 HTML 的唯一图标与文件摘要，拒绝失配的 `/latest` 和图标文件。[导航测试](../../../../metar-frontend/production/tests/navigation-v2.browser.cjs)覆盖最新话题、客户端下载与返回；[网关测试](../../../../deploy/nginx/test-seo.py)核对网页、博客、ICO 类型与实际字节。
+本次均为本地验证。[构建测试](../../../../metar-frontend/production/tests/test_build.py)核对六帧、触屏 PNG、各入口的唯一图标和文件摘要，并拒绝旧地址、冲突声明及失配文件。Pillow 解码六帧并与原图缩放结果比较，白底不透明。9 份社区 HTML 和 4 份 VitePress HTML 均指向同一 ICO，脚本从站点根路径加载。
 
-本地以 Chromium 和 Edge 的独立临时配置保留四条测试收藏，逐次加载旧笑脸、同地址换图、带版本号的 ICO、重启再访。前两步缓存位图一致，第三步请求新地址并更新 16 与 32 像素图标，第四步复用 M。只测试隔离配置，未访问用户的浏览器数据。
+[原生测试](../../../../services/forum-plugin/user-center-pulse/native-favicon.test.js)覆盖首屏缺图、方形图标、触屏图标、遮罩和幂等写入。[导航回归](../../../../metar-frontend/production/tests/navigation-v2.browser.cjs)在 `/latest` 注入旧链接及竞争图标，检查解码、文件字节、下载页和返回。离线 Chromium 另测原生帖子、后台、登录夹具及博客深浅主题。未写用户浏览器配置。
 
-新增回归覆盖 ICO 内容摘要与 URL 一致、后台无图标启动、Helmet 重建/改写、无重复写入、迟到自定义图标与触屏图标不受影响。Playwright 使用真实线上 Answer bundle、模拟管理员只读响应和本地待发布脚本验证后台 users 页，检查版本化链接与图片字节；该模拟不代表线上代码已经部署。
-
-`make test-community`（8 项 Python、180 项 JavaScript）、`make build-blog build-community`、`make deploy-test`、10 项发布回归通过。隔离 Docker 的 Nginx 配置、SEO 与双网关检查覆盖根图标字节、MIME、HEAD、ETag/304、安全头、JPEG 和博客页头；构建测试确认 SVG 内嵌字节与原图一致，提交的 JPEG 与用户上传文件逐字节一致。
-
-Pillow 检查六种 ICO 尺寸；Chrome 对本地 SVG/ICO 进行解码。主页本地构建与知识库在深浅主题检查，知识库 320/390/1280 像素宽度无横向溢出；线上原生页头仅在测试浏览器中覆盖新样式与图片，390 像素宽度无溢出。截图只验证 Logo 与页头显示，不作为内容加载或生产部署验收；生产配置与服务器未改动。
+[网关回归](../../../../deploy/nginx/test-seo.py)同步核对新旧地址。此次用本机 Nginx 在回环地址单独加载仓库的两段图标路由，核对 ICO 字节、MIME、缓存头、HEAD、ETag/304 以及 PNG、SVG 和模块脚本；未运行完整 Docker 网关套件，也未访问生产。
 
 ## Consequences
 
-ICO 是用户原图的派生资源，换标时需要同步重新导出。更新链接后需要再次打开对应收藏页，未重新访问的书签可能暂时显示旧图标；不能承诺远程刷新所有本地收藏。生产 Forum、网关和静态产物需一起更新。原生页头继续依赖已启用的视觉插件；离线原型和历史发布记录不作为生产品牌入口。
+独立构建的 Forum、博客与社区静态资源需使用同一版本。原生自定义 SSR 声明依赖插件加载后统一，未开启插件或禁用脚本时不能改写自定义 SSR。已有书签可能要重新访问原页面后才更新；网页不直接清理收藏或浏览器缓存。
 
 [社交版](../feature/2026-12-29-social-blue.md)最初使用评审稿图标，现已按用户要求恢复蓝色渐变 M 原图、六尺寸 ICO 与对应缓存摘要。页头必须检查浏览器实际选择的图片，不能仅核对 `src`，否则 `srcset` 仍可覆盖原图。

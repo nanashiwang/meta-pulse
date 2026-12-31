@@ -77,13 +77,41 @@ test('saved latest and its history entries keep the same content-versioned bookm
   const { page } = await open(t, '/latest');
   const ico = fs.readFileSync(path.join(dist, 'assets/favicon.ico'));
   const revision = createHash('sha256').update(ico).digest('hex').slice(0, 12);
-  const icons = page.locator('head link[rel~="icon"]');
+  const href = `/metar-assets/metar-m-${revision}.ico`;
+  const icons = page.locator('head link[rel~="icon" i]');
   const check = async () => {
     assert.equal(await icons.count(), 1);
-    assert.equal(await icons.getAttribute('href'), `/metar-assets/favicon.ico?v=${revision}`);
+    assert.equal(await icons.getAttribute('href'), href);
+    assert.equal(await icons.getAttribute('media'), null);
+    assert.equal(await icons.getAttribute('sizes'), null);
+    assert.equal(await page.locator('head link[rel="mask-icon"]').count(), 0);
     assert.equal(await icons.getAttribute('type'), 'image/x-icon');
   };
   await check();
+  const bytes = await icons.evaluate(async link => {
+    const image = new Image();
+    image.src = link.href;
+    await image.decode();
+    return Array.from(new Uint8Array(await (await fetch(link.href)).arrayBuffer()));
+  });
+  assert.deepEqual(Buffer.from(bytes), ico);
+  // Reproduce a late theme/Helmet update on the saved URL, not a fresh shell.
+  await icons.evaluate(link => {
+    link.href = '/metar-assets/favicon.ico?v=92ba9f9d8e35';
+    link.media = 'print';
+    link.sizes = '192x192';
+    document.head.insertAdjacentHTML('beforeend', '<link rel="shortcut ICON" href="/triangle.ico">' +
+      '<link rel="mask-icon" href="/triangle.svg"><link rel="apple-touch-icon" href="/old.png">');
+  });
+  await check();
+  const touch = page.locator('head link[rel="apple-touch-icon"]');
+  assert.equal(await touch.getAttribute('href'), href.replace('.ico', '.png'));
+  assert.equal(await touch.evaluate(async link => {
+    const image = new Image();
+    image.src = link.href;
+    await image.decode();
+    return image.naturalWidth;
+  }), 256);
   await page.locator('.client-entry').click();
   await page.locator('.client-android').waitFor();
   await check();

@@ -17,7 +17,8 @@ async function favicon(sizes) {
   const entries = [directory];
   let offset = directory.length;
   for (const [i, size] of sizes.entries()) {
-    const png = await sharp(mark).resize(size).png().toBuffer();
+    // Match the directory's 32 bits per pixel without altering the white background.
+    const png = await sharp(mark).resize(size, size, { fastShrinkOnLoad: false }).ensureAlpha().png().toBuffer();
     const start = 6 + i * 16;
     directory[start] = directory[start + 1] = size % 256;
     directory.writeUInt16LE(1, start + 4);
@@ -31,20 +32,26 @@ async function favicon(sizes) {
 }
 
 async function main() {
+  const args = process.argv.slice(2);
+  if (args.length && (args.length !== 1 || args[0] !== '--favicon-only')) {
+    throw new Error('Usage: node export-brand.cjs [--favicon-only]');
+  }
   const ico = await favicon([16, 32, 48, 64, 128, 256]);
-  fs.writeFileSync(path.join(web, 'favicon.ico'), ico);
   const version = createHash('sha256').update(ico).digest('hex').slice(0, 12);
   // The native plugin and VitePress build separately from the community shell.
-  for (const file of [
+  const updates = [
     'services/forum-plugin/user-center-pulse/native-favicon.js',
     'sites/blog/docs/.vitepress/config.mts',
-  ]) {
+  ].map(file => {
     const target = path.join(root, file);
     const source = fs.readFileSync(target, 'utf8');
-    const revision = /favicon\.ico\?v=[a-f0-9]{12}/g;
+    const revision = /metar-m-[a-f0-9]{12}\.ico/g;
     if (source.match(revision)?.length !== 1) throw new Error(`Missing or duplicate favicon in ${file}`);
-    fs.writeFileSync(target, source.replace(revision, `favicon.ico?v=${version}`));
-  }
+    return [target, source.replace(revision, `metar-m-${version}.ico`)];
+  });
+  fs.writeFileSync(path.join(web, 'favicon.ico'), ico);
+  for (const [target, source] of updates) fs.writeFileSync(target, source);
+  if (args.includes('--favicon-only')) return;
   fs.copyFileSync(mark, path.join(web, 'images/brand-logo.jpg'));
   // The original app artwork fits a 728px square on an opaque 1024px canvas.
   const flat = await sharp(mark)

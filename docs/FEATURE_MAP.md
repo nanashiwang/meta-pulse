@@ -110,7 +110,7 @@ new-api 接收端与实际到账、生产普通账号流程、邮件与跨实例
 
 ## 正式域名入口（2026-10-30）
 
-站点 Logo 与浏览器图标：[蓝色渐变 M 原图](../metar-frontend/shared/brand-original.jpg)的[逐字节副本](../metar-frontend/production/src/images/brand-logo.jpg)、派生 ICO 与自包含 SVG 随[静态构建](../metar-frontend/production/build.py)发布；[网关](../deploy/nginx/meta-pulse.conf)精确提供 `/favicon.ico`，统一 Answer SSR、React 页面和默认 manifest 的回退。首页、`/latest`、通用壳层和[博客](../sites/blog/docs/.vitepress/config.mts)的标签页与收藏栏统一用 `favicon.ico?v=<ICO 摘要前 12 位>`，保留旧 SVG 兼容已缓存页面。主页/加载占位、[原生页头](../services/forum-plugin/user-center-pulse/native-shell.css)和[博客标题](../sites/blog/docs/.vitepress/theme/index.ts)以及下载页共用该 JPEG；管理员自定义图标 URL 不改写。原图与启动资源不随 UI 改版更换。[构建测试](../metar-frontend/production/tests/test_build.py)核对原图、首屏、图标地址与嵌入字节，[站内导航测试](../metar-frontend/production/tests/navigation-v2.browser.cjs)检查下载及返回后仍只有一个图标，[浏览器测试](../metar-frontend/production/tests/home-v2.test.js)核对实际加载的图片。[真实网关检查](../deploy/nginx/test-seo.py)覆盖文件字节、MIME、缓存、安全头及博客 HTML。原生后台等页面由 [native-favicon.js](../services/forum-plugin/user-center-pulse/native-favicon.js) 将默认链接指向带 ICO 摘要的资源，处理浏览器旧缓存和 Helmet 重建；保留自定义图标，相关回归见 native-favicon.test.js。生产部署与客户端旧缓存另行验收。
+站点 Logo 与浏览器图标：[蓝色渐变 M 原图](../metar-frontend/shared/brand-original.jpg)的[逐字节副本](../metar-frontend/production/src/images/brand-logo.jpg)、派生 ICO 与自包含 SVG 随[静态构建](../metar-frontend/production/build.py)发布；[网关](../deploy/nginx/meta-pulse.conf)精确提供 `/favicon.ico`，统一 Answer SSR、React 页面和默认 manifest 的回退。首页、`/latest`、通用壳层和[博客](../sites/blog/docs/.vitepress/config.mts)的标签页与收藏栏统一用 `metar-m-<ICO 摘要前 12 位>.ico`，保留旧 ICO 和 SVG 兼容已缓存页面。主页/加载占位、[原生页头](../services/forum-plugin/user-center-pulse/native-shell.css)和[博客标题](../sites/blog/docs/.vitepress/theme/index.ts)以及下载页共用该 JPEG；其他图标不得替代论坛 M 标志。原图与启动资源不随 UI 改版更换。[构建测试](../metar-frontend/production/tests/test_build.py)核对原图、首屏、图标地址与嵌入字节，[站内导航测试](../metar-frontend/production/tests/navigation-v2.browser.cjs)检查下载及返回后仍只有一个图标，[浏览器测试](../metar-frontend/production/tests/home-v2.test.js)核对实际加载的图片。[真实网关检查](../deploy/nginx/test-seo.py)覆盖文件字节、MIME、缓存、安全头及博客 HTML。原生后台、静态社区和博客共用 [native-favicon.js](../services/forum-plugin/user-center-pulse/native-favicon.js)，在页面重建或追加图标时保留唯一论坛图标，相关回归见 native-favicon.test.js。生产部署与客户端旧缓存另行验收。
 
 `https://metarhub.com` 复用 Answer 本地账号、受保护绑定和原有同源 BFF。SEO、博客和站点地图使用新域名；[主网关](../deploy/nginx/meta-pulse.conf)、[前置网关](../deploy/nginx/metar-relay.conf) 与[旧域名兼容](../deploy/nginx/metar-legacy-redirect.conf) 保持两段 TLS 校验、Cookie 隔离、ACME 和写请求边界。[双网关回归](../deploy/nginx/test-relay.py) 覆盖旧域名 GET/HEAD 跳转、写请求 409、SSO 参数丢弃及旧证书续期。Answer SiteURL 与 new-api 固定回调是独立运行配置，发布本身不替代[部署核验](../deploy/nginx/README.md#从-metaruk-迁移至-metarhubcom)。
 
@@ -233,7 +233,7 @@ AI 内容自报：`services/forum/answer-ai-content-disclosure.patch` 为原生�
 
 ## 2027 全员新年见面礼
 
-社区近期活动或贺信进入[见面礼页面](../metar-frontend/production/src/community-greeting.js)。北京时间 1 月 1 日至 7 日，已绑定或期间完成绑定的论坛成员可各领 20.27 闪，不限人数。与下方元旦红包分别领取。参见[社区说明](COMMUNITY.md#全员新年见面礼2027-年)、[活动记录](../services/forum-plugin/user-center-pulse/events/greeting.go)、[独立性测试](../services/forum-plugin/user-center-pulse/greeting_mysql_test.go)和[浏览器覆盖](../metar-frontend/production/tests/newyear-red-packet.browser.cjs)。
+从顶部导航、社区近期活动或贺信进入[见面礼页面](../metar-frontend/production/src/community-greeting.js)。北京时间 1 月 1 日至 7 日，已绑定或期间完成绑定的论坛成员可各领 20.27 闪，不限人数。与下方元旦红包分别领取。两个快捷入口各用本活动的匿名状态和服务端截止时间，窄屏在页头第二行并列展示，不占用下载和账号按钮。参见[社区说明](COMMUNITY.md#全员新年见面礼2027-年)、[活动记录](../services/forum-plugin/user-center-pulse/events/greeting.go)、[独立性测试](../services/forum-plugin/user-center-pulse/greeting_mysql_test.go)和[浏览器覆盖](../metar-frontend/production/tests/newyear-red-packet.browser.cjs)。
 
 ## 2027 元旦红包
 
@@ -286,6 +286,8 @@ Pulse 抽奖卡显示对应闪电奖品的实际附加经验；已确认结果�
 个人空间和签到抽奖按需预览签到资格，区分正常赠券、正常不赠券、仅领闪和未核实；领取后核对当日实际到账。见[资格与回执](../.agents/notes/implemented/feature/2026-12-23-checkin-usage.md)及[个人空间回归](../metar-frontend/production/tests/profile-checkin.test.js)。
 
 ### 长期奖励与旧券保护（2027 年元旦）
+
+[跨池回归](../services/pulse/internal/service/long_term_policy_test.go)验证三次实抽和百次重放只留下三笔待结算。隔离库用例按各自的测试周期清理待办，避免跨年后污染[结算并发与超时查询回归](../services/pulse/internal/service/mysql_integration_test.go)。
 
 - 个人空间与抽奖页沿用同一到账记录。绑定且昨日有消费时，正常签到发生日决定金额分布；自 2027 年 1 月 1 日起为 0.01–0.75 闪，平均 0.30 闪。周一、周五仍各赠三张。
 - Pulse 配置提供六档新券预设（0.50–50 闪，平均 0.90 闪）和预约提示；「我的权益」展示下一张券的真实奖池。受保护的旧券保留原有规则和期限，批量确认不跨奖池，重试沿用原结果。预览、消费及数据库回归见 [决策说明](../.agents/notes/implemented/feature/2026-12-15-long-term-rewards.md)。

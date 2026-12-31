@@ -31,7 +31,7 @@ async function open(t, {signed = false, at = entry, snapshot = state('open'), wi
     viewport:{width, height}, isMobile:width < 600, hasTouch:width < 600, timezoneId:'America/Los_Angeles'});
   page.setDefaultTimeout(3500);
   const errors = [], calls = [];
-  const model = {page, calls, snapshot, signed, expired:false, drop:false};
+  const model = {page, calls, snapshot, signed, expired:false, drop:false, publicEvents:[]};
   t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
   page.on('pageerror', e => errors.push(e.name));
   await page.route('**/*', async route => {
@@ -57,6 +57,7 @@ async function open(t, {signed = false, at = entry, snapshot = state('open'), wi
     if (name === event || name === event + '-public') {
       if (at.startsWith(greetingEntry) && name === resource) errors.push('wrong event');
       const isPublic = name !== event, write = req.method() === 'POST';
+      if (isPublic) model.publicEvents.push(event === greeting ? 'greeting' : 'packet');
       calls.push(isPublic ? 'public' : write ? 'write' : 'member');
       if (url.search || !!req.headers().authorization === isPublic) errors.push('wrong audience');
       if (isPublic && req.method() !== 'GET') errors.push('unsafe public operation');
@@ -66,6 +67,7 @@ async function open(t, {signed = false, at = entry, snapshot = state('open'), wi
         model.snapshot = event === greeting ? (model.next || {...state('paid'), amount_cents:2027}) : paid;
         if (model.drop) return route.abort();
       }
+      if (isPublic && event === greeting && 'greeting' in model) return model.greeting ? reply(model.greeting) : reply(null, 404);
       if (model.snapshot instanceof Error) return route.abort();
       if (!model.snapshot) return reply(null, 404);
       return reply(model.snapshot);
@@ -127,21 +129,23 @@ for (const [variant, width, height] of [['desktop',1440,900], ['mobile',390,844]
 }
 
 test('normal navigation uses public visibility only, without loading the page asset or disturbing other events', options, async t => {
-  const {page, calls} = await open(t, {at:'/latest', signed:true});
+  const {page, calls, publicEvents} = await open(t, {at:'/latest', signed:true});
   const nav = page.locator('[data-packet-nav]');
-  await nav.waitFor();
-  assert.equal(await page.evaluate(() => !!window.MetarNewYearPacket), false);
-  assert.deepEqual(calls, ['public']);
+  const greeting = page.locator('[data-greeting-nav]');
+  await Promise.all([nav.waitFor(), greeting.waitFor()]);
+  assert.equal(await page.evaluate(() => !!(window.MetarNewYearPacket || window.MetarCommunityGreeting)), false);
+  assert.deepEqual(publicEvents.slice().sort(), ['greeting','packet']);
+  assert.deepEqual(calls, ['public','public']);
   for (const width of [1440,1280,1024,821,390,320]) {
     await page.setViewportSize({width, height:800});
-    assert.ok(await nav.evaluate(el => {
+    for (const link of [nav,greeting]) assert.ok(await link.evaluate(el => {
       const {left, right, top, bottom} = el.getBoundingClientRect();
       return left >= 0 && right <= innerWidth && el.contains(document.elementFromPoint((left+right)/2, (top+bottom)/2));
     }), `visible header at ${width}`);
   }
   await nav.click();
   await phase(page, 'open');
-  assert.deepEqual(calls, ['public','member']);
+  assert.deepEqual(calls, ['public','public','member']);
   await page.locator('.nyp-back').click();
   await page.locator('.community-discussions').waitFor();
   await nav.waitFor();
@@ -152,6 +156,34 @@ test('normal navigation uses public visibility only, without loading the page as
   await page.locator('#app[aria-busy=false]').waitFor();
   assert.equal(await page.locator('.nyp-page').count(), 0);
   assert.equal(await page.locator('.topbar').isVisible(), true);
+});
+
+test('header shows only enabled campaigns, and independently expires and restores both shortcuts', options, async t => {
+  const model = await open(t, {at:'/latest', snapshot:null, width:320});
+  const {page,calls} = model;
+  const packet = page.locator('[data-packet-nav]'), greeting = page.locator('[data-greeting-nav]');
+  await page.locator('.community-discussions').waitFor();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.locator('.newyear-shortcuts').isVisible(), false);
+  const refresh = async (first,second) => {
+    await visible(page,false);
+    model.snapshot = first; model.greeting = second;
+    await visible(page,true);
+    await page.waitForLoadState('networkidle');
+  };
+  await refresh(null,state('login',0,start+86400000));
+  await greeting.waitFor();
+  assert.equal(await packet.isVisible(),false);
+  await refresh(state('login'),null);
+  await packet.waitFor();
+  await greeting.waitFor({state:'hidden'});
+  await refresh(state('login',0,start+86400000-900),state('login',0,start+7*86400000-1800));
+  await greeting.waitFor();
+  await packet.waitFor({state:'hidden'});
+  assert.ok(await greeting.isVisible());
+  await greeting.waitFor({state:'hidden'});
+  assert.equal(await page.locator('.newyear-shortcuts').isVisible(),false);
+  assert.ok(calls.every(kind=>kind==='public'));
 });
 
 test('mobile invitation recovers from a temporary outage without navigating or signing in', options, async t => {

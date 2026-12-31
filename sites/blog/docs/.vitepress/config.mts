@@ -1,5 +1,7 @@
 import { defineConfig } from 'vitepress'
 
+const favicon = '/metar-assets/metar-m-782d111d87c0.ico'
+
 // The blog is a static site served under /blog/ by the same nginx that fronts
 // the forum. new-api remains on its independent domain and is linked explicitly.
 export default defineConfig({
@@ -34,7 +36,8 @@ export default defineConfig({
   cleanUrls: true,
 
   head: [
-    ['link', { rel: 'icon', href: '/metar-assets/favicon.ico?v=92ba9f9d8e35', type: 'image/x-icon' }],
+    ['link', { rel: 'icon', href: favicon, type: 'image/x-icon' }],
+    ['script', { type: 'module', src: '/metar-assets/native-favicon.js?v=' + favicon.split('/').pop() }],
     ['meta', { property: 'og:type', content: 'article' }],
     ['meta', { name: 'robots', content: 'index,follow' }],
   ],

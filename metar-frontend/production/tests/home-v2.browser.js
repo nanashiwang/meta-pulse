@@ -14,7 +14,7 @@ function template(name) {
   return shell.slice(start, shell.indexOf('\n  }', start) + 4);
 }
 
-async function fixture(browser, {width = 375, height = 667, english = false, dark = false, tag = '', guest = false, ads = true, fullShell = false, bound = false} = {}) {
+async function fixture(browser, {width = 375, height = 667, english = false, dark = false, tag = '', guest = false, ads = true, fullShell = false, bound = false, activities = false} = {}) {
   const page = await browser.newPage({viewport:{width,height}, isMobile:width<=580, hasTouch:width<=580, serviceWorkers:'block'});
   page.setDefaultTimeout(3000);
   const errors = [];
@@ -48,7 +48,7 @@ async function fixture(browser, {width = 375, height = 667, english = false, dar
     for (const name of ['theme','sidebar','loading','adapters','chat','home-ads','pulse-core','pulse-feed']) {
       await page.addScriptTag({content:read(name+'.js')});
     }
-    await page.evaluate(({english,dark,guest,bound})=>{
+    await page.evaluate(({english,dark,guest,bound,activities})=>{
       MetarI18n.setLanguage(english?'en_US':'zh_CN');
       MetarTheme.installTheme(window).select(dark?'dark':'light');
       window.__metarSearchSuggestions = true;
@@ -61,7 +61,10 @@ async function fixture(browser, {width = 375, height = 667, english = false, dar
         getCurrentUser:async()=>user, listQuestions:async()=>({list,count:list.length}),
         getProfile:async()=>user, listPersonalQuestions:async()=>({list:[]}),
         getBindingState:async()=>({status:bound?'bound':'unbound'}),
-        request:async(_,options)=>{
+        request:async(name,options)=>{
+          if (activities && /newyear(?:-community)?-public$/.test(name) && options?.anonymous) {
+            return {phase:'login',server_time_ms:Date.parse('2027-01-01T10:00:00+08:00')};
+          }
           if (options?.method && options.method!=='GET') window.writes++;
           return {list:[],count:0,checkin_amount:1};
         },
@@ -75,7 +78,7 @@ async function fixture(browser, {width = 375, height = 667, english = false, dar
           return {likes:0,comments:0,received:0,earned:0,delivered:0,checked_in:false};
         },
       });
-    },{english,dark,guest,bound});
+    },{english,dark,guest,bound,activities});
     await page.addScriptTag({content:shell});
     await page.waitForSelector(guest?'.lobby-gate a':'.lobby-panel');
     return {page,errors};

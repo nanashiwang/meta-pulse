@@ -8,6 +8,8 @@ import hashlib
 import json
 import re
 import shutil
+import struct
+from html.parser import HTMLParser
 from pathlib import Path
 
 from seo import build_seo
@@ -56,6 +58,38 @@ def load_config(path: Path) -> dict:
     return config
 
 
+def favicon_assets() -> tuple[str, dict[str, bytes]]:
+    """Keep the gateway fallback and expose the largest PNG for native touch icons."""
+    ico = (ROOT / 'src/favicon.ico').read_bytes()
+    sizes = (16, 32, 48, 64, 128, 256)
+    offset = 6 + 16 * len(sizes)
+    if len(ico) < offset or ico[:6] != struct.pack('<HHH', 0, 1, len(sizes)):
+        raise ValueError('invalid community favicon directory')
+    for i, size in enumerate(sizes):
+        w, h, _, _, planes, depth, length, start = struct.unpack_from('<BBBBHHII', ico, 6 + 16 * i)
+        png = ico[start:start + length]
+        if ((w or 256, h or 256, planes, depth) != (size, size, 1, 32) or start != offset
+                or len(png) != length or not png.startswith(b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR')
+                or png[16:26] != struct.pack('>IIBB', size, size, 8, 6)):
+            raise ValueError(f'invalid community favicon frame: {size}')
+        offset += length
+    name = 'metar-m-' + hashlib.sha256(ico).hexdigest()[:12]
+    return name + '.ico', {'favicon.ico': ico, name + '.ico': ico, name + '.png': png}
+
+
+class FaviconLinks(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.icons = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == 'link':
+            link = dict(attrs)
+            rel = (link.get('rel') or '').lower().split()
+            if {'icon', 'mask-icon', 'apple-touch-icon', 'apple-touch-icon-precomposed'}.intersection(rel):
+                self.icons.append(link)
+
+
 def verify_build(output: Path) -> None:
     """Verify the public files from disk, including scripts loaded after navigation."""
     assets = output / "assets"
@@ -63,10 +97,10 @@ def verify_build(output: Path) -> None:
         image = assets / name
         if not image.is_file() or image.read_bytes() != (ROOT / 'src/images' / name).read_bytes():
             raise ValueError('missing or stale download image')
-    favicon = (ROOT / "src/favicon.ico").read_bytes()
-    if not (assets / "favicon.ico").is_file() or (assets / "favicon.ico").read_bytes() != favicon:
-        raise ValueError("missing or stale community favicon")
-    icon_version = hashlib.sha256(favicon).hexdigest()[:12]
+    icon_name, icons = favicon_assets()
+    for name, data in icons.items():
+        if not (assets / name).is_file() or (assets / name).read_bytes() != data:
+            raise ValueError("missing or stale community favicon")
     script = (assets / "app.js").read_bytes()
     manifest = re.search(rb"const assetVersions = (\{[^;]+\});", script)
     if manifest is None:
@@ -82,10 +116,12 @@ def verify_build(output: Path) -> None:
     versions["app.js"] = hashlib.sha256(script).hexdigest()[:16]
     for entry in [output / "index.html", output / "shell.html", *sorted((output / "seo").glob("*.html"))]:
         page = entry.read_text(encoding="utf-8")
-        if f'href="/metar-assets/favicon.ico?v={icon_version}"' not in page:
-            raise ValueError("stale community favicon link")
+        parser = FaviconLinks()
+        parser.feed(page)
+        if parser.icons != [{'rel': 'icon', 'href': '/metar-assets/' + icon_name, 'type': 'image/x-icon'}]:
+            raise ValueError("stale or competing community favicon link")
         links = re.findall(r'\b(?:href|src)="/metar-assets/([^"?]+\.(?:js|css))(?:\?v=([^"&]+))?"', page)
-        if not {"app.js", "app.css"} <= {name for name, _ in links} or any(
+        if not {"app.js", "app.css", "native-favicon.js"} <= {name for name, _ in links} or any(
             versions.get(name) != version for name, version in links
         ):
             raise ValueError("stale community entry point")
@@ -149,6 +185,12 @@ def build(output: Path, config_path: Path, verify: bool = False) -> None:
     sources["favicon"] = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">'
                           '<image width="1024" height="1024" href="data:image/jpeg;base64,'
                           + base64.b64encode(brand).decode("ascii") + '"/></svg>\n')
+    icon_name, icons = favicon_assets()
+    # Reuse the Answer guard as a same-origin ES module for the shell and blog.
+    guard = ROOT.parents[1] / 'services/forum-plugin/user-center-pulse/native-favicon.js'
+    sources['native-favicon'] = guard.read_text(encoding='utf-8') + '\ninstallNativeFavicon();\n'
+    if f"'/metar-assets/{icon_name}'" not in sources['native-favicon']:
+        raise ValueError('stale native favicon: run export-brand.cjs --favicon-only')
     production_text = "\n".join(sources.values())
     for marker in BANNED_PRODUCTION_MARKERS:
         if marker.lower() in production_text.lower():
@@ -217,7 +259,9 @@ def build(output: Path, config_path: Path, verify: bool = False) -> None:
     for name in DOWNLOAD_IMAGES + GREETING_IMAGES:
         shutil.copyfile(ROOT / 'src/images' / name, assets / name)
     (assets / "brand-logo.jpg").write_bytes(brand)
-    shutil.copyfile(ROOT / "src/favicon.ico", assets / "favicon.ico")
+    for name, data in icons.items():
+        (assets / name).write_bytes(data)
+    (assets / 'native-favicon.js').write_text(sources['native-favicon'], encoding='utf-8')
     (assets / "account-switch.js").write_text(sources["account-switch"], encoding="utf-8")
     (assets / "analytics-client.js").write_text(sources["analytics-client"], encoding="utf-8")
     (assets / "analytics.js").write_text(sources["analytics"], encoding="utf-8")
@@ -233,10 +277,8 @@ def build(output: Path, config_path: Path, verify: bool = False) -> None:
     app = sources['app'].replace(marker, json.dumps(versions, separators=(',', ':')))
     (assets / 'app.js').write_text(app, encoding='utf-8')
     versions['app.js'] = fingerprint(assets / 'app.js')
-    # Browser bookmark icons can outlive HTTP cache revalidation. Match the
-    # native forum's 12-digit ICO revision, outside the script/style manifest.
-    versions['favicon.ico'] = fingerprint(assets / 'favicon.ico')[:12]
-    index = sources['index']
+    # A query change alone can reuse a stale tab/bookmark icon. Change the path.
+    index = sources['index'].replace('__METAR_FAVICON__', icon_name)
     for name, digest in versions.items():
         index = index.replace('/metar-assets/' + name + '"', '/metar-assets/' + name + '?v=' + digest + '"')
     build_seo(output, index, config["siteName"])

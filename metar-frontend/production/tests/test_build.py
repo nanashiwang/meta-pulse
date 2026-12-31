@@ -7,6 +7,7 @@ import base64
 import os
 import sys
 import subprocess
+import struct
 import tempfile
 import unittest
 from html.parser import HTMLParser
@@ -41,15 +42,27 @@ class ProductionBuildTest(unittest.TestCase):
             subprocess.run([sys.executable, str(ROOT / 'build.py'), '--output', str(output)], check=True)
             ico = (ROOT / 'src/favicon.ico').read_bytes()
             self.assertEqual(ico, (output / 'assets/favicon.ico').read_bytes())
-            icon_href = '/metar-assets/favicon.ico?v=' + hashlib.sha256(ico).hexdigest()[:12]
+            digest = hashlib.sha256(ico).hexdigest()[:12]
+            icon_href = f'/metar-assets/metar-m-{digest}.ico'
+            self.assertEqual(ico, (output / f'assets/metar-m-{digest}.ico').read_bytes())
+            self.assertEqual((0, 1, 6), struct.unpack_from('<HHH', ico))
+            for i, size in enumerate((16, 32, 48, 64, 128, 256)):
+                w, h, _, _, planes, depth, length, start = struct.unpack_from('<BBBBHHII', ico, 6 + 16 * i)
+                self.assertEqual((size, size, 1, 32), (w or 256, h or 256, planes, depth))
+                png = ico[start:start + length]
+                self.assertEqual((size, size, 8, 6), struct.unpack_from('>IIBB', png, 16))
+            self.assertEqual(png, (output / f'assets/metar-m-{digest}.png').read_bytes())
             for path in output.rglob('*.html'):
                 source = path.read_text()
                 dom = InitialDOM()
                 dom.feed(source)
                 elements = dom.elements
                 icons = [(a.get('href'), a.get('type')) for tag, a in elements
-                         if tag == 'link' and 'icon' in a.get('rel', '').split()]
+                         if tag == 'link' and 'icon' in a.get('rel', '').lower().split()]
                 self.assertEqual([(icon_href, 'image/x-icon')], icons, path)
+                self.assertEqual(1, sum(tag == 'script' and a.get('type') == 'module' and
+                                        a.get('src', '').startswith('/metar-assets/native-favicon.js?v=')
+                                        for tag, a in elements), path)
                 for tag in ('header', 'main', 'nav'):
                     self.assertTrue(any(name == tag for name, _ in elements), (path, tag))
                 self.assertFalse(any(attrs.get('id') == 'community-sidebar' for _, attrs in elements), path)
@@ -163,7 +176,16 @@ class ProductionBuildTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             site = Path(tmp) / 'site'
             subprocess.run([sys.executable, str(ROOT / 'build.py'), '--output', str(site), '--verify'], check=True)
+            digest = hashlib.sha256((site / 'assets/favicon.ico').read_bytes()).hexdigest()[:12]
+            latest = site / 'seo/latest.html'
+            original = latest.read_bytes()
+            for competitor in [b'<link rel="shortcut ICON" href="/black.ico">', b'<link rel="mask-icon" href="/mask.svg">']:
+                latest.write_bytes(original.replace(b'</head>', competitor + b'</head>'))
+                with self.assertRaisesRegex(ValueError, 'competing community favicon'):
+                    verify_build(site)
+            latest.write_bytes(original)
             for name in ('index.html', 'seo/latest.html', 'seo/knowledge.html', 'shell.html',
+                         f'assets/metar-m-{digest}.ico', f'assets/metar-m-{digest}.png', 'assets/native-favicon.js',
                          'assets/creators.js', 'assets/newyear-red-packet.js', 'assets/knowledge-v2.css', 'assets/favicon.ico',
                          'assets/community-download-qr.png', 'assets/community-android.webp',
                          'assets/community-greeting.js', 'assets/community-greeting.css',
@@ -172,7 +194,7 @@ class ProductionBuildTest(unittest.TestCase):
                     target = site / name
                     original = target.read_bytes()
                     if name == 'seo/latest.html':
-                        target.write_bytes(original.replace(b'favicon.ico?v=', b'favicon.ico?v=stale-'))
+                        target.write_bytes(original.replace(b'metar-m-', b'metar-m-stale-'))
                     elif name.endswith('.html'):
                         target.write_bytes(original.replace(b'app.js?v=', b'app.js?v=stale-'))
                     elif name.endswith('.css'):

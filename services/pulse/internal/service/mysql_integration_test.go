@@ -581,6 +581,21 @@ func (c *mysqlIntegrationBenefitClient) Rollback(_ context.Context, sourceRef, _
 	return ports.BenefitState{Applied: true, SourceRef: sourceRef}, nil
 }
 
+// ClaimDue scans the whole disposable schema. Period deletion does not cascade,
+// and the outbox belongs to a grant, not directly to a period.
+func cleanSettlementPeriod(t *testing.T, db *sql.DB, periodID uint64) {
+	t.Helper()
+	for _, query := range []string{
+		`DELETE o FROM pulse_settlement_outbox o JOIN pulse_reward_grant g ON g.id=o.reward_grant_id WHERE g.period_id=?`,
+		`DELETE FROM pulse_reward_grant WHERE period_id=?`,
+		`DELETE FROM pulse_period WHERE id=?`,
+	} {
+		if _, err := db.Exec(query, periodID); err != nil {
+			t.Fatalf("clean up settlement fixture: %v", err)
+		}
+	}
+}
+
 func TestMySQLSettlementClaimAndQueryRecovery(t *testing.T) {
 	database, sqlDB := openMySQLIntegration(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -598,12 +613,7 @@ VALUES (?, 'draft', ?, ?, 'Asia/Shanghai', 'integration-v1', 'hmac-v1')`, period
 	if err := sqlDB.QueryRowContext(ctx, `SELECT id FROM pulse_period WHERE period_key = ?`, periodKey).Scan(&periodID); err != nil {
 		t.Fatalf("read period id: %v", err)
 	}
-	t.Cleanup(func() {
-		for _, table := range []string{"pulse_settlement_outbox", "pulse_reward_grant", "pulse_reward_budget"} {
-			_, _ = sqlDB.Exec(`DELETE FROM `+table+` WHERE period_id = ?`, periodID)
-		}
-		_, _ = sqlDB.Exec(`DELETE FROM pulse_period WHERE id = ?`, periodID)
-	})
+	t.Cleanup(func() { cleanSettlementPeriod(t, sqlDB, periodID) })
 	if _, err := sqlDB.ExecContext(ctx, `
 INSERT INTO pulse_reward_budget (period_id, budget_type, hard_cap, reserved_amount, settled_amount, released_amount, version)
 VALUES (?, 'loyalty', 100, 25, 0, 0, 1)`, periodID); err != nil {

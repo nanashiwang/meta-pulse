@@ -140,7 +140,11 @@ def main():
             assert get('/favicon.ico', request_headers={'If-None-Match': headers['ETag']})[0] == 304
             assert get('/favicon.ico', method='HEAD')[0] == 200
             assert get('/metar-assets/favicon.svg')[0] == 200
-            icon_href = '/metar-assets/favicon.ico?v=' + hashlib.sha256(icon).hexdigest()[:12]
+            digest = hashlib.sha256(icon).hexdigest()[:12]
+            icon_href = f'/metar-assets/metar-m-{digest}.ico'
+            assert get('/metar-assets/favicon.ico?v=92ba9f9d8e35', binary=True)[2] == icon
+            status, headers, touch = get(f'/metar-assets/metar-m-{digest}.png', binary=True)
+            assert status == 200 and headers['Content-Type'] == 'image/png' and icon.endswith(touch)
             status, headers, versioned_icon = get(icon_href, binary=True)
             assert status == 200 and versioned_icon == icon and headers['Content-Type'] == 'image/x-icon'
             for route in ['/', '/latest', '/download', '/blog/']:

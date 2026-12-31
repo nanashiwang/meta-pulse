@@ -72,8 +72,8 @@ chromiumTest('real templates: handset first paint, desktop rail, theme, bottom b
 });
 
 chromiumTest('app download is public, the APK is explicit and iOS stays disabled across themes', async check=>{
-  for (const [width,guest,english,dark] of [[320,false,true,true],[375,true,false,false],[390,false,false,false],[768,false,true,true],[901,true,true,false],[1440,true,true,false],[1440,false,false,false]]) {
-    await check({width,height:width<400?750:920,fullShell:true,guest,english,dark},async page=>{
+  for (const [width,guest,english,dark] of [[320,false,true,true],[375,true,false,false],[390,false,false,false],[581,true,true,false],[768,false,true,true],[821,false,true,false],[901,true,true,false],[1025,false,true,false],[1201,true,true,false],[1280,false,true,false],[1440,true,true,false],[1440,false,false,false]]) {
+    await check({width,height:width<400?750:920,fullShell:true,guest,english,dark,activities:true},async page=>{
       // Reproduce a wider Linux system font without depending on the host's fallback.
       if (width === 320) await page.addStyleTag({content:'.topbar > .page-back{font-family:monospace;letter-spacing:1px}'});
       const label = english?'Get the app':'客户端下载';
@@ -89,10 +89,12 @@ chromiumTest('app download is public, the APK is explicit and iOS stays disabled
       assert.equal(await button.getAttribute('aria-label'),label);
       const clear = () => page.evaluate(()=>{
         const actions = document.querySelector('.header-actions');
-        const targets = [actions.querySelector('.client-entry'),actions.querySelector('.header-more summary'),actions.querySelector('.account-avatar,.btn')];
+        const shortcuts = [...document.querySelectorAll('.newyear-shortcuts > a:not([hidden])')];
+        if (shortcuts.length!==2 || shortcuts[0].getBoundingClientRect().right > shortcuts[1].getBoundingClientRect().left) return false;
+        const targets = [...shortcuts,actions.querySelector('.client-entry'),actions.querySelector('.header-more summary'),actions.querySelector('.account-avatar,.btn')];
         return document.documentElement.scrollWidth===innerWidth && actions.scrollWidth<=actions.clientWidth+1 && targets.every(el=>{
           const r=el.getBoundingClientRect();
-          return r.width>0 && r.height>0 && el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+          return r.width>0 && r.height>0 && r.left>=0 && r.right<=innerWidth && el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
         });
       });
       assert.ok(await clear(),`header on home at ${width}px`);

@@ -48,9 +48,11 @@ python3 build.py
 
 [品牌原图](../shared/brand-original.jpg)固定为蓝色渐变 M。`/metar-assets/brand-logo.jpg` 必须与原图逐字节一致。加载占位、正式页头、下载页和知识库标题都直接使用这张图，不用 `srcset` 切换标识。博客用根路径避免添加 `/blog/` 前缀；原生论坛通过运行时 CSS 变量引用同一地址，避免打包器解析网关资源。深浅主题及 UI 改版不更换品牌图。
 
-浏览器标签与收藏使用 `/metar-assets/favicon.ico?v=<ICO 文件 SHA-256 的前 12 位>`。生产构建在所有 HTML 入口写入同一链接，知识库和原生论坛的默认图标也指向它。浏览器可能继续使用之前收藏时存下的图标，不能只替换同一地址下的文件。旧 `/metar-assets/favicon.svg` 与根路径 `/favicon.ico` 保留兼容，管理员自定义图标不改写。
+浏览器标签和收藏只使用原版 M。静态入口、知识库和 Answer 插件统一指向 `/metar-assets/metar-m-<ICO 的 SHA-256 前 12 位>.ico`。摘要放在文件名中，不复用旧查询地址。根路径 `/favicon.ico`、`/metar-assets/favicon.ico` 和内嵌原图的旧 SVG 保留兼容。已保存的书签可能要重新访问对应页面才会更新，网页不修改浏览器配置。
 
-仅在需要重新导出派生图标时用已安装 `sharp` 的本地 Node 环境从仓库根执行 `node metar-frontend/shared/export-brand.cjs`，一起检查并提交 `brand-logo.jpg`、六尺寸 ICO、原生和知识库图标版本、Flutter 图片、Android 启动图标以及 iOS AppIcon 与 LaunchImage。日常网页构建只依赖 Python 标准库。修改[共享配色](../shared/theme-tokens.css)后运行 `python3 metar-frontend/shared/generate-theme.py`，提交插件同步产物。
+[构建器](build.py)发布 ICO、其中的 256 像素触屏 PNG 和[共享图标脚本](../../services/forum-plugin/user-center-pulse/native-favicon.js)。[VitePress](../../sites/blog/docs/.vitepress/config.mts) 的 `head` 直接引用站点根路径，不加 `/blog/` 前缀，也不单独打包一套图标。网关通过既有 `/metar-assets/` 提供社区构建产物。脚本只处理 `head` 中的图标，合并重复声明，移除单色遮罩，把后加载的自定义图标和已有触屏图标也统一为 M；不修改后台设置、分享图片或 manifest。
+
+只重新导出网页图标时，在装有 `sharp` 的本地 Node 环境从仓库根运行 `node metar-frontend/shared/export-brand.cjs --favicon-only`，同步六尺寸 ICO、原生插件和博客声明，不写移动端。省略参数才会同时导出网页 JPEG、Flutter、Android 和 iOS 图标。日常网页构建只依赖 Python 标准库。修改[共享配色](../shared/theme-tokens.css)后运行 `python3 metar-frontend/shared/generate-theme.py`，提交插件同步产物。
 
 ## 加载、导航和缓存
 

@@ -410,45 +410,54 @@
     return {phase, server_time_ms:data?.server_time_ms, total_cents:data?.total_cents};
   }
 
-  // The header retains only a visibility deadline, never a personal snapshot.
-  let packetNavDeadline = 0, packetNavTimer, packetNavRead, packetNavState = null;
-  async function syncPacketNav(retry = true) {
-    const entry = document.querySelector('[data-packet-nav]');
-    if (!entry || isPacketPage() || document.hidden) return;
-    if (!packetNavDeadline) {
-      packetNavRead ??= publicPacket().then(state => {
-        packetNavState = state;
-        if (state?.phase === 'closed' || state?.server_time_ms >= packetEnd) return -1;
-        if (!Number.isSafeInteger(state?.server_time_ms) || state.server_time_ms <= 0 ||
-            !['waiting','preparing','login','open','unavailable','pending','paid'].includes(state.phase)) return 0;
-        return performance.now() + (packetEnd - state.server_time_ms);
-      }).finally(() => { packetNavRead = null; });
-      try { packetNavDeadline = await packetNavRead; }
-      catch (error) {
-        if (!entry.isConnected || isPacketPage() || document.hidden) return;
-        entry.hidden = true;
-        clearTimeout(packetNavTimer);
-        // A brief outage should not hide the invitation for the entire visit.
-        if (retry && (!error?.status || error.status >= 500)) {
-          packetNavTimer = setTimeout(() => syncPacketNav(false), 6000);
-        }
-        return;
-      }
+  // The two campaigns can close or be disabled independently. Only cache
+  // monotonic deadlines from anonymous reads; never keep a member response.
+  function invitation(selector, greeting, end) {
+    let deadline = 0, timer, read;
+    function reset() {
+      clearTimeout(timer);
+      deadline = 0;
+      read = null;
     }
-    if (!entry.isConnected || isPacketPage() || document.hidden) return;
-    clearTimeout(packetNavTimer);
-    const left = packetNavDeadline - performance.now();
-    entry.hidden = left <= 0;
-    if (left > 0) packetNavTimer = setTimeout(syncPacketNav, Math.min(left, 2147483647));
+    async function sync(retry = true) {
+      if (isPacketPage() || document.hidden || !document.querySelector(selector)) return;
+      if (!deadline) {
+        const request = read ??= publicPacket(greeting);
+        try {
+          const {phase, server_time_ms: ms} = await request;
+          if (request !== read) return;
+          if (phase === 'closed' || (Number.isSafeInteger(ms) && ms >= end)) deadline = -1;
+          else if (Number.isSafeInteger(ms) && ms > 0 &&
+              (greeting ? ['waiting','login'] : ['waiting','preparing','login','unavailable']).includes(phase)) {
+            deadline = performance.now() + end - ms;
+          }
+        } catch (error) {
+          if (request !== read) return;
+          if (error?.status === 404) deadline = -1;
+          if (error?.status && error.status < 500) retry = false;
+        } finally {
+          if (read === request) read = null;
+        }
+      }
+      if (isPacketPage() || document.hidden) return;
+      clearTimeout(timer);
+      const left = deadline - performance.now();
+      for (const link of document.querySelectorAll(selector)) link.hidden = left <= 0;
+      if (left > 0) timer = setTimeout(sync, Math.min(Math.ceil(left), 2147483647));
+      else if (!deadline && retry) timer = setTimeout(() => sync(false), 6000);
+    }
+    return {sync, reset};
+  }
+  const packetNav = invitation('[data-packet-nav]', false, packetEnd);
+  const greetingNav = invitation('[data-greeting-nav], [data-greeting-entry]', true, greetingEnd);
+  function syncPacketNav() {
+    void packetNav.sync();
+    void greetingNav.sync();
   }
   document.addEventListener('visibilitychange', () => {
-    clearTimeout(packetNavTimer);
-    if (!document.hidden) {
-      if (packetNavDeadline > 0) packetNavDeadline = 0;
-      packetNavState = null;
-      void syncPacketNav();
-    void syncGreetingNav();
-    }
+    packetNav.reset();
+    greetingNav.reset();
+    if (!document.hidden) syncPacketNav();
   });
 
   function bindForGreeting() {
@@ -491,11 +500,11 @@
         }
         if (!member && current()) state = await publicPacket(greeting);
       } catch (error) {
-        if (!greeting && current() && error.status === 404) packetNavDeadline = 0;
+        if (current() && error.status === 404) (greeting ? greetingNav : packetNav).reset();
         throw error;
       }
       if (!current()) return;
-      if (!greeting && (state?.phase === 'closed' || state?.server_time_ms >= packetEnd)) packetNavDeadline = -1;
+      if (state?.phase === 'closed') (greeting ? greetingNav : packetNav).reset();
       return state;
     }
     const component = greeting ? window.MetarCommunityGreeting : window.MetarNewYearPacket;
@@ -788,12 +797,17 @@
       ${link('/latest', LOGO + `<span class="brand-word" aria-hidden="true">${esc(config.siteName.toLowerCase())}</span>`, 'brand')}
       <nav class="topnav" aria-label="${t("主导航")}">${link('/latest', t("社区"), active('/latest') || active('/question') || active('/topic') || active('/topics') ? 'active' : '')}${link('/knowledge', t('发现'), active('/knowledge') ? 'active' : '')}${link('/marketplace', t('集市'), active('/marketplace') ? 'active' : '')}${link('/models', t('模型榜'), active('/models') || active('/model') ? 'active' : '')}${link('/pulse', 'Pulse', active('/pulse') ? 'active' : '')}<a class="gift-nav" data-gift-nav data-router href="/events?view=gift" hidden><span></span><time></time></a>${toolsMenu(active('/tools') || active('/connect'))}</nav>
       <form class="searchbox" data-form="search" role="search"><button type="submit" class="search-submit" aria-label="${t("搜索社区")}">${I('search')}</button><input type="search" name="q" maxlength="60" aria-label="${t("搜索社区")}" placeholder="${t("搜索真实问题与回答…")}" value="${path === '/search' ? esc(route().query.get('q') || '') : ''}" autocomplete="off"><kbd>${/Mac|iPhone|iPad/.test(globalThis.navigator?.platform) ? '⌘ K' : 'Ctrl K'}</kbd></form>
-      <div class="header-actions">
+      <div class="newyear-shortcuts">
         <a href="${packetPage}" data-router class="packet-entry" data-packet-nav hidden aria-label="${t('元旦红包')}" title="${t('元旦红包')}">
           <svg viewBox="0 0 24 26" aria-hidden="true"><rect x="2" y="1" width="20" height="24" rx="4" fill="#c21c21"/><path d="M2 6Q12 16 22 6V5Q22 1 18 1H6Q2 1 2 5Z" fill="#ff5d38" stroke="#ffcc76"/><circle cx="12" cy="11" r="3.5" fill="#ffe196"/><path d="M4 21Q11 14 20 22" fill="none" stroke="#ffb556"/></svg>
           <span>${t('元旦红包')}</span>
         </a>
-        <a href="${greetingPage}" data-router class="greeting-nav" data-greeting-nav hidden aria-label="${t('新年见面礼')}" title="${t('新年见面礼')}"><span>🎉 ${t('新年见面礼')}</span></a>
+        <a href="${greetingPage}" data-router class="greeting-nav" data-greeting-nav hidden aria-label="${t('新年见面礼')}" title="${t('新年见面礼')}">
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v9h14v-9M12 8v13M12 8C3 8 6 0 9 3q2 1 3 5c9 0 6-8 3-5q-2 1-3 5Z"/></svg>
+          <span>${t('新年见面礼')}</span>
+        </a>
+      </div>
+      <div class="header-actions">
         <a href="/download" data-router class="client-entry" aria-label="${t('客户端下载')}" title="${t('客户端下载')}">${I('download')}<span>${t('客户端下载')}</span><b aria-hidden="true">App</b></a>
         ${messages}${more}${identity}
       </div>
@@ -854,7 +868,7 @@
     const input = document.querySelector('.searchbox input');
     const draft = input?.value, focused = document.activeElement === input;
     const header = document.querySelector('header.topbar');
-    if (header) { header.outerHTML = topbar(); void syncGiftNav(); void syncPacketNav(); }
+    if (header) { header.outerHTML = topbar(); void syncGiftNav(); syncPacketNav(); }
     const next = document.querySelector('.searchbox input');
     if (next && draft !== undefined) { next.value = draft; if (focused) next.focus({preventScroll:true}); }
     extrasUpdatedAt = 0;
@@ -899,25 +913,10 @@
     }
   }
 
-  function syncGreetingNav() {
-    const entry = document.querySelector('[data-greeting-nav]');
-    if (!entry || isPacketPage() || document.hidden) return;
-    // This is only a public shortcut. Use the server-time snapshot already
-    // fetched for the sealed-packet shortcut; never trust the device clock for
-    // eligibility. If that optional read failed, keep the harmless link visible
-    // and let the greeting page enforce the real window server-side.
-    const ms = Number(packetNavState?.server_time_ms);
-    entry.hidden = Number.isSafeInteger(ms) && ms >= greetingEnd;
-  }
   function renderView(html, {focus = true, restore = null} = {}) {
     const view = document.getElementById('view');
     if (view) view.innerHTML = html;
     mountCommunityView(view);
-    const greeting = view?.querySelector?.('[data-greeting-entry]');
-    if (greeting) publicPacket(true).then(state => {
-      if (greeting.isConnected && ['waiting','login'].includes(state.phase) &&
-          Number.isSafeInteger(state.server_time_ms) && state.server_time_ms > 0 && state.server_time_ms < greetingEnd) greeting.hidden = false;
-    }).catch(() => { /* An optional event must not block the event list. */ });
     noticeCenter?.chatList();
     fitFooter();
     document.title = `${currentTitle()} · ${config.siteName}`;
@@ -932,8 +931,7 @@
     if (topAd || sideAd) loadFeatureScript('home-ads','MetarAds').then(() => window.MetarAds.mountSlots([topAd,sideAd],answer)).catch(() => {});
     const manager = document.querySelector('#view [data-ad-manager]');
     if (manager) window.MetarAds.mountManager(manager,answer,new AnswerAdapter({answerApiBase:'/answer/admin/api'}));
-    void syncPacketNav();
-    void syncGreetingNav();
+    syncPacketNav();
     void syncGiftNav();
     if(isGiftPage()) mountGiftResult();
     void mountCommunityAnnouncement();

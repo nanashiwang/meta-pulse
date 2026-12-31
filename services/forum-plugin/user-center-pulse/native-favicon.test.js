@@ -1,30 +1,97 @@
-import {test} from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
-import {METAR_FAVICON, isDefaultFavicon, installNativeFavicon} from './native-favicon.js';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { METAR_FAVICON, installNativeFavicon } from './native-favicon.js';
 
-function fixture(initial=[]) {
-  let callback, writes=0;const jobs=[];const links=[];
-  function element(attrs={}) {return {attrs:{...attrs},get rel(){return this.attrs.rel;},set rel(v){this.attrs.rel=v;},getAttribute(k){return this.attrs[k]??null;},hasAttribute(k){return k in this.attrs;},setAttribute(k,v){this.attrs[k]=v;writes++;},remove(){links.splice(links.indexOf(this),1);}};}
-  const head={querySelectorAll:()=>links.filter(l=>l.rel?.split(' ').includes('icon')),append:l=>links.push(l)};
-  for(const attrs of initial)head.append(element(attrs));
-  const host={document:{head,createElement:()=>element()},location:{origin:'https://metarhub.com'},queueMicrotask:fn=>jobs.push(fn),MutationObserver:class{constructor(fn){callback=fn;}observe(node,options){assert.equal(node,head);assert.deepEqual(options.attributeFilter,['href','rel','type']);}}};
-  return {host,links,element,get writes(){return writes;},flush(){callback();while(jobs.length)jobs.shift()();}};
+const icon = { rel: 'icon', href: METAR_FAVICON, type: 'image/x-icon' };
+const touch = { rel: 'apple-touch-icon', href: METAR_FAVICON.replace('.ico', '.png'), type: 'image/png' };
+
+function fixture(initial = []) {
+  let flush, writes = 0;
+  const links = [];
+  function element(attrs = {}) {
+    return {
+      attrs: { ...attrs },
+      get rel() { return this.attrs.rel; },
+      set rel(v) { this.setAttribute('rel', v); },
+      getAttribute(k) { return this.attrs[k] ?? null; },
+      hasAttribute(k) { return k in this.attrs; },
+      setAttribute(k, v) { this.attrs[k] = v; writes++; },
+      removeAttribute(k) { delete this.attrs[k]; writes++; },
+      remove() { links.splice(links.indexOf(this), 1); writes++; },
+    };
+  }
+  const head = {
+    querySelectorAll(selector) {
+      assert.equal(selector, 'link[rel]');
+      return links.filter(link => link.hasAttribute('rel'));
+    },
+    append(link) { links.push(link); writes++; },
+  };
+  for (const attrs of initial) head.append(element(attrs));
+  const host = {
+    document: { head, createElement: () => element() },
+    MutationObserver: class {
+      constructor(fn) { assert.equal(flush, undefined); flush = fn; }
+      observe(node, options) {
+        assert.equal(node, head);
+        assert.ok(options.childList && options.subtree && options.attributes);
+        for (const attr of ['href', 'rel', 'type', 'media', 'sizes']) assert.ok(options.attributeFilter.includes(attr));
+      }
+    },
+  };
+  installNativeFavicon(host);
+  return { host, links, element, flush, attrs: () => links.map(l => l.attrs), get writes() { return writes; } };
 }
 
-test('revision matches supplied ICO; no external or customized icons are reclassified',()=>{
- const bytes=readFileSync(new URL('../../../metar-frontend/production/src/favicon.ico',import.meta.url));assert.equal(METAR_FAVICON.split('=')[1],createHash('sha256').update(bytes).digest('hex').slice(0,12));
- for(const href of ['/favicon.ico','https://metarhub.com/favicon.ico'])assert.ok(isDefaultFavicon(href,'https://metarhub.com'));
- for(const href of ['',null,'/uploads/custom.ico','https://other.invalid/favicon.ico','/favicon.ico?custom=1','data:image/png;base64,AA'])assert.equal(isDefaultFavicon(href,'https://metarhub.com'),false);
+test('native plugin and blog use a new filename derived from the shipped ICO, not a query variant', () => {
+  const bytes = readFileSync(new URL('../../../metar-frontend/production/src/favicon.ico', import.meta.url));
+  const digest = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
+  assert.equal(METAR_FAVICON, `/metar-assets/metar-m-${digest}.ico`);
+  const blog = readFileSync(new URL('../../../sites/blog/docs/.vitepress/config.mts', import.meta.url), 'utf8');
+  assert.ok(blog.includes(`const favicon = '${METAR_FAVICON}'`));
+  assert.ok(blog.includes("rel: 'icon', href: favicon, type: 'image/x-icon'"));
+  assert.ok(blog.includes('/metar-assets/native-favicon.js'));
 });
-test('native admin first load and Helmet navigation use versioned icon without repeated writes',()=>{
- const f=fixture();installNativeFavicon(f.host);assert.equal(f.links.length,1);assert.equal(f.links[0].getAttribute('href'),METAR_FAVICON);
- f.links.splice(0);f.links.push(f.element({rel:'icon',href:'/favicon.ico',type:'image/png','data-rh':'true'}));f.flush();assert.equal(f.links[0].getAttribute('href'),METAR_FAVICON);assert.equal(f.links[0].getAttribute('type'),'image/x-icon');
- const writes=f.writes;f.flush();f.flush();installNativeFavicon(f.host);assert.equal(f.writes,writes);
- f.links[0].setAttribute('href','/favicon.ico');f.flush();assert.equal(f.links[0].getAttribute('href'),METAR_FAVICON);
+
+test('admin/login start, Helmet replacement, URL edits and repeated installation settle on one M', () => {
+  const f = fixture();
+  assert.deepEqual(f.attrs(), [icon]);
+  f.links.splice(0, 1, f.element({ rel: 'icon', href: '/favicon.ico', type: 'image/png', 'data-rh': 'true' }));
+  f.flush();
+  const managed = { ...icon, 'data-rh': 'true' };
+  assert.deepEqual(f.attrs(), [managed]);
+  for (const href of ['/uploads/old.ico', '/metar-assets/favicon.ico?v=92ba9f9d8e35', '/favicon.ico?custom=1',
+    'https://other.invalid/custom.png', 'data:image/png;base64,AA', '']) {
+    f.links[0].setAttribute('href', href);
+    f.flush();
+    assert.deepEqual(f.attrs(), [managed]);
+  }
+  const before = f.writes;
+  f.flush(); f.flush(); installNativeFavicon(f.host);
+  assert.equal(f.writes, before);
+  f.links.splice(0);
+  f.flush();
+  assert.deepEqual(f.attrs(), [icon]);
 });
-test('late custom branding removes synthetic fallback and preserves uploaded icons and touch icons',()=>{
- const f=fixture();installNativeFavicon(f.host);f.links.push(f.element({rel:'icon',href:'/uploads/custom.png',type:'image/png'}));f.links.push(f.element({rel:'apple-touch-icon',href:'/uploads/touch.png'}));f.flush();assert.equal(f.links.length,2);assert.equal(f.links[0].getAttribute('href'),'/uploads/custom.png');assert.equal(f.links[0].getAttribute('type'),'image/png');
- f.links.splice(0,1);f.links.push(f.element({rel:'icon',href:'/favicon.ico',type:'image/png'}));f.flush();assert.equal(f.links[1].getAttribute('href'),METAR_FAVICON);
+
+test('SSR, late square icons and dark masks cannot override M; touch uses the matching PNG', () => {
+  const unrelated = [{ rel: 'stylesheet', href: '/theme.css' }, { rel: 'manifest', href: '/manifest.json' },
+    { rel: 'canonical', href: '/latest' }, { rel: 'preload', href: '/icons.svg' }];
+  const f = fixture([...unrelated,
+    { rel: 'SHORTCUT\tICON', href: '/custom.svg', type: 'image/svg+xml', sizes: 'any', media: '(prefers-color-scheme: dark)' },
+    { rel: 'icon', sizes: '192x192', href: '/uploads/square.png' },
+    { rel: 'apple-touch-icon-precomposed', href: '/other.png', sizes: '192x192' },
+  ]);
+  assert.deepEqual(f.attrs(), [...unrelated, icon, touch]);
+  f.links.push(f.element({ rel: 'icon', href: '/triangle.ico' }), f.element({ rel: 'mask-icon', color: 'black' }),
+    f.element({ rel: 'apple-touch-icon', href: '/uploads/new.png' }));
+  f.links[unrelated.length].setAttribute('media', 'print');
+  f.links[unrelated.length].setAttribute('sizes', '1x1');
+  f.flush();
+  assert.deepEqual(f.attrs(), [...unrelated, icon, touch]);
+  const before = f.writes;
+  f.flush();
+  assert.equal(f.writes, before);
 });

@@ -182,7 +182,7 @@ func TestMySQLLongTermSplitBatchUsesEarnedPoolAndReplays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { sqlDB.Exec("DELETE FROM pulse_period WHERE id=?", old.PeriodID) })
+	t.Cleanup(func() { cleanSettlementPeriod(t, sqlDB, old.PeriodID) })
 	// Keep the permanent policy key and request record isolated across reruns.
 	t.Cleanup(func() {
 		sqlDB.Exec("DELETE FROM pulse_idempotency WHERE scope=? AND idempotency_key=?", "period_create:deployment:checkin-reward-policy", LongTermPolicyKey)
@@ -201,12 +201,12 @@ func TestMySQLLongTermSplitBatchUsesEarnedPoolAndReplays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { sqlDB.Exec("DELETE FROM pulse_period WHERE id=?", previous.PeriodID) })
+	t.Cleanup(func() { cleanSettlementPeriod(t, sqlDB, previous.PeriodID) })
 	fresh, err := creator.ApplyLongTermPolicy(ctx, 100)
 	if err != nil || !fresh.StartsAt.Equal(cut) || fresh.PeriodID <= previous.PeriodID {
 		t.Fatal(fresh, err)
 	}
-	t.Cleanup(func() { sqlDB.Exec("DELETE FROM pulse_period WHERE id=?", fresh.PeriodID) })
+	t.Cleanup(func() { cleanSettlementPeriod(t, sqlDB, fresh.PeriodID) })
 	seedLegacyTicketLot(t, u, user, old.PeriodID, key+"-old", 2, now, 30)
 	rules := NewRewardRulesService(u, true)
 	rules.now = func() time.Time { return now }
@@ -269,6 +269,14 @@ func TestMySQLLongTermSplitBatchUsesEarnedPoolAndReplays(t *testing.T) {
 		if e != nil || res.PeriodID != old.PeriodID || res.Amount != 777 {
 			t.Fatal(i, e)
 		}
+	}
+	// Replaying the first draw must leave one queued settlement per real draw,
+	// including both protected tickets and the ticket from the new pool.
+	var queued, distinct int
+	if err := sqlDB.QueryRow(`SELECT COUNT(*), COUNT(DISTINCT g.id) FROM pulse_settlement_outbox o
+		JOIN pulse_reward_grant g ON g.id=o.reward_grant_id
+		WHERE g.user_id=? AND g.period_id IN (?,?) AND o.operation='grant' AND o.status='pending'`, user, old.PeriodID, fresh.PeriodID).Scan(&queued, &distinct); err != nil || queued != 3 || distinct != 3 {
+		t.Fatalf("queued settlements=%d, distinct grants=%d, want 3 each: %v", queued, distinct, err)
 	}
 	final, err := rules.GetForUser(ctx, user)
 	if err != nil || final.TicketCount != 2 {
