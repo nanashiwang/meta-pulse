@@ -373,6 +373,10 @@ func (uc *UserCenter) RegisterUnAuthRouter(r *gin.RouterGroup) {
 	r.POST("/metar/connect/read", uc.connectRead(connectForum))
 }
 func (uc *UserCenter) RegisterAuthUserRouter(r *gin.RouterGroup) {
+	r.GET(newYearMemberPath, uc.newYearHandler(answerSessionUserID, plugin.SiteURL, false))
+	r.GET(greetingMemberPath, uc.greetingHandler(answerSessionUserID, plugin.SiteURL, false))
+	r.POST(newYearMemberPath, uc.newYearHandler(answerSessionUserID, plugin.SiteURL, true))
+	r.POST(greetingMemberPath, uc.greetingHandler(answerSessionUserID, plugin.SiteURL, true))
 	r.GET("/metar/connect/identity", connectIdentity(connectSession, connectForum))
 	uc.registerCreators(r, answerSessionUserID, plugin.SiteURL)
 	uc.registerSpotlight(r, answerSessionUserID, plugin.SiteURL)
@@ -385,10 +389,6 @@ func (uc *UserCenter) RegisterAuthUserRouter(r *gin.RouterGroup) {
 	uc.registerMobilePush(r, answerSessionUserID, plugin.SiteURL)
 	uc.registerAwards(r, answerSessionUserID, false, plugin.SiteURL)
 	uc.registerEvents(r, answerSessionUserID, false, plugin.SiteURL)
-	r.GET(newYearMemberPath, uc.newYearHandler(answerSessionUserID, plugin.SiteURL, false))
-	r.GET(greetingMemberPath, uc.greetingHandler(answerSessionUserID, plugin.SiteURL, false))
-	r.POST(newYearMemberPath, uc.newYearHandler(answerSessionUserID, plugin.SiteURL, true))
-	r.POST(greetingMemberPath, uc.greetingHandler(answerSessionUserID, plugin.SiteURL, true))
 	uc.registerImageImport(r, answerSessionUserID, plugin.SiteURL)
 	uc.registerMarketplaceUser(r, answerSessionUserID, plugin.SiteURL)
 }

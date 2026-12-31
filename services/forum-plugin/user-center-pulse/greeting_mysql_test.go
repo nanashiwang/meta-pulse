@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -87,5 +89,47 @@ func TestCommunityGreetingVisibility(t *testing.T) {
 			t.Fatal("public state mismatch", want)
 		}
 		store.Now = events.GreetingCloses
+	}
+}
+
+// Check the real registration hooks, not only the handlers in isolation. Both
+// member operations must stay behind the session group after a route move.
+func TestNewYearRouteGroups(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Setenv("FORUM_BINDING_GUARD_DSN", "")
+	t.Setenv("METAR_MOBILE_PUSH_ENABLED", "")
+	t.Setenv(newYearInputEnv, "")
+	t.Setenv("METAR_COMMUNITY_GREETING_2027", "0")
+	r := gin.New()
+	uc := new(UserCenter)
+	uc.RegisterUnAuthRouter(r.Group("/guest"))
+	uc.RegisterAuthUserRouter(r.Group("/member", func(c *gin.Context) { c.AbortWithStatus(http.StatusUnauthorized) }))
+	for _, campaign := range []struct{ name, public, member string }{
+		{"sealed", newYearPublicPath, newYearMemberPath},
+		{"greeting", greetingPublicPath, greetingMemberPath},
+	} {
+		t.Run(campaign.name, func(t *testing.T) {
+			check := func(method, path string, want int) {
+				t.Helper()
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, httptest.NewRequest(method, path, nil))
+				if w.Code != want {
+					t.Fatalf("%s returned %d, want %d", method, w.Code, want)
+				}
+			}
+			check(http.MethodGet, "/member"+campaign.member, http.StatusUnauthorized)
+			check(http.MethodPost, "/member"+campaign.member, http.StatusUnauthorized)
+			check(http.MethodPost, "/guest"+campaign.public, http.StatusNotFound)
+			check(http.MethodPost, "/guest"+campaign.member, http.StatusNotFound)
+			found := false
+			for _, route := range r.Routes() {
+				if route.Method == http.MethodGet && route.Path == "/guest"+campaign.public {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("public read-only view not registered")
+			}
+		})
 	}
 }
