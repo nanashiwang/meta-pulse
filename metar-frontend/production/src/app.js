@@ -788,10 +788,10 @@
       <form class="searchbox" data-form="search" role="search"><button type="submit" class="search-submit" aria-label="${t("搜索社区")}">${I('search')}</button><input type="search" name="q" maxlength="60" aria-label="${t("搜索社区")}" placeholder="${t("搜索真实问题与回答…")}" value="${path === '/search' ? esc(route().query.get('q') || '') : ''}" autocomplete="off"><kbd>${/Mac|iPhone|iPad/.test(globalThis.navigator?.platform) ? '⌘ K' : 'Ctrl K'}</kbd></form>
       <div class="header-actions">
         <a href="${packetPage}" data-router class="packet-entry" data-packet-nav hidden aria-label="${t('元旦红包')}" title="${t('元旦红包')}">
-          <a href="${greetingPage}" data-router class="greeting-nav" data-greeting-nav hidden aria-label="${t('新年见面礼')}" title="${t('新年见面礼')}"><span>🎉 ${t('新年见面礼')}</span></a>
           <svg viewBox="0 0 24 26" aria-hidden="true"><rect x="2" y="1" width="20" height="24" rx="4" fill="#c21c21"/><path d="M2 6Q12 16 22 6V5Q22 1 18 1H6Q2 1 2 5Z" fill="#ff5d38" stroke="#ffcc76"/><circle cx="12" cy="11" r="3.5" fill="#ffe196"/><path d="M4 21Q11 14 20 22" fill="none" stroke="#ffb556"/></svg>
           <span>${t('元旦红包')}</span>
         </a>
+        <a href="${greetingPage}" data-router class="greeting-nav" data-greeting-nav hidden aria-label="${t('新年见面礼')}" title="${t('新年见面礼')}"><span>🎉 ${t('新年见面礼')}</span></a>
         <a href="/download" data-router class="client-entry" aria-label="${t('客户端下载')}" title="${t('客户端下载')}">${I('download')}<span>${t('客户端下载')}</span><b aria-hidden="true">App</b></a>
         ${messages}${more}${identity}
       </div>
