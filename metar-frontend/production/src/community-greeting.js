@@ -92,6 +92,9 @@
       title.textContent = question; text.textContent = answer;
       $('content').append(title, text);
     }
+    const notice = document.createElement('p');
+    notice.textContent = tr('活动解释权归元衡论坛所有，禁止刷号领取。', 'YuanHeng Forum reserves the right to interpret the event rules. Using multiple accounts to claim extra gifts is prohibited.');
+    $('content').append(notice);
     $('rules').onclick = () => panel.showModal();
     $('ok').onclick = $('close').onclick = () => panel.close();
     let timer, busy = false, disposed = false, phase = 'loading', expires = 0, retries = 0;
