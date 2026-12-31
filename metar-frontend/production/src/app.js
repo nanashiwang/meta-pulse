@@ -901,7 +901,7 @@
 
   async function syncGreetingNav() {
     const entry = document.querySelector('[data-greeting-nav]');
-    if (!entry || document.hidden) return;
+    if (!entry || isPacketPage() || document.hidden) return;
     try {
       const state = packetNavRead ? await packetNavRead : (packetNavState || await publicPacket());
       const ms = Number(state?.server_time_ms);
