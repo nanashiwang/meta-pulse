@@ -132,10 +132,11 @@ func main() {
 		tasks = append(tasks, job.Task{Name: name, Interval: 30 * time.Second, Timeout: 20 * time.Second, MaxBackoff: 10 * time.Minute, Run: run})
 	}
 
+	const inboxDir = "/var/lib/metar-gift-receipts"
 	{
 		var inboxCursor string
 		addExternalTask("limited_gift_inbox", func(ctx context.Context) error {
-			return importGifts(ctx, "/var/lib/metar-gift-receipts", &inboxCursor, mysqlstore.GiftProjection{DB: database.SQL()})
+			return importGifts(ctx, inboxDir, &inboxCursor, mysqlstore.GiftProjection{DB: database.SQL()})
 		})
 		addExternalTask("limited_gift_delivery", func(ctx context.Context) error {
 			cfg, e := runtime.Current(ctx)
@@ -237,6 +238,7 @@ func main() {
 		})
 	}
 	tasks = append(tasks, job.Task{Name: "dependencies", Interval: 30 * time.Second, Timeout: 2 * time.Second, Run: readiness.Check})
+	attachPacketHints(ctx, tasks, inboxDir)
 	jobsDone := make(chan struct{})
 	go func() {
 		defer close(jobsDone)

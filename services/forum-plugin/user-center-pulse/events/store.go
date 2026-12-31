@@ -94,6 +94,9 @@ func (s *Store) Ensure(ctx context.Context) error {
 		c.ExecContext(ctx, `SELECT RELEASE_LOCK('metar_events_v1')`)
 	}()
 	for _, q := range []string{
+		newYearBudgetDDL,
+		newYearPacketDDL,
+		`INSERT IGNORE INTO metar_newyear_2027 (id) VALUES (1)`,
 		`CREATE TABLE IF NOT EXISTS metar_gift_gate(id INT PRIMARY KEY) ENGINE=InnoDB`,
 		`INSERT IGNORE INTO metar_gift_gate VALUES(1)`,
 		`CREATE TABLE IF NOT EXISTS metar_gift_round(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,actor BIGINT UNSIGNED NOT NULL,starts BIGINT NOT NULL,ends BIGINT NOT NULL,rules JSON NOT NULL,INDEX(ends)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,

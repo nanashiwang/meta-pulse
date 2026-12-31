@@ -39,7 +39,10 @@ func (s *CommunityTicketService) GrantCheckinFlash(ctx context.Context, user uin
 // GrantGiftFlash is worker-only; values come from a committed round receipt,
 // never from a user-supplied prize or from a mutable draw rule.
 func (s *CommunityTicketService) GrantGiftFlash(ctx context.Context, user, round uint64, cents int64) (CheckinFlashResult, error) {
-	if user == 0 || round == 0 || cents < 1 || cents > 1000000 {
+	// New Year receipts already contain the merged amount or the standalone
+	// 2,027-cent admin packet. Recheck the import bounds without recalculating on retry.
+	prize := ports.GiftOrder{Round: round, Flash: cents}
+	if user == 0 || round == 0 || !prize.ValidPrizes() {
 		return CheckinFlashResult{}, ports.ErrConflict
 	}
 	return s.grantForumFlash(ctx, user, CheckinFlash{EventID: round, Cents: cents}, fmt.Sprintf("limited-gift:%d:%d", round, user), true)
@@ -50,7 +53,9 @@ func (s *CommunityTicketService) grantForumFlash(ctx context.Context, user uint6
 		scope, reason, trigger, maxCents = "limited_gift", "限时赠礼", "gift", task.Cents
 		// Keep the same idempotency namespace across worker versions. The upper
 		// receipt range is reserved for published forum content awards.
-		if task.EventID >= 1<<62 {
+		if task.EventID == ports.NewYear2027Round {
+			reason = "元旦红包"
+		} else if task.EventID >= 1<<62 {
 			reason = "优秀内容评选"
 		}
 	}

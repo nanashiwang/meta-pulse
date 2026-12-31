@@ -15,6 +15,27 @@ SUITES = {
         'TestMySQLWorkActivityIsolationAndReplay',
         'TestMySQLWorkLegacyMigrationAndMissingPost',
     }),
+    'packet-store': (f'{PLUGIN}/events', {
+        'TestMySQLNewYearFreezeAtomicAndReplay',
+        'TestMySQLNewYearMissedFreezeNeverCreates',
+        'TestMySQLNewYearIdentityRechecked',
+        'TestMySQLNewYearAdminEligibility',
+        'TestMySQLNewYearAdminBindingAndReplay',
+        'TestMySQLNewYearReceiptsAcrossMidnight',
+        'TestMySQLNewYearPacketLimits',
+        'TestMySQLNewYearBudgetAndFailures',
+        'TestMySQLNewYearConcurrentFullBudget',
+        'TestMySQLNewYearExactLargeIDs',
+        'TestMySQLNewYearTimestampCutoff',
+        'TestMySQLNewYearAllChunksFreezeTogether',
+    }),
+    'packet-forum': (PLUGIN, {
+        'TestMySQLNewYearProjectionToDelivery',
+        'TestMySQLNewYearRecoverySkipsBlockedRecipient',
+    }),
+    'packet-settlement': ('github.com/nanashiwang/meta-pulse/internal/service', {
+        'TestMySQLNewYearPacketReceiptReplay',
+    }),
     'creators': (f'{PLUGIN}/creators', {'TestCreatorsMySQL'}),
     'spotlight': (f'{PLUGIN}/spotlight', {'TestSpotlightMySQL'}),
     'search': ('github.com/apache/answer/internal/repo/search_common', {

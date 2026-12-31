@@ -142,6 +142,9 @@ class ProductionBuildTest(unittest.TestCase):
             script = (dist / 'assets/app.js').read_text(encoding='utf-8')
             versions = json.loads(re.search(r'const assetVersions = (\{[^;]+\});', script).group(1))
             self.assertNotIn('BUILD_ASSET_VERSIONS', script)
+            packet = 'newyear-red-packet.js'
+            self.assertNotIn(packet, index)
+            self.assertEqual(versions[packet], hashlib.sha256((dist / 'assets' / packet).read_bytes()).hexdigest()[:16])
             for component in ('MetarShowcase', 'MetarSpotlight', 'MetarCreators'):
                 self.assertIn(component, (dist / 'assets/creators.js').read_text(encoding='utf-8'))
             for name in ('search-v2', 'knowledge-v2', 'creators', 'marketplace', 'connect', 'connect-market', 'connect-assistant'):
@@ -161,7 +164,7 @@ class ProductionBuildTest(unittest.TestCase):
             site = Path(tmp) / 'site'
             subprocess.run([sys.executable, str(ROOT / 'build.py'), '--output', str(site), '--verify'], check=True)
             for name in ('index.html', 'seo/latest.html', 'seo/knowledge.html', 'shell.html',
-                         'assets/creators.js', 'assets/knowledge-v2.css', 'assets/favicon.ico',
+                         'assets/creators.js', 'assets/newyear-red-packet.js', 'assets/knowledge-v2.css', 'assets/favicon.ico',
                          'assets/community-download-qr.png', 'assets/community-android.webp'):
                 with self.subTest(file=name):
                     target = site / name

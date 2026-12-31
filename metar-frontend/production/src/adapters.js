@@ -59,19 +59,19 @@
       try { return window.localStorage.getItem(ANSWER_TOKEN_KEY) || ''; } catch (_) { return ''; }
     }
 
-    async request(path, options = {}) {
+    async request(path, {anonymous = false, ...options} = {}) {
       const controller = new AbortController();
       const timeout = window.setTimeout(() => controller.abort(), this.timeoutMs);
       const headers = new Headers(options.headers || {});
       headers.set('Accept', 'application/json');
       headers.set('Accept-Language', window.MetarI18n?.locale() || 'zh-CN');
-      const token = this.token();
+      const token = anonymous ? '' : this.token();
       if (token) headers.set('Authorization', token.startsWith('Bearer ') ? token : `Bearer ${token}`);
       try {
         const response = await fetch(`${this.base}${path}`, {
           ...options,
           headers,
-          credentials: 'same-origin',
+          credentials: anonymous ? 'omit' : 'same-origin',
           signal: controller.signal,
           redirect: 'error',
         });

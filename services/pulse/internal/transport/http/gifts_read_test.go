@@ -19,8 +19,8 @@ func (g *giftCapture) QueueGift(context.Context, uint64, service.GiftOrder) erro
 func (*giftCapture) GiftUsage(context.Context, uint64) (string, *int64, bool, error) {
 	return "", nil, false, nil
 }
-func (*giftCapture) GiftPaid(context.Context, uint64, uint64) (bool, int64, error) {
-	return false, 0, nil
+func (*giftCapture) GiftPaid(context.Context, uint64, uint64) (service.GiftPayment, error) {
+	return service.GiftPayment{}, nil
 }
 func TestGiftStatusRejectsWrongPrincipal(t *testing.T) {
 	for _, role := range []string{"admin", "community-bff"} {

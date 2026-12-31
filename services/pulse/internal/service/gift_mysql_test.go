@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/nanashiwang/meta-pulse/internal/ports"
@@ -11,14 +13,18 @@ import (
 )
 
 func TestMySQLGiftCommittedOrderReplay(t *testing.T) {
-	testForumFlashReceipt(t, false)
+	testForumFlashReceipt(t, "限时赠礼")
 }
 
 func TestMySQLContentAwardReceiptReplay(t *testing.T) {
-	testForumFlashReceipt(t, true)
+	testForumFlashReceipt(t, "优秀内容评选")
 }
 
-func testForumFlashReceipt(t *testing.T, award bool) {
+func TestMySQLNewYearPacketReceiptReplay(t *testing.T) {
+	testForumFlashReceipt(t, "元旦红包")
+}
+
+func testForumFlashReceipt(t *testing.T, reason string) {
 	t.Helper()
 	db, sqlDB := openMySQLIntegration(t)
 	ctx := context.Background()
@@ -32,11 +38,13 @@ func testForumFlashReceipt(t *testing.T, award bool) {
 	user := uint64(time.Now().UnixNano()%100000000 + 8000000000)
 	g := ms.GiftProjection{DB: sqlDB}
 	o := GiftOrder{Round: user, Forum: user, Actor: 1, Flash: 199}
-	reason := "限时赠礼"
-	if award {
+	switch reason {
+	case "元旦红包":
+		o.Round = ports.NewYear2027Round
+		o.Flash = ports.NewYearMaxPacketCents
+	case "优秀内容评选":
 		o.Round |= 1 << 62
 		o.Flash = 5000
-		reason = "优秀内容评选"
 	}
 	if e = g.QueueGift(ctx, user, o); e != nil {
 		t.Fatal(e)
@@ -45,7 +53,7 @@ func testForumFlashReceipt(t *testing.T, award bool) {
 		t.Fatal(e)
 	}
 	other := o
-	other.Flash++
+	other.Flash--
 	if g.QueueGift(ctx, user, other) == nil || g.QueueGift(ctx, user+1, o) == nil {
 		t.Fatal("changed or redirected instruction accepted")
 	}
@@ -69,8 +77,8 @@ func testForumFlashReceipt(t *testing.T, award bool) {
 	if _, e = sqlDB.Exec("INSERT INTO pulse_gift_delivery(round_id,user_id,grant_id) VALUES(?,?,?)", o.Round, user, v.GrantID); e != nil {
 		t.Fatal(e)
 	}
-	paid, _, e := g.GiftPaid(ctx, user, o.Round)
-	if e != nil || paid {
+	paid, e := g.GiftPaid(ctx, user, o.Round)
+	if e != nil || paid.Flash || paid.PacketReceipt != "" {
 		t.Fatal(paid, e)
 	}
 	var box *ports.SettlementOutbox
@@ -111,9 +119,23 @@ func testForumFlashReceipt(t *testing.T, award bool) {
 	if _, e = settlement.processOne(ctx, *box); e != nil {
 		t.Fatal(e)
 	}
-	paid, _, e = g.GiftPaid(ctx, user, o.Round)
-	if e != nil || !paid || remote.grantCalls != 1 {
+	paid, e = g.GiftPaid(ctx, user, o.Round)
+	if e != nil || !paid.Flash || remote.grantCalls != 1 {
 		t.Fatal("settled result not confirmed", e)
+	}
+	if o.Round == ports.NewYear2027Round {
+		body, _ := json.Marshal(map[string]any{"user": user, "round": o.Round, "forum": o.Forum, "actor": o.Actor, "flash": o.Flash, "tickets": o.Tickets})
+		if paid.PacketReceipt != fmt.Sprintf("%x", sha256.Sum256(body)) || paid.Tickets != 0 {
+			t.Fatal("payment failed to match committed packet")
+		}
+		if _, e = sqlDB.Exec("UPDATE pulse_gift_order SET flash=flash-1 WHERE round_id=? AND user_id=?", o.Round, user); e != nil {
+			t.Fatal(e)
+		}
+		if bad, err := g.GiftPaid(ctx, user, o.Round); !errors.Is(err, ports.ErrConflict) || bad.Flash || bad.PacketReceipt != "" {
+			t.Fatal("mismatched amount confirmed")
+		}
+	} else if paid.PacketReceipt != "" {
+		t.Fatal("ordinary gift leaked a packet confirmation")
 	}
 	t.Cleanup(func() {
 		for _, q := range []string{"DELETE o FROM pulse_settlement_outbox o JOIN pulse_reward_grant g ON o.reward_grant_id=g.id WHERE g.user_id=?", "DELETE FROM pulse_reward_grant WHERE user_id=? AND trigger_type='gift'", "DELETE FROM pulse_gift_delivery WHERE user_id=?", "DELETE FROM pulse_gift_order WHERE user_id=?"} {

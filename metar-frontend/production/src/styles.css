@@ -1167,3 +1167,141 @@ body {font-family:var(--metar-font)}
   .client-features p {font-size:13px}
   .client-android,.client-ios {min-height:48px}
 }
+
+/* The normal community header is unchanged when the activity is disabled. */
+.topbar .packet-entry[hidden] {display:none!important}
+.topbar .packet-entry {
+  display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;height:36px;
+  padding:0 12px 0 7px;white-space:nowrap;border-radius:24px;background:linear-gradient(115deg,#b50b22,#dc2914);
+  color:#fff1bf;font-size:13px;font-weight:650;box-shadow:inset 0 0 0 1px #ffcc6a77;
+}
+.topbar .packet-entry svg {width:21px;transform:rotate(-10deg)}
+.topbar .packet-entry:hover {filter:brightness(1.1);text-decoration:none}
+@media (max-width:1260px) {
+  .topbar .packet-entry:not([hidden]) + .client-entry {display:none}
+}
+@media (max-width:1024px) and (min-width:821px), (max-width:480px) {
+  .topbar .packet-entry {width:36px;padding:0;background:none;box-shadow:none}
+  .topbar .packet-entry svg {width:27px}
+  .topbar .packet-entry span {display:none}
+}
+
+/* New Year red packet: a self-contained, full-bleed route. */
+html.packet-view #app > :is(.topbar,.mobile-bottom) {display:none!important}
+html.packet-view #main,html.packet-view #view {margin:0;padding:0;width:100%;max-width:none;min-height:0}
+.nyp-page {
+  box-sizing:border-box;position:relative;isolation:isolate;overflow:hidden;display:grid;place-items:center;
+  width:100%;min-height:100vh;min-height:100dvh;grid-template-columns:minmax(0,1fr);
+  padding:max(24px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
+  color:#ffe4a5;text-align:center;font:500 16px/1.4 "PingFang SC","Microsoft YaHei",sans-serif;
+  background:radial-gradient(ellipse at 50% 41%,#f35c29 0%,#a51620 37%,#620717 68%,#320417 100%);
+}
+.nyp-page *,.nyp-page *::before,.nyp-page *::after {box-sizing:border-box}
+.nyp-page [hidden] {display:none!important}
+.nyp-page .nyp-back {
+  position:absolute;top:max(16px,env(safe-area-inset-top));left:max(18px,env(safe-area-inset-left));z-index:1;
+  display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:42px;padding:0 16px 0 10px;
+  font:inherit;font-size:14px;color:#ffe5ad;background:#59081999;border:1px solid #ffd08e55;border-radius:24px;cursor:pointer;
+}
+.nyp-back svg {width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.nyp-back:is(:hover,:focus-visible) {border-color:#ffe5ad}
+.nyp-heading {
+  display:flex;align-items:center;justify-content:center;gap:.6em;white-space:nowrap;
+  margin:0 0 clamp(24px,4.4vh,48px);padding-left:.16em;color:#ffe49e;
+  font:600 clamp(19px,7.8cqi,32px)/1.25 Georgia,"Songti SC","SimSun",serif;letter-spacing:.16em;text-shadow:0 2px 8px #6c0713;
+}
+.nyp-heading span {font-size:.65em;font-weight:400}
+.nyp-page:lang(en) .nyp-heading {font-size:clamp(15px,6.8cqi,28px);letter-spacing:.045em}
+.nyp-page::before,.nyp-page::after,.nyp-wing,.nyp-hills,.nyp-halo {position:absolute;pointer-events:none;z-index:-1}
+.nyp-page::before,.nyp-page::after {
+  content:"";inset:0;
+  background:radial-gradient(1.5px 1.5px at 12% 72%,#ffdc74 60%,transparent) 0 0/197px 167px,
+    radial-gradient(2px 2px at 26% 26%,#ffedaa 42%,transparent) 0 0/283px 293px,
+    radial-gradient(1px 1px at 53% 34%,#ffbb5e 60%,transparent) 0 0/99px 73px;
+}
+.nyp-page::after {transform:rotate(159deg) scale(1.3);opacity:.54}
+.nyp-wing {top:0;left:0;width:min(36vw,56vh);color:#ffb461;filter:drop-shadow(0 0 12px #ff671474)}
+.nyp-east {left:auto;right:0;transform:scaleX(-1) translateY(-7%);width:min(34vw,58vh)}
+.nyp-hills {width:100%;height:36%;bottom:0;left:0;opacity:.8}
+.nyp-halo {
+  left:50%;top:43%;width:min(116vw,84vh,840px);aspect-ratio:1;transform:translate(-50%,-50%);
+  border-radius:50%;border:1px solid #ffcf703d;outline:1px dashed #fff2ab59;outline-offset:12px;
+  box-shadow:0 0 80px #ff8e2f26,inset 0 0 90px #ffbe3224;
+  background:radial-gradient(closest-side,#ffb436b3,transparent),repeating-conic-gradient(#ffcc6c08 0 1deg,transparent 1deg 5deg);
+}
+.nyp-content {position:relative;width:min(100%,74vw,max(176px,43vh),414px);container-type:inline-size}
+.nyp-packet {position:relative;aspect-ratio:3/4;filter:drop-shadow(0 24px 23px #430010a6) drop-shadow(0 4px 4px #62060e77)}
+.nyp-portrait {display:block;width:100%;height:100%}
+.nyp-seal {
+  position:absolute;left:50%;top:35%;transform:translate(-50%,-50%);width:33%;aspect-ratio:1;
+  display:grid;place-items:center;border-radius:50%;color:#8a250c;
+  background:conic-gradient(from -40deg,#fff8d5,#ed9a36 14%,#ffeb95 24%,#ffffd9 33%,#c56a18 48%,#fff2ba 64%,#e08720 78%,#fff7b4 92%,#fff8d5);
+  box-shadow:inset 0 1px 1px #ffffdd,0 3px 0 #c16916,0 6px 0 #893308,0 11px 17px #7f001299,0 0 20px #ffb12877;
+  font-family:"STKaiti","KaiTi","Songti SC","SimSun",serif;text-shadow:0 1px 1px #fff3bf;
+}
+.nyp-seal::before,.nyp-seal::after {content:"";position:absolute;inset:6%;border-radius:50%;pointer-events:none}
+.nyp-seal::before {
+  background:linear-gradient(142deg,#ffc75f,#fff2b3 38%,#f7b347 76%,#ffed9b);
+  box-shadow:inset 0 2px 4px #9c40099c,0 1px 1px #fffee0;border:1px solid #cc7613;
+}
+.nyp-seal::after {inset:11%;border:1px dashed #ae4d0e80}
+.nyp-mark {display:none;position:relative;width:46%;fill:#ab430e;filter:drop-shadow(0 2px 0 #fff6c3)}
+.nyp-page:is([data-phase="loading"],[data-phase="waiting"],[data-phase="paid"]) .nyp-mark {display:block}
+.nyp-page .nyp-open {
+  position:absolute;inset:0;z-index:1;width:100%;height:100%;padding:0;border:0;border-radius:50%;
+  appearance:none;background:transparent;color:inherit;cursor:pointer;touch-action:manipulation;
+  font:700 clamp(29px,15cqi,64px)/1 "STKaiti","KaiTi","Songti SC","SimSun",serif;text-shadow:inherit;
+}
+.nyp-page .nyp-open:focus-visible {outline:3px solid #fff7d4;outline-offset:7px}
+.nyp-page[data-phase="login"] .nyp-open {font-size:clamp(17px,9cqi,36px)}
+.nyp-status {position:absolute;font:700 clamp(13px,6.6cqi,27px)/1.2 "PingFang SC","Microsoft YaHei",sans-serif}
+.nyp-page[data-phase="unavailable"] .nyp-status {font-size:clamp(11px,5.5cqi,22px)}
+.nyp-page:lang(en) .nyp-open {font:700 7.6cqi/1.2 Georgia,serif}
+.nyp-page:lang(en)[data-phase="login"] .nyp-open {font-size:6.2cqi}
+.nyp-page:lang(en) .nyp-status {font:700 5.6cqi/1.1 Georgia,serif;max-width:74%}
+.nyp-readout {margin-top:clamp(18px,4.7vh,52px);text-shadow:0 2px 6px #470016}
+.nyp-caption {display:flex;align-items:center;justify-content:center;gap:.9em;white-space:nowrap;font-size:clamp(12px,4.4cqi,17px);letter-spacing:.06em}
+.nyp-caption::before,.nyp-caption::after {content:"";height:1px;width:3.5em;background:linear-gradient(90deg,transparent,currentColor)}
+.nyp-caption::after {transform:rotate(180deg)}
+.nyp-clock,.nyp-total {display:block;margin-top:.11em;color:#fff4d1;font:500 clamp(30px,14.8cqi,62px)/1.15 Georgia,"Times New Roman",serif;font-variant-numeric:tabular-nums;letter-spacing:.04em}
+.nyp-total {font-size:clamp(28px,12cqi,50px);letter-spacing:.01em}
+.nyp-page[data-phase="paid"] .nyp-flap {visibility:hidden}
+.nyp-page[data-phase="paid"] .nyp-seal {width:18%;top:39%}
+.nyp-slip {
+  position:absolute;top:-5%;left:6%;width:88%;height:44%;padding-bottom:5%;display:grid;place-content:center;gap:.4em;
+  border:2px solid #ffdb8c;border-radius:6% 6% 48% 48% / 9% 9% 23% 23%;outline:1px solid #d2792b;outline-offset:-9px;
+  background:linear-gradient(139deg,#ffdc8f,#fff4d4 39%,#ffdda1 77%,#ffb963);color:#a92112;
+  font-size:clamp(14px,5.2cqi,22px);letter-spacing:.1em;box-shadow:0 8px 10px #8b001866;
+}
+.nyp-credit {font:700 clamp(22px,12cqi,48px)/1.2 Georgia,"Songti SC",serif;letter-spacing:0}
+.nyp-credit,.nyp-total {overflow-wrap:anywhere}
+@media (max-width:580px) {
+  .nyp-page {padding-block:max(62px,env(safe-area-inset-top)) max(22px,env(safe-area-inset-bottom))}
+  .nyp-page .nyp-back {top:max(10px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));min-height:40px;font-size:13px}
+  .nyp-content {width:min(74vw,39vh)}
+}
+@media (max-aspect-ratio: 4/5) {
+  .nyp-wing {left:-8%;width:53vw}
+  .nyp-east {left:auto;right:-8%}
+  .nyp-hills {height:23%;width:145%;left:-22%}
+  .nyp-caption {letter-spacing:0;gap:.5em}
+  .nyp-halo {top:44%}
+}
+@media (max-height: 420px) and (min-aspect-ratio: 4/3) {
+  .nyp-page {padding-block:12px}
+  .nyp-content {width:min(39vh,160px)}
+  .nyp-heading {font-size:16px;margin-bottom:12px}
+  .nyp-readout {margin-top:12px}
+  .nyp-caption {letter-spacing:0;gap:0}
+  .nyp-clock,.nyp-total {font-size:24px}
+}
+@media (prefers-reduced-motion: no-preference) {
+  .nyp-page::after {animation:nyp-dust 5s ease-in-out infinite alternate}
+  .nyp-page:is([data-phase="open"],[data-phase="login"]) .nyp-seal {animation:nyp-shine 2s ease-out infinite;transition:transform .18s ease}
+  .nyp-page:is([data-phase="open"],[data-phase="login"]) .nyp-seal:hover {transform:translate(-50%,-50%) scale(1.055)}
+  .nyp-page .nyp-seal:has(.nyp-open:active) {transform:translate(-50%,-47%) scale(.97)}
+  .nyp-slip {animation:nyp-reveal .52s cubic-bezier(.18,.8,.33,1.12) both}
+  @keyframes nyp-dust {to {opacity:1;transform:rotate(159deg) scale(1.3) translateY(15px)}}
+  @keyframes nyp-shine {0%,100% {filter:drop-shadow(0 0 0 #ffe59200)} 50% {filter:drop-shadow(0 0 15px #fff5aecc)}}
+  @keyframes nyp-reveal {from {transform:translateY(17%);opacity:0} to {transform:none;opacity:1}}
+}

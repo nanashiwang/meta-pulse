@@ -50,7 +50,7 @@ deploy-config-test:
 # Refuse a green run made entirely of skipped database tests.
 test-integration:
 	@test -n "$$PULSE_INTEGRATION_DSN" || { echo "请设置专用测试库 PULSE_INTEGRATION_DSN" >&2; exit 1; }
-	go test -count=1 -race ./services/pulse/internal/service -run MySQL -timeout 5m
+	python3 services/forum/require_go_tests.py packet-settlement -count=1 -race ./services/pulse/internal/service -run MySQL -timeout 5m
 	go test -count=1 -race ./services/pulse/internal/store/mysql -run MySQL -timeout 5m
 
 # Run sequentially because both packages intentionally recreate disposable
@@ -142,7 +142,7 @@ clean:
 .PHONY: test-events-integration
 test-events-integration:
 	@test -n "$$EVENTS_INTEGRATION_DSN" || { echo "请设置以 _events_test 结尾的专用活动测试库" >&2; exit 1; }
-	go test -count=1 -race ./services/forum-plugin/user-center-pulse/events -run TestMySQL -timeout 5m
+	python3 services/forum/require_go_tests.py packet-store -count=1 -race ./services/forum-plugin/user-center-pulse/events -run TestMySQL -timeout 5m
 
 .PHONY: test-analytics-integration
 test-analytics-integration:

@@ -2,6 +2,7 @@
 'use strict';
 (() => {
   const EN = Object.freeze({
+    "元旦红包": "New Year gift",
     "客户端下载": "Get the app", "元衡社区 App": "METAR Community",
     "用论坛账号登录，在手机上接着看帖、聊聊和签到。": "Sign in with your forum account to read, chat and check in on your phone.",
     "下载 Android 版": "Download for Android", "内测版": "Beta", "待开发中": "In development",

@@ -231,6 +231,10 @@ AI 内容自报：`services/forum/answer-ai-content-disclosure.patch` 为原生�
 
 正式农场集市：登录且已绑定的玩家可用 500 闪电币兑换 1 张论坛券。仅在指定机房试兑并确认到账后开放，状态不明显示待确认，不重复付款。 见[兑换与恢复说明](../.agents/notes/implemented/feature/2026-11-21-token-farm-exchange.md)。
 
+## 2027 元旦红包
+
+活动入口在社区导航和活动页，停用时隐藏，见 [页面](../metar-frontend/production/src/newyear-red-packet.js) 与 [壳层](../metar-frontend/production/src/app.js)。游客看北京时间或已领总额；只有[预定批次](../services/forum-plugin/user-center-pulse/newyear_input.go)内原账号和有效绑定匹配时才能领取。管理员单独定额，未绑定不预留，零点不重算。独立 [冻结](../services/forum-plugin/user-center-pulse/events/newyear_store.go) 与 [回执](../services/forum-plugin/user-center-pulse/events/newyear_store_claim.go) 共用活动总量锁；复用 [已有交付](../services/forum-plugin/user-center-pulse/gift_sync.go)，不改普通赠礼及历史内容评选。单次活动的 [浏览器回归](../metar-frontend/production/tests/newyear-red-packet.browser.cjs)、[并发和时间边界](../services/forum-plugin/user-center-pulse/events/newyear_store_mysql_test.go)、[交付恢复](../services/forum-plugin/user-center-pulse/newyear_mysql_test.go) 使用合成数据。
+
 ## 限时赠礼
 活动管理内手动开启一轮，规则不可中途修改；每个绑定账号每轮至多一次。昨日按北京时间，消耗按原始记录换算万或亿，点赞按发出、评论按已发布计数。新开启活动的点赞与评论门槛包含设定值，API 消耗仍须严格大于；既有活动保留原比较方式。管理者可按轮次查看已领取与各类奖品已到账明细。
 

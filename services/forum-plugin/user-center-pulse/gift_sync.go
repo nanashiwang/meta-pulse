@@ -3,10 +3,12 @@ package pulse_user_center
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/nanashiwang/meta-pulse/services/forum-plugin/user-center-pulse/events"
+	"github.com/nanashiwang/meta-pulse/services/forum-plugin/user-center-pulse/rewarddelivery"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -115,11 +117,16 @@ func (uc *UserCenter) awardReceipts(ctx context.Context, after *uint64) error {
 }
 
 type giftSettlement struct {
-	Flash   bool  `json:"flash_paid"`
-	Tickets int64 `json:"tickets"`
+	PacketReceipt string `json:"packet_receipt,omitempty"`
+	Flash         bool   `json:"flash_paid"`
+	Tickets       int64  `json:"tickets"`
 }
 
 func (uc *UserCenter) syncRewardReceipt(ctx context.Context, round, user, actor uint64, external string, flash, tickets int64) (giftSettlement, bool, error) {
+	return uc.syncReceiptIn(ctx, giftMailbox, round, user, actor, external, flash, tickets)
+}
+
+func (uc *UserCenter) syncReceiptIn(ctx context.Context, mailbox string, round, user, actor uint64, external string, flash, tickets int64) (giftSettlement, bool, error) {
 	var paid giftSettlement
 	uc.runtimeMu.RLock()
 	defer uc.runtimeMu.RUnlock()
@@ -127,21 +134,32 @@ func (uc *UserCenter) syncRewardReceipt(ctx context.Context, round, user, actor 
 	if !ok || uc.Client == nil {
 		return paid, false, nil
 	}
+	packet := round == rewarddelivery.NewYear2027
 	ex, err := reader.CommunityIdentity(ctx, fmt.Sprint(user))
-	if err != nil || ex != external {
+	live := err == nil && ex == external
+	if !live && !packet {
 		return paid, false, nil
+	}
+	if packet && (flash < 1 || flash > events.NewYearMaxPacketCents || tickets != 0 || !canonicalCommunityID(external)) {
+		return paid, false, events.ErrInvalid
 	}
 	if flash == 0 && tickets == 0 {
 		return paid, true, nil
 	}
+	// Only a current, matching protected identity authorizes a new mirror. If the
+	// binding changed after delivery, a read-only lookup may still confirm the
+	// original packet. Never publish to a replacement account.
+	ex = external
 	subject, err := strconv.ParseUint(ex, 10, 64)
 	if err != nil || subject == 0 {
 		return paid, false, nil
 	}
 	body, _ := json.Marshal(map[string]any{"user": subject, "round": round, "forum": user, "actor": actor, "flash": flash, "tickets": tickets})
-	path := filepath.Join(giftMailbox, fmt.Sprintf("%d-%d.json", round, subject))
-	if err := mirrorGift(path, body); err != nil {
-		return paid, false, err
+	path := filepath.Join(mailbox, fmt.Sprintf("%d-%d.json", round, subject))
+	if live {
+		if err := mirrorGift(path, body); err != nil {
+			return paid, false, err
+		}
 	}
 	data, status, err := uc.Client.communityRequest(ctx, http.MethodGet, fmt.Sprintf("/v1/internal/me/gift-status/%d", round), ex, "", nil)
 	if err == nil && status == 200 {
@@ -149,7 +167,22 @@ func (uc *UserCenter) syncRewardReceipt(ctx context.Context, round, user, actor 
 			paid = giftSettlement{}
 		}
 	}
+	if packet && paid.Flash && (paid.Tickets != 0 || paid.PacketReceipt != fmt.Sprintf("%x", sha256.Sum256(body))) {
+		return giftSettlement{}, false, events.ErrConflict
+	}
+	if !live && !paid.Flash {
+		return giftSettlement{}, false, nil
+	}
 	if (flash == 0 || paid.Flash) && (tickets == 0 || paid.Tickets == tickets) {
+		if !live {
+			old, readErr := os.ReadFile(path)
+			if readErr == nil && !bytes.Equal(old, body) {
+				return giftSettlement{}, false, events.ErrConflict
+			}
+			if readErr != nil && !os.IsNotExist(readErr) {
+				return giftSettlement{}, true, readErr
+			}
+		}
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return giftSettlement{}, true, err
 		}

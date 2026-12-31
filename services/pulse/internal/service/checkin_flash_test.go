@@ -234,3 +234,107 @@ func TestCheckinSnapshotKeyCannotBePublishedAsOrdinaryDrawRule(t *testing.T) {
 		t.Fatal("reserved internal key accepted")
 	}
 }
+
+func TestNewYearPreallocatedPacketAmounts(t *testing.T) {
+	// Admin packets are standalone. The other receipts may already include 2,500 cents.
+	for _, cents := range []int64{1, 58, 2_027, 2_500, 2_558, 11_688, 14_188} {
+		s, u := flashFixture()
+		u.rewards.failOutbox = true
+		if _, err := s.GrantGiftFlash(context.Background(), 9, ports.NewYear2027Round, cents); err == nil || len(u.rewards.grants) != 0 || len(u.rewards.outboxes) != 0 {
+			t.Fatalf("failed first attempt left a partial packet of %d cents", cents)
+		}
+		u.rewards.failOutbox = false
+		got, err := s.GrantGiftFlash(context.Background(), 9, ports.NewYear2027Round, cents)
+		if err != nil || got.Cents != cents || len(u.rewards.grants) != 1 || len(u.rewards.outboxes) != 1 || u.rewards.grants[0].Amount != cents*5_000 {
+			t.Fatalf("preallocated packet of %d cents was not granted in full: %v", cents, err)
+		}
+	}
+}
+
+func TestNewYearPacketLimitBeforeFirstGrant(t *testing.T) {
+	ctx := context.Background()
+	s, u := flashFixture()
+	// Reject invalid amounts before any successful grant could cause a replay conflict.
+	for _, cents := range []int64{-1, 0, 14_189} {
+		if _, err := s.GrantGiftFlash(ctx, 9, ports.NewYear2027Round, cents); !errors.Is(err, ports.ErrConflict) {
+			t.Fatalf("invalid packet of %d cents was not rejected: %v", cents, err)
+		}
+	}
+	if len(u.rewards.grants) != 0 || len(u.rewards.outboxes) != 0 || len(u.base.audit.logs) != 0 {
+		t.Fatal("invalid packet produced grant side effects")
+	}
+	if got, err := s.GrantGiftFlash(ctx, 9, 1, 1_000_000); err != nil || got.Cents != 1_000_000 {
+		t.Fatal("ordinary gift ceiling changed", err)
+	}
+}
+
+func TestNewYearPacketReplayAndDelayedConfirmation(t *testing.T) {
+	ctx := context.Background()
+	s, u := flashFixture()
+	now := time.Date(2027, 1, 1, 23, 59, 59, 0, communityZone)
+	s.now = func() time.Time { return now }
+	const cents = ports.NewYearMaxPacketCents
+	const wantAmount = 70_940_000
+	first, err := s.GrantGiftFlash(ctx, 9, ports.NewYear2027Round, cents)
+	if err != nil || first.Status != "pending" || first.Cents != cents {
+		t.Fatal("packet was not queued", err)
+	}
+	boxes := &memorySettlementStore{outboxes: u.rewards.outboxes}
+	client := &fakeBenefitClient{grantErr: context.DeadlineExceeded, queryErr: context.DeadlineExceeded}
+	worker, err := NewSettlementService(settlementUnit{store: newMemoryLedgerStore(), reward: u.rewards.memoryRewardStore, settlement: boxes}, client, SettlementConfig{BatchSize: 1, Now: s.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report, err := worker.ProcessBatch(ctx); err != nil || report.Retried != 1 || report.Completed != 0 {
+		t.Fatal("unconfirmed packet should remain pending", err)
+	}
+	if client.lastGrant.Amount != wantAmount || client.lastGrant.SourceRef != first.GrantID {
+		t.Fatal("queued packet changed amount or source")
+	}
+	if report, err := worker.ProcessBatch(ctx); err != nil || report.Claimed != 0 {
+		t.Fatal("early wake bypassed retry delay", err)
+	}
+
+	// The event and its accelerated polling have ended. Reconcile the same
+	// receipt even when the sender has lost the response and issuance is paused.
+	now = now.Add(2 * time.Minute)
+	s.CheckinFlashEnabled = false
+	client.queryErr = nil
+	client.queryState = ports.BenefitState{Applied: true, SourceRef: first.GrantID}
+	if report, err := worker.Reconcile(ctx); err != nil || report.Settled != 1 || client.queryRef != first.GrantID {
+		t.Fatal("original packet did not reconcile", err)
+	}
+	for i := 0; i < 100; i++ {
+		if replay, err := s.GrantGiftFlash(ctx, 9, ports.NewYear2027Round, cents); err != nil || replay != first {
+			t.Fatal("packet replay changed", err)
+		}
+	}
+	if _, err := s.GrantGiftFlash(ctx, 9, ports.NewYear2027Round, cents-1); !errors.Is(err, ports.ErrConflict) {
+		t.Fatal("changed amount accepted", err)
+	}
+	if report, err := worker.ProcessBatch(ctx); err != nil || report.Claimed != 0 || client.grantCalls != 1 || len(u.rewards.grants) != 1 || len(u.rewards.outboxes) != 1 || len(u.base.audit.logs) != 1 {
+		t.Fatal("packet credited more than once", err)
+	}
+	g := u.rewards.grants[0]
+	budget := u.rewards.budgets[budgetKey(g.PeriodID, ActionBudgetType)]
+	if g.Status != GrantStatusSettled || g.Reason != "元旦红包" || g.Amount != wantAmount || budget.ReservedAmount != 0 || budget.SettledAmount != g.Amount {
+		t.Fatal("incorrect packet accounting")
+	}
+}
+
+func TestNewYearPacketIsIndependentOfGiftAndContentAward(t *testing.T) {
+	s, u := flashFixture()
+	// A committed packet can first reach the periodic worker after the window.
+	s.now = func() time.Time { return time.Date(2027, 1, 2, 1, 0, 0, 0, communityZone) }
+	for i, tc := range []struct {
+		round  uint64
+		reason string
+	}{{1, "限时赠礼"}, {ports.NewYear2027Round, "元旦红包"}, {1<<62 + 1, "优秀内容评选"}} {
+		for n := 0; n < 2; n++ {
+			_, err := s.GrantGiftFlash(context.Background(), 9, tc.round, 100)
+			if err != nil || len(u.rewards.grants) != i+1 || len(u.rewards.outboxes) != i+1 || u.rewards.grants[i].Reason != tc.reason {
+				t.Fatal("receipt namespaces interfered", tc.reason, err)
+			}
+		}
+	}
+}

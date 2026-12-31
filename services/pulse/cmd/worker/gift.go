@@ -7,14 +7,15 @@ import (
 
 	"github.com/nanashiwang/meta-pulse/internal/adapter/newapi"
 	"github.com/nanashiwang/meta-pulse/internal/app"
+	"github.com/nanashiwang/meta-pulse/internal/ports"
 	"github.com/nanashiwang/meta-pulse/internal/service"
 	"time"
 )
 
 func deliverGifts(ctx context.Context, s *service.CommunityTicketService, db *sql.DB) error {
 	type work struct {
-		Round, External, Actor uint64
-		Flash, Tickets         int64
+		ports.GiftOrder
+		External uint64
 	}
 	rs, e := db.QueryContext(ctx, "SELECT round_id,user_id,actor,flash,tickets FROM pulse_gift_order WHERE done=0 AND retry_at<=UNIX_TIMESTAMP() ORDER BY retry_at,round_id,user_id LIMIT 20")
 	if e != nil {
@@ -45,6 +46,10 @@ func deliverGifts(ctx context.Context, s *service.CommunityTicketService, db *sq
 			return e
 		}
 		if n == 0 {
+			continue
+		}
+		if !v.ValidPrizes() {
+			first = errInvalidGiftReceipt
 			continue
 		}
 		ok := true

@@ -185,3 +185,42 @@ func TestSucceedingTaskKeepsBaseInterval(t *testing.T) {
 		t.Fatalf("healthy task ran only %d times, backoff leaked into the success path", got)
 	}
 }
+
+func TestWakeDoesNotBypassBackoffOrOverlap(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	wake := make(chan struct{}, 1)
+	ran := make(chan int, 3)
+	done := make(chan error, 1)
+	attempts := 0
+	go func() {
+		done <- Run(ctx, []Task{{Name: "receipt", Interval: time.Hour, Timeout: time.Second, Wake: wake, Run: func(context.Context) error {
+			attempts++
+			ran <- attempts
+			if attempts == 2 {
+				return errors.New("dependency unavailable")
+			}
+			return nil
+		}}}, nil)
+	}()
+	for want := 1; want <= 2; want++ {
+		select {
+		case got := <-ran:
+			if got != want {
+				t.Fatal(got)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("hint not consumed")
+		}
+		wake <- struct{}{}
+	}
+	select {
+	case <-ran:
+		t.Fatal("hint bypassed failure delay")
+	case <-time.After(35 * time.Millisecond):
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

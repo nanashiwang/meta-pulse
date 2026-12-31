@@ -15,12 +15,12 @@ func giftReadRoutes(r *gin.RouterGroup, g service.GiftProjection, auth gin.Handl
 			c.Status(403)
 			return
 		}
-		paid, tickets, e := g.GiftPaid(c.Request.Context(), p.UserID, id)
+		payment, e := g.GiftPaid(c.Request.Context(), p.UserID, id)
 		if e != nil {
 			c.Status(503)
 			return
 		}
-		c.JSON(200, gin.H{"flash_paid": paid, "tickets": tickets})
+		c.JSON(200, payment)
 	})
 	r.GET("/me/gift-usage", auth, func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")

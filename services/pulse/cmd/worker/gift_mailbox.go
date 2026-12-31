@@ -13,6 +13,8 @@ import (
 	"strings"
 )
 
+var errInvalidGiftReceipt = errors.New("invalid gift receipt")
+
 type giftInbox interface {
 	QueueGift(context.Context, uint64, ports.GiftOrder) error
 }
@@ -56,14 +58,14 @@ func importGift(ctx context.Context, dir, name string, g giftInbox) error {
 	defer f.Close()
 	b, e := io.ReadAll(io.LimitReader(f, 1025))
 	if e != nil || len(b) > 1024 {
-		return errors.New("invalid gift receipt")
+		return errInvalidGiftReceipt
 	}
 	var v struct {
 		ports.GiftOrder
 		User uint64 `json:"user"`
 	}
-	if json.Unmarshal(b, &v) != nil || v.User == 0 || fmt.Sprintf("%d-%d.json", v.Round, v.User) != name {
-		return errors.New("invalid gift receipt")
+	if json.Unmarshal(b, &v) != nil || v.User == 0 || !v.ValidPrizes() || fmt.Sprintf("%d-%d.json", v.Round, v.User) != name {
+		return errInvalidGiftReceipt
 	}
 	return g.QueueGift(ctx, v.User, v.GiftOrder)
 }

@@ -23,6 +23,10 @@ type Task struct {
 	// statement into sustained load on the dependency, which is how a stuck
 	// cursor keeps a remote database saturated indefinitely.
 	MaxBackoff time.Duration
+
+	// Optional coalesced hints can wake an idle, healthy task. They never
+	// start a second run or shorten the delay following a failure.
+	Wake <-chan struct{}
 }
 
 type Observer func(name string, err error)
@@ -61,8 +65,6 @@ func Run(ctx context.Context, tasks []Task, observe Observer) error {
 		workers.Add(1)
 		go func(task Task) {
 			defer workers.Done()
-			timer := time.NewTimer(task.Interval)
-			defer timer.Stop()
 			consecutiveFailures := 0
 			for {
 				if ctx.Err() != nil {
@@ -84,11 +86,21 @@ func Run(ctx context.Context, tasks []Task, observe Observer) error {
 				} else {
 					consecutiveFailures = 0
 				}
-				timer.Reset(nextDelay(task, consecutiveFailures))
+				wake := task.Wake
+				if consecutiveFailures != 0 {
+					wake = nil
+				}
+				timer := time.NewTimer(nextDelay(task, consecutiveFailures))
 				select {
 				case <-ctx.Done():
+					timer.Stop()
 					return
 				case <-timer.C:
+				case _, open := <-wake:
+					timer.Stop()
+					if !open {
+						task.Wake = nil
+					}
 				}
 			}
 		}(task)

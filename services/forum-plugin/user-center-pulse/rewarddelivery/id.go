@@ -10,6 +10,10 @@ import (
 // fit in signed 64-bit SQL and are transported as exact integers on the server.
 const AwardBase = 1 << 62
 
+// NewYear2027 is reserved between ordinary auto-increment rounds and the
+// hashed awards namespace. Every retry uses this exact round and recipient.
+const NewYear2027 uint64 = (1 << 61) + 20270101
+
 func AwardID(source string) uint64 {
 	sum := sha256.Sum256([]byte("metar-content-award-v1:" + source))
 	return AwardBase | (binary.BigEndian.Uint64(sum[:8]) & (AwardBase - 1))

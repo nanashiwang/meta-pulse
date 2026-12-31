@@ -107,7 +107,10 @@
     extensionCleanup?.(); extensionCleanup = undefined;
     if (!view) return;
     const {path,query} = route();
-    if (connectPages.has(path) && view.querySelector?.('[data-metar-connect]')) {
+    const packet = view.querySelector?.('[data-newyear-packet]');
+    if (isPacketPage() && packet) {
+      extensionCleanup = mountPacket(packet);
+    } else if (connectPages.has(path) && view.querySelector?.('[data-metar-connect]')) {
       extensionCleanup = mountConnect(view.querySelector('[data-metar-connect]'), path);
     } else if (view.querySelector?.('.community-discussions')) {
       try { extensionCleanup = window.MetarHomeV2?.mount(view, communityOptions()); }
@@ -282,6 +285,9 @@
     return date.toLocaleDateString(locale());
   };
 
+  // Stay on the shared events route: native login returns and deep links use
+  // the same allow-list as regular community navigation.
+  const packetPage = '/events?view=newyear';
   const { questionHref, profileHref, searchHref, nativeDestination } = window.MetarRouter;
   const publicAuthor = (user, label, className = '') => user?.username
     ? external(profileHref(user.username), label, className) : `<span class="${className}">${label}</span>`;
@@ -362,6 +368,7 @@
   }
 
   function currentTitle() {
+    if (isPacketPage()) return t('元旦红包');
     if(isGiftPage())return t('限时赠礼');
     const path = route().path;
     if (path === '/download') return t('客户端下载');
@@ -389,6 +396,103 @@
 
   const isPersonalPath = path => /^\/me(?:\/|$)/.test(path) || ['/settings/binding','/chat','/pulse'].includes(path);
   let personalNativeView = null, personalSidebarKey = '', personalNativeStep = 0, personalLeaveApproved = false, restoringPersonalHistory = false;
+  const isPacketPage = () => route().path === '/events' && route().query.get('view') === 'newyear';
+  const packetResource = '/metar/events/newyear';
+  const packetEnd = Date.parse('2027-01-02T00:00:00+08:00');
+  async function publicPacket() {
+    const data = await answer.request(packetResource + '-public', {anonymous:true, cache:'no-store', mode:'same-origin'});
+    // Public responses can only lead to login, never to a personal receipt or action.
+    const phase = ['open','paid','pending'].includes(data?.phase) ? 'login' : data?.phase;
+    return {phase, server_time_ms:data?.server_time_ms, total_cents:data?.total_cents};
+  }
+
+  // The header retains only a visibility deadline, never a personal snapshot.
+  let packetNavDeadline = 0, packetNavTimer, packetNavRead;
+  async function syncPacketNav(retry = true) {
+    const entry = document.querySelector('[data-packet-nav]');
+    if (!entry || isPacketPage() || document.hidden) return;
+    if (!packetNavDeadline) {
+      packetNavRead ??= publicPacket().then(state => {
+        if (state?.phase === 'closed' || state?.server_time_ms >= packetEnd) return -1;
+        if (!Number.isSafeInteger(state?.server_time_ms) || state.server_time_ms <= 0 ||
+            !['waiting','preparing','login','open','unavailable','pending','paid'].includes(state.phase)) return 0;
+        return performance.now() + (packetEnd - state.server_time_ms);
+      }).finally(() => { packetNavRead = null; });
+      try { packetNavDeadline = await packetNavRead; }
+      catch (error) {
+        if (!entry.isConnected || isPacketPage() || document.hidden) return;
+        entry.hidden = true;
+        clearTimeout(packetNavTimer);
+        // A brief outage should not hide the invitation for the entire visit.
+        if (retry && (!error?.status || error.status >= 500)) {
+          packetNavTimer = setTimeout(() => syncPacketNav(false), 6000);
+        }
+        return;
+      }
+    }
+    if (!entry.isConnected || isPacketPage() || document.hidden) return;
+    clearTimeout(packetNavTimer);
+    const left = packetNavDeadline - performance.now();
+    entry.hidden = left <= 0;
+    if (left > 0) packetNavTimer = setTimeout(syncPacketNav, Math.min(left, 2147483647));
+  }
+  document.addEventListener('visibilitychange', () => {
+    clearTimeout(packetNavTimer);
+    if (!document.hidden) {
+      if (packetNavDeadline > 0) packetNavDeadline = 0;
+      void syncPacketNav();
+    }
+  });
+
+  function mountPacket(root) {
+    const session = answer.token(), identity = identitySequence, sequence = navigationSequence;
+    const current = () => root.isConnected && sequence === navigationSequence &&
+      identity === identitySequence && session === answer.token() && isPacketPage();
+    let member = !!session;
+    async function snapshot(submit) {
+      if (!current()) return;
+      let state;
+      try {
+        if (member) {
+          try {
+            state = await answer.request(packetResource, {
+              mode:'same-origin', cache:'no-store',
+              ...(submit && {method:'POST', headers: { 'Content-Type': 'application/json', 'X-Metar-Request': '1' }, body:'{}'}),
+            });
+          } catch (error) {
+            if (![401, 403].includes(error.status)) throw error;
+            member = false;
+          }
+        }
+        if (!member && current()) state = await publicPacket();
+      } catch (error) {
+        if (current() && error.status === 404) packetNavDeadline = 0;
+        throw error;
+      }
+      if (!current()) return;
+      if (state?.phase === 'closed' || state?.server_time_ms >= packetEnd) packetNavDeadline = -1;
+      return state;
+    }
+    const packet = window.MetarNewYearPacket.mount(root, {
+      english:getLanguage() === 'en_US', isCurrent:current, fetchTotal:publicPacket,
+      fetchState:() => snapshot(false), claim:() => snapshot(true),
+      login() {
+        if (!current()) return;
+        // Answer consumes this single-use return path. Never forward arbitrary query parameters.
+        try { window.localStorage.setItem('_a_rp_', packetPage); } catch { /* Native login still works. */ }
+        location.assign(safeSameOriginPath(config.answerLoginPath, '/users/login'));
+      },
+    });
+    document.documentElement.classList.add('packet-view');
+    const dispose = () => {
+      packet.dispose();
+      document.documentElement.classList.remove('packet-view');
+      window.removeEventListener('pagehide', dispose);
+    };
+    window.addEventListener('pagehide', dispose);
+    return dispose;
+  }
+
   const isGiftPage = () =>
     route().path === '/events' && route().query.get('view') === 'gift';
   let giftView = null,
@@ -401,6 +505,7 @@
     giftView = null;
   }
   async function syncGiftNav() {
+    if (isPacketPage()) return;
     const nav = document.querySelector('[data-gift-nav]');
     if (!nav) return;
     nav.hidden = true;
@@ -657,6 +762,10 @@
       <nav class="topnav" aria-label="${t("主导航")}">${link('/latest', t("社区"), active('/latest') || active('/question') || active('/topic') || active('/topics') ? 'active' : '')}${link('/knowledge', t('发现'), active('/knowledge') ? 'active' : '')}${link('/marketplace', t('集市'), active('/marketplace') ? 'active' : '')}${link('/models', t('模型榜'), active('/models') || active('/model') ? 'active' : '')}${link('/pulse', 'Pulse', active('/pulse') ? 'active' : '')}<a class="gift-nav" data-gift-nav data-router href="/events?view=gift" hidden><span></span><time></time></a>${toolsMenu(active('/tools') || active('/connect'))}</nav>
       <form class="searchbox" data-form="search" role="search"><button type="submit" class="search-submit" aria-label="${t("搜索社区")}">${I('search')}</button><input type="search" name="q" maxlength="60" aria-label="${t("搜索社区")}" placeholder="${t("搜索真实问题与回答…")}" value="${path === '/search' ? esc(route().query.get('q') || '') : ''}" autocomplete="off"><kbd>${/Mac|iPhone|iPad/.test(globalThis.navigator?.platform) ? '⌘ K' : 'Ctrl K'}</kbd></form>
       <div class="header-actions">
+        <a href="${packetPage}" data-router class="packet-entry" data-packet-nav hidden aria-label="${t('元旦红包')}" title="${t('元旦红包')}">
+          <svg viewBox="0 0 24 26" aria-hidden="true"><rect x="2" y="1" width="20" height="24" rx="4" fill="#c21c21"/><path d="M2 6Q12 16 22 6V5Q22 1 18 1H6Q2 1 2 5Z" fill="#ff5d38" stroke="#ffcc76"/><circle cx="12" cy="11" r="3.5" fill="#ffe196"/><path d="M4 21Q11 14 20 22" fill="none" stroke="#ffb556"/></svg>
+          <span>${t('元旦红包')}</span>
+        </a>
         <a href="/download" data-router class="client-entry" aria-label="${t('客户端下载')}" title="${t('客户端下载')}">${I('download')}<span>${t('客户端下载')}</span><b aria-hidden="true">App</b></a>
         ${messages}${more}${identity}
       </div>
@@ -717,7 +826,7 @@
     const input = document.querySelector('.searchbox input');
     const draft = input?.value, focused = document.activeElement === input;
     const header = document.querySelector('header.topbar');
-    if (header) {header.outerHTML = topbar();void syncGiftNav();}
+    if (header) { header.outerHTML = topbar(); void syncGiftNav(); void syncPacketNav(); }
     const next = document.querySelector('.searchbox input');
     if (next && draft !== undefined) { next.value = draft; if (focused) next.focus({preventScroll:true}); }
     extrasUpdatedAt = 0;
@@ -780,13 +889,14 @@
     if (topAd || sideAd) loadFeatureScript('home-ads','MetarAds').then(() => window.MetarAds.mountSlots([topAd,sideAd],answer)).catch(() => {});
     const manager = document.querySelector('#view [data-ad-manager]');
     if (manager) window.MetarAds.mountManager(manager,answer,new AnswerAdapter({answerApiBase:'/answer/admin/api'}));
+    void syncPacketNav();
     void syncGiftNav();
     if(isGiftPage()) mountGiftResult();
     void mountCommunityAnnouncement();
     void mountTagShortcuts();
     void mountSearchSuggestions();
     void mountPersonalNative();
-    if (!isGiftPage() && ['/me/drafts', '/events', '/admin/events'].includes(route().path)) memberView?.mount(view);
+    if (!isPacketPage() && !isGiftPage() && ['/me/drafts', '/events', '/admin/events'].includes(route().path)) memberView?.mount(view);
     if (['/awards','/admin/awards'].includes(route().path)) awardsView?.mount(view);
     if (route().path === '/admin/operations') operationsView?.mount(view);
     if (route().path.startsWith('/marketplace') || route().path === '/admin/marketplace') marketplaceView?.mount(view);
@@ -2049,6 +2159,10 @@
  await loadFeatureScript('awards','MetarAwards');
       awardsView=new window.MetarAwards.View(answer,new AnswerAdapter({answerApiBase:'/answer/admin/api'}));
       return await awardsView.page(path,currentUser,route().query);
+    }
+    if (isPacketPage()) {
+      await loadFeatureScript('newyear-red-packet', 'MetarNewYearPacket');
+      return '<div data-newyear-packet></div>';
     }
     if(isGiftPage()) {
       await identityReady;if(!isActiveUser(currentUser))return loginRequired('限时赠礼','请先登录社区账号。');

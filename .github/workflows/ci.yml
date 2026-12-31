@@ -93,7 +93,8 @@ jobs:
           export METAR_PLAYWRIGHT="$(python -c 'from pathlib import Path; import playwright; print(Path(playwright.__file__).parent / "driver" / "package")')"
           export PLAYWRIGHT_PACKAGE="$METAR_PLAYWRIGHT"
           export KNOWLEDGE_BUILD_DIR="$RUNNER_TEMP/metar-qa" METAR_MARKET_DIST="$RUNNER_TEMP/metar-qa"
-          python metar-frontend/production/build.py --output "$KNOWLEDGE_BUILD_DIR"
+          export PACKET_BUILD_DIR="$KNOWLEDGE_BUILD_DIR"
+          python metar-frontend/production/build.py --output "$KNOWLEDGE_BUILD_DIR" --verify
           python metar-frontend/production/tests/community_flow.py "$KNOWLEDGE_BUILD_DIR"
           node --test metar-frontend/production/tests/connect*.test.js \
             metar-frontend/production/tests/home-v2.test.js \
@@ -218,8 +219,10 @@ jobs:
           MYSQL_CONTAINER: ${{ job.services.mysql.id }}
           EVENTS_INTEGRATION_DSN: root:pulse_ci_test_only@tcp(127.0.0.1:3306)/community_events_test?parseTime=true
         run: |
-          docker exec "$MYSQL_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "CREATE DATABASE community_events_test;"'
+          docker exec "$MYSQL_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "CREATE DATABASE community_events_test; CREATE DATABASE newyear_routes_test;"'
           make test-events-integration
+          export NEWYEAR_ROUTES_INTEGRATION_DSN="${EVENTS_INTEGRATION_DSN/community_events_test/newyear_routes_test}"
+          python3 services/forum/require_go_tests.py packet-forum -count=1 -race ./services/forum-plugin/user-center-pulse -run '^TestMySQLNewYear' -timeout 5m
 
       - name: Topic poll concurrency and permissions
         env:

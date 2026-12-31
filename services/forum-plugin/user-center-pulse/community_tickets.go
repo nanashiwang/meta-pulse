@@ -38,6 +38,9 @@ func (uc *UserCenter) startCommunityTickets() {
 	}
 	uc.ticketLoopOnce.Do(func() {
 		go uc.giftReceiptLoop()
+		if path := newYearInputPath(); path != "" {
+			go uc.newYearLoop(path)
+		}
 		go func() {
 			ticker := time.NewTicker(15 * time.Second)
 			defer ticker.Stop()

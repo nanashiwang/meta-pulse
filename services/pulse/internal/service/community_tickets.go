@@ -27,9 +27,10 @@ type CommunityTicketResult struct {
 	EntryID uint64 `json:"entry_id"`
 }
 type GiftOrder = ports.GiftOrder
+type GiftPayment = ports.GiftPayment
 type GiftProjection interface {
 	GiftUsage(context.Context, uint64) (string, *int64, bool, error)
-	GiftPaid(context.Context, uint64, uint64) (bool, int64, error)
+	GiftPaid(context.Context, uint64, uint64) (GiftPayment, error)
 }
 type CommunityTicketService struct {
 	GiftProjection      GiftProjection
