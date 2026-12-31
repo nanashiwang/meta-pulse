@@ -24,6 +24,10 @@ func TestMySQLNewYearPacketReceiptReplay(t *testing.T) {
 	testForumFlashReceipt(t, "元旦红包")
 }
 
+func TestMySQLNewYearCommunityGreetingReplay(t *testing.T) {
+	testForumFlashReceipt(t, "新年见面礼")
+}
+
 func testForumFlashReceipt(t *testing.T, reason string) {
 	t.Helper()
 	db, sqlDB := openMySQLIntegration(t)
@@ -39,6 +43,10 @@ func testForumFlashReceipt(t *testing.T, reason string) {
 	g := ms.GiftProjection{DB: sqlDB}
 	o := GiftOrder{Round: user, Forum: user, Actor: 1, Flash: 199}
 	switch reason {
+	case "新年见面礼":
+		o.Round = ports.Greeting2027Round
+		o.Flash = ports.Greeting2027Cents
+		o.Actor = o.Forum
 	case "元旦红包":
 		o.Round = ports.NewYear2027Round
 		o.Flash = ports.NewYearMaxPacketCents
@@ -123,7 +131,7 @@ func testForumFlashReceipt(t *testing.T, reason string) {
 	if e != nil || !paid.Flash || remote.grantCalls != 1 {
 		t.Fatal("settled result not confirmed", e)
 	}
-	if o.Round == ports.NewYear2027Round {
+	if o.Round == ports.NewYear2027Round || o.Round == ports.Greeting2027Round {
 		body, _ := json.Marshal(map[string]any{"user": user, "round": o.Round, "forum": o.Forum, "actor": o.Actor, "flash": o.Flash, "tickets": o.Tickets})
 		if paid.PacketReceipt != fmt.Sprintf("%x", sha256.Sum256(body)) || paid.Tickets != 0 {
 			t.Fatal("payment failed to match committed packet")

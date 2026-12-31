@@ -15,6 +15,9 @@ from seo import build_seo
 ROOT = Path(__file__).resolve().parent
 PROTOTYPE_ROOT = ROOT.parent
 DOWNLOAD_IMAGES = ('community-download-qr.png', 'community-android.webp')
+GREETING_IMAGES = tuple('greeting-2027-' + name for name in (
+    'packet.webp', 'opened.webp', 'hills.webp', 'grain.png', 'greeting.jpg', 'postmark.png',
+))
 BANNED_PRODUCTION_MARKERS = (
     "metar-prototype",
     "SEED_POSTS",
@@ -56,7 +59,7 @@ def load_config(path: Path) -> dict:
 def verify_build(output: Path) -> None:
     """Verify the public files from disk, including scripts loaded after navigation."""
     assets = output / "assets"
-    for name in DOWNLOAD_IMAGES:
+    for name in DOWNLOAD_IMAGES + GREETING_IMAGES:
         image = assets / name
         if not image.is_file() or image.read_bytes() != (ROOT / 'src/images' / name).read_bytes():
             raise ValueError('missing or stale download image')
@@ -131,7 +134,7 @@ def build(output: Path, config_path: Path, verify: bool = False) -> None:
         "pulse-feed": (ROOT / "src/pulse-feed.js").read_text(encoding="utf-8"),
         "pulse-core": (ROOT / "src/pulse-core.js").read_text(encoding="utf-8"),
     }
-    for name in ('newyear-red-packet', 'intents', 'home-v2', 'search-v2', 'knowledge-v2', 'creators', 'showcase', 'spotlight', 'connect', 'connect-market', 'connect-assistant'):
+    for name in ('community-greeting', 'newyear-red-packet', 'intents', 'home-v2', 'search-v2', 'knowledge-v2', 'creators', 'showcase', 'spotlight', 'connect', 'connect-market', 'connect-assistant'):
         sources[name] = (ROOT / 'src' / (name + '.js')).read_text(encoding='utf-8')
     # Keep one lazy studio entry. Attach the non-privileged achievement view
     # before the profile module dispatches its ready event.
@@ -199,9 +202,9 @@ def build(output: Path, config_path: Path, verify: bool = False) -> None:
     shutil.copyfile(ROOT / "src/personal-workspace.css", assets / "personal-workspace.css")
     (assets / "tag-shortcuts.js").write_text(sources["tag-shortcuts"], encoding="utf-8")
     (assets / "search-suggestions.js").write_text(sources["search-suggestions"], encoding="utf-8")
-    for name in ('newyear-red-packet', 'intents', 'home-v2', 'search-v2', 'knowledge-v2', 'creators', 'connect', 'connect-market', 'connect-assistant'):
+    for name in ('community-greeting', 'newyear-red-packet', 'intents', 'home-v2', 'search-v2', 'knowledge-v2', 'creators', 'connect', 'connect-market', 'connect-assistant'):
         (assets / (name + '.js')).write_text(sources[name], encoding='utf-8')
-    for name in ('search-v2', 'knowledge-v2', 'marketplace-v2', 'connect', 'connect-market', 'connect-assistant'):
+    for name in ('community-greeting', 'search-v2', 'knowledge-v2', 'marketplace-v2', 'connect', 'connect-market', 'connect-assistant'):
         shutil.copyfile(ROOT / 'src' / (name + '.css'), assets / (name + '.css'))
     studio_style = "\n".join((ROOT / 'src' / (module + '.css')).read_text(encoding='utf-8')
                              for module in ('creators', 'showcase', 'spotlight'))
@@ -211,7 +214,7 @@ def build(output: Path, config_path: Path, verify: bool = False) -> None:
     shutil.copyfile(ROOT / "src/pulse-core.css", assets / "pulse-core.css")
     shutil.copyfile(ROOT / "src/images/pulse-gift-hero.webp", assets / "pulse-gift-hero.webp")
     (assets / "favicon.svg").write_text(sources["favicon"], encoding="utf-8")
-    for name in DOWNLOAD_IMAGES:
+    for name in DOWNLOAD_IMAGES + GREETING_IMAGES:
         shutil.copyfile(ROOT / 'src/images' / name, assets / name)
     (assets / "brand-logo.jpg").write_bytes(brand)
     shutil.copyfile(ROOT / "src/favicon.ico", assets / "favicon.ico")

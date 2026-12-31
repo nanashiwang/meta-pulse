@@ -38,6 +38,7 @@ func (uc *UserCenter) startCommunityTickets() {
 	}
 	uc.ticketLoopOnce.Do(func() {
 		go uc.giftReceiptLoop()
+		go uc.greetingLoop()
 		if path := newYearInputPath(); path != "" {
 			go uc.newYearLoop(path)
 		}

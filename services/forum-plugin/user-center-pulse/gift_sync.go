@@ -134,7 +134,11 @@ func (uc *UserCenter) syncReceiptIn(ctx context.Context, mailbox string, round, 
 	if !ok || uc.Client == nil {
 		return paid, false, nil
 	}
-	packet := round == rewarddelivery.NewYear2027
+	greeting := round == rewarddelivery.Greeting2027
+	if greeting && (flash != events.GreetingCents || user == 0 || actor != user) {
+		return paid, false, events.ErrInvalid
+	}
+	packet := round == rewarddelivery.NewYear2027 || greeting
 	ex, err := reader.CommunityIdentity(ctx, fmt.Sprint(user))
 	live := err == nil && ex == external
 	if !live && !packet {

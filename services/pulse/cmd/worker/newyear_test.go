@@ -12,6 +12,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/nanashiwang/meta-pulse/internal/job"
 	"github.com/nanashiwang/meta-pulse/internal/ports"
+	"github.com/nanashiwang/meta-pulse/internal/service"
 )
 
 func TestNewYearHintRequiresFinalNameAndNormalImport(t *testing.T) {
@@ -92,7 +93,7 @@ func TestNewYearHintsWakeOnlyDeliveryStagesDuringWindow(t *testing.T) {
 		{Name: "limited_gift_usage"}, {Name: "reconciliation"}, {Name: "period_close"},
 		{Name: "operations"}, {Name: "content_ingest"}, {Name: "dependencies"},
 	}
-	watchPacketHints(ctx, tasks, dir, time.Now().Add(-25*time.Hour))
+	watchPacketHints(ctx, tasks, dir, time.Now().Add(-169*time.Hour))
 	for _, task := range tasks {
 		if task.Wake != nil {
 			t.Fatal("expired window changed scheduling", task.Name)
@@ -120,10 +121,10 @@ func TestNewYearRecoverySkipsLeasedAndMalformedOrders(t *testing.T) {
 	}
 	defer db.Close()
 	const round = ports.NewYear2027Round
-	rows := sqlmock.NewRows([]string{"round_id", "user_id", "actor", "flash", "tickets"}).
-		AddRow(round, 3, 1, 2_027, 0).
-		AddRow(round, 4, 1, ports.NewYearMaxPacketCents, 1).
-		AddRow(round, 5, 1, ports.NewYearMaxPacketCents+1, 0)
+	rows := sqlmock.NewRows([]string{"round_id", "user_id", "forum_user", "actor", "flash", "tickets"}).
+		AddRow(round, 3, 13, 1, 2_027, 0).
+		AddRow(round, 4, 14, 1, ports.NewYearMaxPacketCents, 1).
+		AddRow(round, 5, 15, 1, ports.NewYearMaxPacketCents+1, 0)
 	mock.ExpectQuery("SELECT .* FROM pulse_gift_order WHERE done=0").WillReturnRows(rows)
 	mock.ExpectExec("UPDATE pulse_gift_order SET retry_at").WithArgs(round, 3).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec("UPDATE pulse_gift_order SET retry_at").WithArgs(round, 4).WillReturnResult(sqlmock.NewResult(0, 1))
@@ -134,5 +135,58 @@ func TestNewYearRecoverySkipsLeasedAndMalformedOrders(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal("unexpected recovery operations")
+	}
+}
+
+func TestNewYearGreetingHintIndependentWindow(t *testing.T) {
+	dir := t.TempDir()
+	put := func(round uint64) {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d-7.json", round)), []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(ports.NewYear2027Round)
+	if hasEventHint(dir, false) {
+		t.Fatal("expired roster sped up worker")
+	}
+	put(ports.Greeting2027Round)
+	if !hasEventHint(dir, false) {
+		t.Fatal("weeklong event not observed")
+	}
+}
+
+type greetingTestGranter struct {
+	*service.CommunityTicketService
+	calls int
+}
+
+func (g *greetingTestGranter) GrantGiftFlash(_ context.Context, user, round uint64, amount int64) (service.CheckinFlashResult, error) {
+	g.calls++
+	if user != 42 || round != ports.Greeting2027Round || amount != 2027 {
+		return service.CheckinFlashResult{}, fmt.Errorf("wrong gift")
+	}
+	return service.CheckinFlashResult{GrantID: "fixture"}, nil
+}
+
+func TestGreetingRecoveryReadsCompleteOrder(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const round = ports.Greeting2027Round
+	rows := sqlmock.NewRows([]string{"round_id", "user_id", "forum_user", "actor", "flash", "tickets"}).
+		AddRow(round, 42, 2, 2, 2027, 0).AddRow(round, 43, 3, 2, 2027, 0)
+	mock.ExpectQuery("SELECT round_id,user_id,forum_user,actor,flash,tickets FROM pulse_gift_order").WillReturnRows(rows)
+	mock.ExpectExec("UPDATE pulse_gift_order SET retry_at").WithArgs(round, 42).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO pulse_gift_delivery").WithArgs(round, 42, "fixture").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE pulse_gift_order SET done").WithArgs(round, 42).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE pulse_gift_order SET retry_at").WithArgs(round, 43).WillReturnResult(sqlmock.NewResult(0, 1))
+	g := &greetingTestGranter{}
+	if err := deliverGifts(context.Background(), g, db); err != errInvalidGiftReceipt || g.calls != 1 {
+		t.Fatal(err, g.calls)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

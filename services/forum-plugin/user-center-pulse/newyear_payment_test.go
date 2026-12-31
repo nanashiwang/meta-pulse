@@ -15,7 +15,15 @@ import (
 )
 
 func TestNewYearPaymentMustMatchOriginalAfterIdentityChange(t *testing.T) {
-	const packet = rewarddelivery.NewYear2027
+	testPacketPayment(t, rewarddelivery.NewYear2027, 1, 2558)
+}
+
+func TestGreetingPaymentMustMatchOriginalAfterIdentityChange(t *testing.T) {
+	testPacketPayment(t, rewarddelivery.Greeting2027, 2, 2027)
+}
+
+func testPacketPayment(t *testing.T, packet, actor uint64, amount int64) {
+	t.Helper()
 	var reply atomic.Value
 	reply.Store(giftSettlement{})
 	_, uc, guard := communityTestRouter(t, func(w http.ResponseWriter, r *http.Request) {
@@ -25,7 +33,7 @@ func TestNewYearPaymentMustMatchOriginalAfterIdentityChange(t *testing.T) {
 	file := filepath.Join(dir, fmt.Sprintf("%d-42.json", packet))
 	check := func(wantPaid, wantValid, wantErr bool) {
 		t.Helper()
-		paid, valid, err := uc.syncReceiptIn(context.Background(), dir, packet, 2, 1, "42", 2558, 0)
+		paid, valid, err := uc.syncReceiptIn(context.Background(), dir, packet, 2, actor, "42", amount, 0)
 		if paid.Flash != wantPaid || valid != wantValid || (err != nil) != wantErr {
 			t.Fatalf("unexpected payment state: credited=%v valid=%v error=%v", paid.Flash, valid, err != nil)
 		}
@@ -41,7 +49,7 @@ func TestNewYearPaymentMustMatchOriginalAfterIdentityChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(b, []byte(`"flash":2558`)) {
+	if !bytes.Contains(b, []byte(fmt.Sprintf(`"flash":%d`, amount))) {
 		t.Fatal("wrong packet amount")
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256(b))

@@ -357,6 +357,7 @@ func (uc *UserCenter) AfterLogin(externalID, _ string) {
 
 func (uc *UserCenter) RegisterUnAuthRouter(r *gin.RouterGroup) {
 	r.GET(newYearPublicPath, uc.newYearHandler(nil, plugin.SiteURL, false))
+	r.GET(greetingPublicPath, uc.greetingHandler(nil, plugin.SiteURL, false))
 	uc.registerCreators(r, nil, plugin.SiteURL)
 	uc.registerSpotlight(r, nil, plugin.SiteURL)
 	uc.registerTaxonomyOrder(r, false)
@@ -385,7 +386,9 @@ func (uc *UserCenter) RegisterAuthUserRouter(r *gin.RouterGroup) {
 	uc.registerAwards(r, answerSessionUserID, false, plugin.SiteURL)
 	uc.registerEvents(r, answerSessionUserID, false, plugin.SiteURL)
 	r.GET(newYearMemberPath, uc.newYearHandler(answerSessionUserID, plugin.SiteURL, false))
+	r.GET(greetingMemberPath, uc.greetingHandler(answerSessionUserID, plugin.SiteURL, false))
 	r.POST(newYearMemberPath, uc.newYearHandler(answerSessionUserID, plugin.SiteURL, true))
+	r.POST(greetingMemberPath, uc.greetingHandler(answerSessionUserID, plugin.SiteURL, true))
 	uc.registerImageImport(r, answerSessionUserID, plugin.SiteURL)
 	uc.registerMarketplaceUser(r, answerSessionUserID, plugin.SiteURL)
 }

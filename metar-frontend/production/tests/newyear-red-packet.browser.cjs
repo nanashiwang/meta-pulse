@@ -12,6 +12,7 @@ const shots = process.env.PACKET_SCREENSHOTS;
 const options = {skip: !dist && 'Set PACKET_BUILD_DIR or KNOWLEDGE_BUILD_DIR to a production build'};
 const origin = 'https://forum.invalid';
 const entry = '/events?view=newyear';
+const greetingEntry = '/events?view=greeting';
 const resource = '/fixture/metar/events/newyear';
 const start = Date.parse('2027-01-01T00:00:00+08:00');
 const state = (phase, total_cents = 3620, ms = start) => ({phase, total_cents, server_time_ms:ms});
@@ -51,15 +52,20 @@ async function open(t, {signed = false, at = entry, snapshot = state('open'), wi
       return fs.existsSync(file) ? route.fulfill({path:file}) : route.abort();
     }
     const reply = (data, status = 200) => route.fulfill({status, json:{code:status, data}});
-    if (name === resource || name === resource + '-public') {
-      const isPublic = name !== resource, write = req.method() === 'POST';
+    const greeting = resource + '-community';
+    const event = name.startsWith(greeting) ? greeting : resource;
+    if (name === event || name === event + '-public') {
+      if (at.startsWith(greetingEntry) && name === resource) errors.push('wrong event');
+      const isPublic = name !== event, write = req.method() === 'POST';
       calls.push(isPublic ? 'public' : write ? 'write' : 'member');
       if (url.search || !!req.headers().authorization === isPublic) errors.push('wrong audience');
       if (isPublic && req.method() !== 'GET') errors.push('unsafe public operation');
       if (write && (req.postData() !== '{}' || req.headers()['x-metar-request'] !== '1')) errors.push('invalid submission');
       if (!isPublic && model.expired) return reply(null, model.expired);
-      if (write && model.drop) { model.snapshot = paid; return route.abort(); }
-      if (write) model.snapshot = paid;
+      if (write) {
+        model.snapshot = event === greeting ? (model.next || {...state('paid'), amount_cents:2027}) : paid;
+        if (model.drop) return route.abort();
+      }
       if (model.snapshot instanceof Error) return route.abort();
       if (!model.snapshot) return reply(null, 404);
       return reply(model.snapshot);
@@ -248,4 +254,86 @@ test('confirmed view updates the public counter without reloading the private re
   assert.equal(await page.locator('.nyp-status').textContent(), '已领完');
   assert.equal(await page.locator('.nyp-credit').textContent(), '');
   assert.deepEqual(calls, ['member','public','member','public']);
+});
+
+const greetingPhase = (page, phase) => page.locator(`[data-greeting-root] .wrap[data-scene="${phase}"]`).waitFor();
+async function checkGreeting(page, phase, variant) {
+  await greetingPhase(page, phase);
+  const view = page.locator('[data-greeting-root]');
+  await view.locator('#mainButton').waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  await view.evaluate(node => Promise.all([...node.shadowRoot.querySelectorAll('img')].map(image => image.decode())));
+  assert.equal(await view.locator('.value').innerText(), '20.27');
+  assert.match(await view.locator('#period').innerText(), /2027.*1.*7/);
+  assert.ok(await view.evaluate(node => {
+    const box = node.shadowRoot.getElementById('mainButton').getBoundingClientRect();
+    return box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth &&
+      document.documentElement.scrollWidth <= innerWidth && !document.querySelector('.topbar').getClientRects().length;
+  }));
+  assert.doesNotMatch(await view.evaluate(node => node.shadowRoot.textContent), /模拟|离线预览|切换场景/);
+  if (shots) await page.screenshot({path:path.join(shots, `greeting-${variant}-${phase}.png`), animations:'disabled'});
+}
+
+test('community week: direct visit is read-only, claim is separate, responsive and never repeated', options, async t => {
+  for (const [variant,width,height] of [['desktop',1440,900],['mobile',390,844],['small',320,568]]) {
+    const {page,calls} = await open(t,{at:greetingEntry, signed:true, width, height});
+    await checkGreeting(page,'open',variant);
+    assert.deepEqual(calls,['member']);
+    const view = page.locator('[data-greeting-root]');
+    await view.locator('#rules').click();
+    assert.match(await view.locator('#panel').innerText(),/人数和发放总额均不设上限/);
+    await view.locator('#ok').click();
+    await view.locator('#mainButton').evaluate(button => {button.click();button.click();});
+    await checkGreeting(page,'paid',variant);
+    assert.ok(await view.locator('#mainButton').isDisabled());
+    await page.reload(); await greetingPhase(page,'paid');
+    assert.equal(calls.filter(c=>c==='write').length,1);
+  }
+});
+
+test('community week: guest and late binding return to the event without auto-claim', options, async t => {
+  const model = await open(t,{at:greetingEntry+'&next=ignored',snapshot:state('open')});
+  const {page,calls}=model;
+  await greetingPhase(page,'login');
+  const button=page.locator('[data-greeting-root] #mainButton');
+  await button.click(); await page.waitForURL(url=>url.pathname!== '/events');
+  const back = await page.evaluate(()=>localStorage.getItem('_a_rp_'));
+  assert.equal(back,greetingEntry);
+  model.signed=true;model.snapshot=state('unbound');
+  await page.goto(origin+back); await checkGreeting(page,'unbound','desktop');
+  await button.click(); await page.waitForURL(url=>url.pathname==='/settings/binding');
+  model.snapshot=state('open');
+  await page.locator(`a[href="${greetingEntry}"]`).first().click();
+  await greetingPhase(page,'open');
+  assert.ok(!calls.includes('write'));
+});
+
+test('community week: delay, expiry and lost replies never produce optimistic credit', options, async t => {
+  const model=await open(t,{at:greetingEntry,signed:true,snapshot:state('waiting',0,start-3600000)});
+  const {page,calls}=model;
+  const button=page.locator('[data-greeting-root] #mainButton');
+  await checkGreeting(page,'waiting','desktop'); assert.ok(await button.isDisabled());
+  const refresh=async next=>{model.snapshot=next;await visible(page,false);await visible(page,true);};
+  await refresh(state('open'));await greetingPhase(page,'open');
+  model.next=state('pending'); await button.click(); await greetingPhase(page,'pending');
+  assert.ok(await button.isDisabled());
+  await refresh({...state('paid'),amount_cents:2027});await greetingPhase(page,'paid');
+  await refresh(state('closed',0,start+7*86400000));await greetingPhase(page,'closed');assert.ok(await button.isDisabled());
+  assert.equal(calls.filter(c=>c==='write').length,1);
+  const lost=await open(t,{at:greetingEntry,signed:true});lost.drop=true;
+  await greetingPhase(lost.page,'open');await lost.page.locator('[data-greeting-root] #mainButton').click();
+  await greetingPhase(lost.page,'unknown');await greetingPhase(lost.page,'paid');
+  assert.equal(lost.calls.filter(c=>c==='write').length,1);
+});
+
+test('community invitation is distinct in the event list and hidden if disabled', options, async t => {
+  const {page,calls} = await open(t,{at:'/events',snapshot:state('login')});
+  const entryLink = page.locator('[data-greeting-entry]');
+  await entryLink.waitFor();
+  assert.equal(await entryLink.getAttribute('href'),greetingEntry);
+  await entryLink.click();await greetingPhase(page,'login');
+  assert.ok(!calls.includes('write'));
+  const disabled = await open(t,{at:'/events',snapshot:null});
+  await disabled.page.locator('[data-greeting-entry]').waitFor({state:'attached'});
+  assert.equal(await disabled.page.locator('[data-greeting-entry]').isVisible(),false);
 });

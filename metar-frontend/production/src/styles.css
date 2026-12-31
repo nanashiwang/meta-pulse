@@ -1186,6 +1186,9 @@ body {font-family:var(--metar-font)}
   .topbar .packet-entry span {display:none}
 }
 
+/* Independent invitation in the events listing, not the roster invitation. */
+.greeting-entry:not([hidden]) {display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 16px;padding:16px 20px;border-radius:14px;background:#fff0d5;color:#982719;font-weight:700;border:1px solid #efcf9d}
+.greeting-entry[hidden]{display:none!important}
 /* New Year red packet: a self-contained, full-bleed route. */
 html.packet-view #app > :is(.topbar,.mobile-bottom) {display:none!important}
 html.packet-view #main,html.packet-view #view {margin:0;padding:0;width:100%;max-width:none;min-height:0}

@@ -12,19 +12,24 @@ import (
 	"time"
 )
 
-func deliverGifts(ctx context.Context, s *service.CommunityTicketService, db *sql.DB) error {
+type giftGranter interface {
+	GrantGiftFlash(context.Context, uint64, uint64, int64) (service.CheckinFlashResult, error)
+	AdminGrant(context.Context, string, string, service.AdminTicketGrant) (service.AdminTicketGrantResult, error)
+}
+
+func deliverGifts(ctx context.Context, s giftGranter, db *sql.DB) error {
 	type work struct {
 		ports.GiftOrder
 		External uint64
 	}
-	rs, e := db.QueryContext(ctx, "SELECT round_id,user_id,actor,flash,tickets FROM pulse_gift_order WHERE done=0 AND retry_at<=UNIX_TIMESTAMP() ORDER BY retry_at,round_id,user_id LIMIT 20")
+	rs, e := db.QueryContext(ctx, "SELECT round_id,user_id,forum_user,actor,flash,tickets FROM pulse_gift_order WHERE done=0 AND retry_at<=UNIX_TIMESTAMP() ORDER BY retry_at,round_id,user_id LIMIT 20")
 	if e != nil {
 		return e
 	}
 	var rows []work
 	for rs.Next() {
 		var v work
-		if e = rs.Scan(&v.Round, &v.External, &v.Actor, &v.Flash, &v.Tickets); e != nil {
+		if e = rs.Scan(&v.Round, &v.External, &v.Forum, &v.Actor, &v.Flash, &v.Tickets); e != nil {
 			rs.Close()
 			return e
 		}
@@ -48,7 +53,7 @@ func deliverGifts(ctx context.Context, s *service.CommunityTicketService, db *sq
 		if n == 0 {
 			continue
 		}
-		if !v.ValidPrizes() {
+		if !v.ValidOrder() {
 			first = errInvalidGiftReceipt
 			continue
 		}

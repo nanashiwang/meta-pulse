@@ -96,6 +96,7 @@ func (s *Store) Ensure(ctx context.Context) error {
 	for _, q := range []string{
 		newYearBudgetDDL,
 		newYearPacketDDL,
+		greetingDDL,
 		`INSERT IGNORE INTO metar_newyear_2027 (id) VALUES (1)`,
 		`CREATE TABLE IF NOT EXISTS metar_gift_gate(id INT PRIMARY KEY) ENGINE=InnoDB`,
 		`INSERT IGNORE INTO metar_gift_gate VALUES(1)`,

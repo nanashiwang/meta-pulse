@@ -231,6 +231,10 @@ AI 内容自报：`services/forum/answer-ai-content-disclosure.patch` 为原生�
 
 正式农场集市：登录且已绑定的玩家可用 500 闪电币兑换 1 张论坛券。仅在指定机房试兑并确认到账后开放，状态不明显示待确认，不重复付款。 见[兑换与恢复说明](../.agents/notes/implemented/feature/2026-11-21-token-farm-exchange.md)。
 
+## 2027 全员新年见面礼
+
+社区近期活动或贺信进入[见面礼页面](../metar-frontend/production/src/community-greeting.js)。北京时间 1 月 1 日至 7 日，已绑定或期间完成绑定的论坛成员可各领 20.27 闪，不限人数。与下方元旦红包分别领取。参见[社区说明](COMMUNITY.md#全员新年见面礼2027-年)、[活动记录](../services/forum-plugin/user-center-pulse/events/greeting.go)、[独立性测试](../services/forum-plugin/user-center-pulse/greeting_mysql_test.go)和[浏览器覆盖](../metar-frontend/production/tests/newyear-red-packet.browser.cjs)。
+
 ## 2027 元旦红包
 
 活动入口在社区导航和活动页，停用时隐藏，见 [页面](../metar-frontend/production/src/newyear-red-packet.js) 与 [壳层](../metar-frontend/production/src/app.js)。游客看北京时间或已领总额；只有[预定批次](../services/forum-plugin/user-center-pulse/newyear_input.go)内原账号和有效绑定匹配时才能领取。管理员单独定额，未绑定不预留，零点不重算。独立 [冻结](../services/forum-plugin/user-center-pulse/events/newyear_store.go) 与 [回执](../services/forum-plugin/user-center-pulse/events/newyear_store_claim.go) 共用活动总量锁；复用 [已有交付](../services/forum-plugin/user-center-pulse/gift_sync.go)，不改普通赠礼及历史内容评选。单次活动的 [浏览器回归](../metar-frontend/production/tests/newyear-red-packet.browser.cjs)、[并发和时间边界](../services/forum-plugin/user-center-pulse/events/newyear_store_mysql_test.go)、[交付恢复](../services/forum-plugin/user-center-pulse/newyear_mysql_test.go) 使用合成数据。

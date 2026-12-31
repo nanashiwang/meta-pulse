@@ -165,7 +165,9 @@ class ProductionBuildTest(unittest.TestCase):
             subprocess.run([sys.executable, str(ROOT / 'build.py'), '--output', str(site), '--verify'], check=True)
             for name in ('index.html', 'seo/latest.html', 'seo/knowledge.html', 'shell.html',
                          'assets/creators.js', 'assets/newyear-red-packet.js', 'assets/knowledge-v2.css', 'assets/favicon.ico',
-                         'assets/community-download-qr.png', 'assets/community-android.webp'):
+                         'assets/community-download-qr.png', 'assets/community-android.webp',
+                         'assets/community-greeting.js', 'assets/community-greeting.css',
+                         'assets/greeting-2027-packet.webp', 'assets/greeting-2027-greeting.jpg'):
                 with self.subTest(file=name):
                     target = site / name
                     original = target.read_bytes()

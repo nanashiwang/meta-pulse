@@ -288,6 +288,7 @@
   // Stay on the shared events route: native login returns and deep links use
   // the same allow-list as regular community navigation.
   const packetPage = '/events?view=newyear';
+  const greetingPage = '/events?view=greeting';
   const { questionHref, profileHref, searchHref, nativeDestination } = window.MetarRouter;
   const publicAuthor = (user, label, className = '') => user?.username
     ? external(profileHref(user.username), label, className) : `<span class="${className}">${label}</span>`;
@@ -368,7 +369,7 @@
   }
 
   function currentTitle() {
-    if (isPacketPage()) return t('元旦红包');
+    if (isPacketPage()) return isGreetingPage() ? t('新年见面礼') : t('元旦红包');
     if(isGiftPage())return t('限时赠礼');
     const path = route().path;
     if (path === '/download') return t('客户端下载');
@@ -396,13 +397,16 @@
 
   const isPersonalPath = path => /^\/me(?:\/|$)/.test(path) || ['/settings/binding','/chat','/pulse'].includes(path);
   let personalNativeView = null, personalSidebarKey = '', personalNativeStep = 0, personalLeaveApproved = false, restoringPersonalHistory = false;
-  const isPacketPage = () => route().path === '/events' && route().query.get('view') === 'newyear';
+  const isGreetingPage = () => route().path === '/events' && route().query.get('view') === 'greeting';
+  const isPacketPage = () => route().path === '/events' && ['newyear','greeting'].includes(route().query.get('view'));
   const packetResource = '/metar/events/newyear';
   const packetEnd = Date.parse('2027-01-02T00:00:00+08:00');
-  async function publicPacket() {
-    const data = await answer.request(packetResource + '-public', {anonymous:true, cache:'no-store', mode:'same-origin'});
+  const greetingEnd = Date.parse('2027-01-08T00:00:00+08:00');
+  const greetingResource = packetResource + '-community';
+  async function publicPacket(greeting = false) {
+    const data = await answer.request((greeting ? greetingResource : packetResource) + '-public', {anonymous:true, cache:'no-store', mode:'same-origin'});
     // Public responses can only lead to login, never to a personal receipt or action.
-    const phase = ['open','paid','pending'].includes(data?.phase) ? 'login' : data?.phase;
+    const phase = ['open','paid','pending','unbound'].includes(data?.phase) ? 'login' : data?.phase;
     return {phase, server_time_ms:data?.server_time_ms, total_cents:data?.total_cents};
   }
 
@@ -444,7 +448,25 @@
     }
   });
 
+  function bindForGreeting() {
+    try { sessionStorage.setItem('metar-greeting-return', String(Date.now())); } catch { /* The back button still works. */ }
+    if (router.go('/settings/binding?from=greeting')) navigate();
+  }
+  function greetingReturn() {
+    let recent = false;
+    try {
+      const when = Number(sessionStorage.getItem('metar-greeting-return'));
+      recent = when > 0 && Date.now() - when >= 0 && Date.now() - when < 1800000;
+    } catch { /* Use the fixed in-app return marker. */ }
+    return recent || route().query.get('from') === 'greeting'
+      ? `<p>${link(greetingPage, t('返回新年见面礼'), 'btn primary')}</p>` : '';
+  }
+
   function mountPacket(root) {
+    const greeting = isGreetingPage();
+    if (greeting) {
+      try { sessionStorage.removeItem('metar-greeting-return'); } catch { /* optional */ }
+    }
     const session = answer.token(), identity = identitySequence, sequence = navigationSequence;
     const current = () => root.isConnected && sequence === navigationSequence &&
       identity === identitySequence && session === answer.token() && isPacketPage();
@@ -455,7 +477,7 @@
       try {
         if (member) {
           try {
-            state = await answer.request(packetResource, {
+            state = await answer.request(greeting ? greetingResource : packetResource, {
               mode:'same-origin', cache:'no-store',
               ...(submit && {method:'POST', headers: { 'Content-Type': 'application/json', 'X-Metar-Request': '1' }, body:'{}'}),
             });
@@ -464,22 +486,24 @@
             member = false;
           }
         }
-        if (!member && current()) state = await publicPacket();
+        if (!member && current()) state = await publicPacket(greeting);
       } catch (error) {
-        if (current() && error.status === 404) packetNavDeadline = 0;
+        if (!greeting && current() && error.status === 404) packetNavDeadline = 0;
         throw error;
       }
       if (!current()) return;
-      if (state?.phase === 'closed' || state?.server_time_ms >= packetEnd) packetNavDeadline = -1;
+      if (!greeting && (state?.phase === 'closed' || state?.server_time_ms >= packetEnd)) packetNavDeadline = -1;
       return state;
     }
-    const packet = window.MetarNewYearPacket.mount(root, {
+    const component = greeting ? window.MetarCommunityGreeting : window.MetarNewYearPacket;
+    const packet = component.mount(root, {
+      assetURL, bind:bindForGreeting,
       english:getLanguage() === 'en_US', isCurrent:current, fetchTotal:publicPacket,
       fetchState:() => snapshot(false), claim:() => snapshot(true),
       login() {
         if (!current()) return;
         // Answer consumes this single-use return path. Never forward arbitrary query parameters.
-        try { window.localStorage.setItem('_a_rp_', packetPage); } catch { /* Native login still works. */ }
+        try { window.localStorage.setItem('_a_rp_', greeting ? greetingPage : packetPage); } catch { /* Native login still works. */ }
         location.assign(safeSameOriginPath(config.answerLoginPath, '/users/login'));
       },
     });
@@ -875,6 +899,11 @@
     const view = document.getElementById('view');
     if (view) view.innerHTML = html;
     mountCommunityView(view);
+    const greeting = view?.querySelector?.('[data-greeting-entry]');
+    if (greeting) publicPacket(true).then(state => {
+      if (greeting.isConnected && ['waiting','login'].includes(state.phase) &&
+          Number.isSafeInteger(state.server_time_ms) && state.server_time_ms > 0 && state.server_time_ms < greetingEnd) greeting.hidden = false;
+    }).catch(() => { /* An optional event must not block the event list. */ });
     noticeCenter?.chatList();
     fitFooter();
     document.title = `${currentTitle()} · ${config.siteName}`;
@@ -2161,8 +2190,9 @@
       return await awardsView.page(path,currentUser,route().query);
     }
     if (isPacketPage()) {
-      await loadFeatureScript('newyear-red-packet', 'MetarNewYearPacket');
-      return '<div data-newyear-packet></div>';
+      if (isGreetingPage()) await loadFeatureScript('community-greeting', 'MetarCommunityGreeting');
+      else await loadFeatureScript('newyear-red-packet', 'MetarNewYearPacket');
+      return isGreetingPage() ? '<div data-newyear-packet data-greeting-root></div>' : '<div data-newyear-packet></div>';
     }
     if(isGiftPage()) {
       await identityReady;if(!isActiveUser(currentUser))return loginRequired('限时赠礼','请先登录社区账号。');
@@ -2190,7 +2220,9 @@
       if(path==='/admin/events') await loadFeatureScript('limited-gifts','MetarLimitedGift');
       await loadFeatureScript('member-pages', 'MetarMemberPages');
       memberView = new window.MetarMemberPages.View(answer, new AnswerAdapter({answerApiBase:'/answer/admin/api'}));
-      return await memberView.page(path, isActiveUser(currentUser) ? currentUser : null, route().query);
+      const memberHTML = await memberView.page(path, isActiveUser(currentUser) ? currentUser : null, route().query);
+      if (path !== '/events' || route().query.has('past')) return memberHTML;
+      return `<a href="${greetingPage}" data-router data-greeting-entry hidden class="greeting-entry">${t('新年见面礼 · 全员 20.27 闪')} ${I('arrow','sm')}</a>` + memberHTML;
     }
     if (path === '/chat' || path === '/admin/chat') {
       const title = t(path === '/chat' ? '聊天' : '聊天举报');
@@ -2230,7 +2262,7 @@
       return `${pageTitle(title)}${await growthView().then(view => path === '/admin/growth' ? view.adminPage() : view.page())}${footer()}`;
     }
     if (path === '/me/bookmarks') return bookmarksPage();
-    if (path === '/settings/binding') return bindingPage();
+    if (path === '/settings/binding') return greetingReturn() + await bindingPage();
     if (path === '/pulse') return pulsePage();
     if (path === '/admin/pulse') {
       if (currentUserState === 'unavailable') return identityUnavailable(t('Pulse 配置'));

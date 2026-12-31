@@ -14,13 +14,21 @@ import (
 // A filename is only a scheduling hint. The regular inbox reader must still
 // validate the receipt, and all existing worker gates and outbox leases apply.
 func hasPacketHint(dir string) bool {
+	return hasEventHint(dir, true)
+}
+
+func hasEventHint(dir string, includeSealed bool) bool {
 	files, err := os.ReadDir(dir)
 	if err != nil {
 		return false
 	}
 	prefix := strconv.FormatUint(ports.NewYear2027Round, 10) + "-"
+	greeting := strconv.FormatUint(ports.Greeting2027Round, 10) + "-"
 	for _, f := range files {
-		tail, ok := strings.CutPrefix(f.Name(), prefix)
+		tail, ok := strings.CutPrefix(f.Name(), greeting)
+		if !ok && includeSealed {
+			tail, ok = strings.CutPrefix(f.Name(), prefix)
+		}
 		if !ok || !f.Type().IsRegular() {
 			continue
 		}
@@ -45,7 +53,8 @@ func attachPacketHints(ctx context.Context, tasks []job.Task, dir string) {
 }
 
 func watchPacketHints(ctx context.Context, tasks []job.Task, dir string, start time.Time) {
-	end := start.Add(24*time.Hour + time.Minute)
+	sealedEnd := start.Add(24*time.Hour + time.Minute)
+	end := start.Add(7*24*time.Hour + time.Minute)
 	if !time.Now().Before(end) {
 		return
 	}
@@ -70,7 +79,7 @@ func watchPacketHints(ctx context.Context, tasks []job.Task, dir string, start t
 			if !time.Now().Before(end) {
 				return
 			}
-			if hasPacketHint(dir) {
+			if hasEventHint(dir, time.Now().Before(sealedEnd)) {
 				for _, ch := range signals {
 					select {
 					case ch <- struct{}{}:

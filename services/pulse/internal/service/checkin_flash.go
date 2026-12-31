@@ -55,6 +55,8 @@ func (s *CommunityTicketService) grantForumFlash(ctx context.Context, user uint6
 		// receipt range is reserved for published forum content awards.
 		if task.EventID == ports.NewYear2027Round {
 			reason = "元旦红包"
+		} else if task.EventID == ports.Greeting2027Round {
+			reason = "新年见面礼"
 		} else if task.EventID >= 1<<62 {
 			reason = "优秀内容评选"
 		}

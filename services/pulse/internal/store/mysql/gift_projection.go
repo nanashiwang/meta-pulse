@@ -24,8 +24,8 @@ func (g GiftProjection) GiftUsage(ctx context.Context, user uint64) (string, *in
 	return d, q, ready, e
 }
 func (g GiftProjection) GiftPaid(ctx context.Context, user, round uint64) (ports.GiftPayment, error) {
-	if round == ports.NewYear2027Round {
-		return g.newYearPayment(ctx, user)
+	if round == ports.NewYear2027Round || round == ports.Greeting2027Round {
+		return g.packetPayment(ctx, user, round)
 	}
 	var status ports.GiftPayment
 	e := g.DB.QueryRowContext(ctx, "SELECT COALESCE(g.status='settled',0),d.tickets FROM pulse_gift_delivery d LEFT JOIN pulse_reward_grant g ON g.grant_id=d.grant_id AND g.user_id=d.user_id WHERE d.user_id=? AND d.round_id=?", user, round).Scan(&status.Flash, &status.Tickets)
@@ -37,8 +37,8 @@ func (g GiftProjection) GiftPaid(ctx context.Context, user, round uint64) (ports
 
 // A settled flag alone is not proof of a particular order. Use the immutable
 // definition (not today's rate) and verify the exact grant, recipient and order.
-func (g GiftProjection) newYearPayment(ctx context.Context, user uint64) (ports.GiftPayment, error) {
-	o := ports.GiftOrder{Round: ports.NewYear2027Round}
+func (g GiftProjection) packetPayment(ctx context.Context, user, round uint64) (ports.GiftPayment, error) {
+	o := ports.GiftOrder{Round: round}
 	var action, prize string
 	err := g.DB.QueryRowContext(ctx, `SELECT o.forum_user,o.actor,o.flash,o.tickets,g.action_id,p.reward_key
     FROM pulse_gift_order o
@@ -55,7 +55,7 @@ func (g GiftProjection) newYearPayment(ctx context.Context, user uint64) (ports.
 	if err != nil {
 		return ports.GiftPayment{}, err
 	}
-	if !o.ValidPrizes() || o.Forum == 0 || o.Actor == 0 ||
+	if !o.ValidOrder() ||
 		action != fmt.Sprintf("limited-gift:%d:%d", o.Round, user) || prize != fmt.Sprintf("checkin-%03d", o.Flash) {
 		return ports.GiftPayment{}, ports.ErrConflict
 	}
@@ -69,7 +69,7 @@ func (g GiftProjection) newYearPayment(ctx context.Context, user uint64) (ports.
 }
 
 func (g GiftProjection) QueueGift(ctx context.Context, user uint64, v ports.GiftOrder) error {
-	if user == 0 || v.Round == 0 || v.Forum == 0 || v.Actor == 0 || !v.ValidPrizes() {
+	if user == 0 || !v.ValidOrder() {
 		return errors.New("invalid receipt")
 	}
 	if _, e := g.DB.ExecContext(ctx, "INSERT INTO pulse_gift_order(round_id,user_id,forum_user,actor,flash,tickets) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE round_id=round_id", v.Round, user, v.Forum, v.Actor, v.Flash, v.Tickets); e != nil {

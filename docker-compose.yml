@@ -228,6 +228,7 @@ services:
         META_PULSE_VERSION: ${META_PULSE_VERSION:-dev}
     restart: unless-stopped
     environment:
+      METAR_COMMUNITY_GREETING_2027: ${METAR_COMMUNITY_GREETING_2027:-0}
       # The plugin uses Answer's own database account to install and verify
       # one-to-one immutable binding constraints. The DSN never reaches Pulse.
       FORUM_BINDING_GUARD_DSN: ${FORUM_BINDING_GUARD_DSN:-forum:${FORUM_DB_PASSWORD:-}@tcp(forum-mysql:3306)/meta_pulse_forum?charset=utf8mb4&parseTime=True&loc=Local}

@@ -11,14 +11,26 @@ import (
 
 const newYearMemberPath = "/metar/events/newyear"
 const newYearPublicPath = newYearMemberPath + "-public"
+const greetingMemberPath = newYearMemberPath + "-community"
+const greetingPublicPath = greetingMemberPath + "-public"
 
 func (uc *UserCenter) newYearHandler(session func(*gin.Context) (string, error), site func() string, claim bool) gin.HandlerFunc {
+	return uc.packetHandler(session, site, claim, func() bool { return newYearInputPath() != "" }, func(ctx context.Context, s *events.Store, user string) (any, error) {
+		if claim {
+			return claimAndDeliverNewYear(ctx, s, user, uc.syncRewardReceipt)
+		}
+		return s.NewYearStatus(ctx, user)
+	})
+}
+
+// Shared boundary for the public event view and the member's own participation.
+func (uc *UserCenter) packetHandler(session func(*gin.Context) (string, error), site func() string, claim bool, enabled func() bool, load func(context.Context, *events.Store, string) (any, error)) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "private, no-store")
 		c.Header("Referrer-Policy", "no-referrer")
 		c.Header("X-Content-Type-Options", "nosniff")
 		c.Header("X-Robots-Tag", "noindex, nofollow")
-		if newYearInputPath() == "" {
+		if !enabled() {
 			c.Status(http.StatusNotFound)
 			return
 		}
@@ -53,12 +65,7 @@ func (uc *UserCenter) newYearHandler(session func(*gin.Context) (string, error),
 			communityError(c, http.StatusServiceUnavailable, "unavailable")
 			return
 		}
-		var state events.NewYearState
-		if claim {
-			state, err = claimAndDeliverNewYear(ctx, s, user, uc.syncRewardReceipt)
-		} else {
-			state, err = s.NewYearStatus(ctx, user)
-		}
+		state, err := load(ctx, s, user)
 		if err != nil {
 			communityError(c, http.StatusServiceUnavailable, "unavailable")
 			return

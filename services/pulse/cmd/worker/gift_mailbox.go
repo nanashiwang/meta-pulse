@@ -64,7 +64,7 @@ func importGift(ctx context.Context, dir, name string, g giftInbox) error {
 		ports.GiftOrder
 		User uint64 `json:"user"`
 	}
-	if json.Unmarshal(b, &v) != nil || v.User == 0 || !v.ValidPrizes() || fmt.Sprintf("%d-%d.json", v.Round, v.User) != name {
+	if json.Unmarshal(b, &v) != nil || v.User == 0 || !v.ValidOrder() || fmt.Sprintf("%d-%d.json", v.Round, v.User) != name {
 		return errInvalidGiftReceipt
 	}
 	return g.QueueGift(ctx, v.User, v.GiftOrder)
