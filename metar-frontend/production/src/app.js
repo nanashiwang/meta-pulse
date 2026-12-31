@@ -899,14 +899,13 @@
     }
   }
 
-  async function syncGreetingNav() {
+  function syncGreetingNav() {
     const entry = document.querySelector('[data-greeting-nav]');
     if (!entry || isPacketPage() || document.hidden) return;
-    try {
-      const state = packetNavRead ? await packetNavRead : (packetNavState || await publicPacket());
-      const ms = Number(state?.server_time_ms);
-      entry.hidden = !(Number.isSafeInteger(ms) && ms > 0 && ms < greetingEnd);
-    } catch { entry.hidden = true; }
+    // This is only a public shortcut. Eligibility and the actual claim remain
+    // server-controlled on the greeting page; local time only keeps the second
+    // activity visible beside the sealed packet during its fixed week.
+    entry.hidden = !(Date.now() > 0 && Date.now() < greetingEnd);
   }
   function renderView(html, {focus = true, restore = null} = {}) {
     const view = document.getElementById('view');
